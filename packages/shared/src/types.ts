@@ -74,6 +74,10 @@ export interface PlayCandidate {
   /** 资源站原始地址（代理失败或关闭去广告时直连） */
   rawUrl: string;
   adFiltered: boolean;
+  /** 所属采集源的健康状态 */
+  health: HealthStatus;
+  /** 这条线路最近 10 分钟播放失败次数过多，已排到后面 */
+  demoted: boolean;
 }
 
 export interface SkipPrefs {
@@ -110,11 +114,14 @@ export interface SourceSummary {
   requestIntervalMs: number;
   headers: Record<string, string>;
   adFilter: boolean;
+  /** 备用接口地址：主地址失败时依次尝试 */
+  backupUrls: string[];
   lastCollectedAt: string | null;
   categoriesTotal: number;
   categoriesMapped: number;
   videoCount: number;
   running: boolean;
+  health: SourceHealth;
 }
 
 export interface SourceCategory {
@@ -211,4 +218,100 @@ export interface AdminVideoSource {
 export interface AdminVideoDetail {
   video: AdminVideoRow & { aliases: string[] };
   sources: AdminVideoSource[];
+}
+
+// ---------------------------------------------------------------- 健康检测
+
+/** 熔断器：closed 正常；open 熔断冷却中；half_open 冷却结束，等待一次探测 */
+export type BreakerState = 'closed' | 'open' | 'half_open';
+/** healthy ≥70 分；degraded 40–70；down <40 或熔断中；unknown 还没有检测数据 */
+export type HealthStatus = 'healthy' | 'degraded' | 'down' | 'unknown';
+
+export interface HealthParts {
+  /** 近 24 小时接口层 + 播放层检测的成功率 */
+  availability: number;
+  /** ts 下载速度归一化 */
+  speed: number;
+  /** 接口响应时间归一化 */
+  latency: number;
+  /** 最新数据的新鲜度 */
+  freshness: number;
+  /** 近 24 小时用户播放失败率 */
+  userFail: number;
+}
+
+export interface SourceHealth {
+  status: HealthStatus;
+  score: number | null;
+  parts: HealthParts | null;
+  breaker: BreakerState;
+  consecutiveFails: number;
+  /** 连续熔断次数，决定冷却时长（10 → 20 → 40 分钟…，最长 6 小时） */
+  openCount: number;
+  openUntil: string | null;
+  apiLatencyMs: number | null;
+  /** 接口里最新一条数据的更新时间 */
+  latestDataAt: string | null;
+  /** 超过 48 小时没有新数据 */
+  stale: boolean;
+  lastCheckAt: string | null;
+}
+
+export type HealthLayer = 'api' | 'play' | 'breaker';
+
+export interface HealthCheckRow {
+  id: number;
+  layer: HealthLayer;
+  ok: boolean;
+  latencyMs: number | null;
+  speedKBps: number | null;
+  detail: string;
+  checkedAt: string;
+}
+
+export interface SourceHealthDetail {
+  health: SourceHealth;
+  layers: {
+    api: HealthCheckRow | null;
+    play: { ok: number; total: number; avgSpeedKBps: number | null; at: string | null; detail: string | null };
+    user: { fails10m: number; fails24h: number; oks24h: number; demotedLines: number };
+  };
+  log: HealthCheckRow[];
+}
+
+export interface PlayReportInput {
+  lineId: number;
+  episodeId?: number;
+  kind: 'ok' | 'fail' | 'stall';
+  reason?: string;
+}
+
+export interface AdminTask {
+  name: string;
+  label: string;
+  intervalMin: number;
+  running: boolean;
+  lastRunAt: string | null;
+  lastResult: string | null;
+  lastError: string | null;
+  nextRunAt: string | null;
+}
+
+export interface AdminDashboard {
+  kpis: {
+    videos: number;
+    updatedToday: number;
+    sourcesUsable: number;
+    sourcesTotal: number;
+    sourcesOpen: number;
+    playFailRate24h: number | null;
+    playReports24h: number;
+    adGroupsToday: number;
+  };
+  /** 每个源近 24 小时的可用性，按小时分格（最旧在前） */
+  uptime: { sourceId: number; name: string; pct: number | null; cells: ('ok' | 'warn' | 'bad' | 'none')[] }[];
+  runs: CollectRun[];
+  todos: { kind: 'breaker' | 'stale' | 'categories' | 'degraded'; text: string; sub: string; href: string }[];
+  tasks: AdminTask[];
+  schedulerOn: boolean;
 }

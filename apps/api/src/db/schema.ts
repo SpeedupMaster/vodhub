@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import type { BreakerState, HealthLayer, HealthParts, HealthStatus } from '@vodhub/shared';
 import {
   boolean,
   index,
@@ -29,11 +30,13 @@ export const sources = pgTable('sources', {
   apiUrl: text('api_url').notNull(),
   format: text('format').$type<'json' | 'xml'>().notNull().default('json'),
   enabled: boolean('enabled').notNull().default(true),
-  /** 权重越高越优先播放（M3 起与健康分共同决定） */
+  /** 权重越高越优先播放；实际排序 = 权重 × 健康分 */
   weight: integer('weight').notNull().default(50),
   headers: jsonb('headers').$type<Record<string, string>>().notNull().default({}),
   /** 采集时每页之间的间隔，避免打爆资源站 */
   requestIntervalMs: integer('request_interval_ms').notNull().default(500),
+  /** 备用接口地址（资源站经常换域名）：主地址失败时依次尝试 */
+  backupUrls: text('backup_urls').array().notNull().default(sql`'{}'::text[]`),
   /** 是否对这个源的 m3u8 做去广告处理 */
   adFilter: boolean('ad_filter').notNull().default(true),
   /** 全量采集断点：下次从这一页继续；为空表示没有未完成的全量采集 */
@@ -212,4 +215,62 @@ export const videoPrefs = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.userKey, t.videoId] })],
+);
+
+/** 采集源的健康状态与熔断器（每个源一行） */
+export const sourceHealth = pgTable('source_health', {
+  sourceId: integer('source_id')
+    .primaryKey()
+    .references(() => sources.id, { onDelete: 'cascade' }),
+  breaker: text('breaker').$type<BreakerState>().notNull().default('closed'),
+  consecutiveFails: integer('consecutive_fails').notNull().default(0),
+  openCount: integer('open_count').notNull().default(0),
+  openUntil: timestamp('open_until', { withTimezone: true }),
+  status: text('status').$type<HealthStatus>().notNull().default('unknown'),
+  score: integer('score'),
+  parts: jsonb('parts').$type<HealthParts>(),
+  apiLatencyMs: integer('api_latency_ms'),
+  latestDataAt: timestamp('latest_data_at', { withTimezone: true }),
+  lastCheckAt: timestamp('last_check_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 检测记录：接口层、播放层，以及熔断状态变化（layer = breaker） */
+export const healthChecks = pgTable(
+  'health_checks',
+  {
+    id: serial('id').primaryKey(),
+    sourceId: integer('source_id')
+      .notNull()
+      .references(() => sources.id, { onDelete: 'cascade' }),
+    layer: text('layer').$type<HealthLayer>().notNull(),
+    ok: boolean('ok').notNull(),
+    latencyMs: integer('latency_ms'),
+    speedKBps: integer('speed_kbps'),
+    detail: text('detail').notNull().default(''),
+    checkedAt: timestamp('checked_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('health_checks_source_time_idx').on(t.sourceId, t.checkedAt.desc()), index('health_checks_time_idx').on(t.checkedAt)],
+);
+
+/** 用户层：播放器上报的播放成功 / 失败 / 卡顿。lineId 不加外键，重新采集替换线路后记录仍保留 */
+export const playReports = pgTable(
+  'play_reports',
+  {
+    id: serial('id').primaryKey(),
+    sourceId: integer('source_id')
+      .notNull()
+      .references(() => sources.id, { onDelete: 'cascade' }),
+    lineId: integer('line_id').notNull(),
+    episodeId: integer('episode_id'),
+    userKey: text('user_key').notNull(),
+    kind: text('kind').$type<'ok' | 'fail' | 'stall'>().notNull(),
+    reason: text('reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('play_reports_line_time_idx').on(t.lineId, t.createdAt),
+    index('play_reports_source_time_idx').on(t.sourceId, t.createdAt),
+    index('play_reports_time_idx').on(t.createdAt),
+  ],
 );

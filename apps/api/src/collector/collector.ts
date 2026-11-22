@@ -3,7 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { pinyin } from 'pinyin-pro';
 import type { Db } from '../db/client.ts';
 import { categories, collectRuns, episodes, playLines, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
-import { AppleCmsClient, type CmsVod, type FetchLike } from './applecms.ts';
+import { AppleCmsClient, CmsError, type CmsVod, type FetchLike } from './applecms.ts';
 import { guessCategory } from './category-guess.ts';
 
 export type CollectMode = 'full' | 'incremental';
@@ -42,8 +42,32 @@ function inferFinished(vod: CmsVod): boolean {
   return /完结|全\s*\d+\s*[集话期]|已完|大结局/.test(vod.remarks ?? '');
 }
 
+/** 一次采集结束：network 表示是资源站请求或返回内容出错（计入熔断），而不是本站配置问题 */
+export interface CollectOutcome {
+  sourceId: number;
+  ok: boolean;
+  network: boolean;
+  error?: string;
+}
+
 export class Collector {
   private readonly running = new Set<number>();
+  private readonly listeners: ((o: CollectOutcome) => void | Promise<void>)[] = [];
+
+  /** 订阅采集结果（健康检测用它更新熔断器） */
+  onFinish(fn: (o: CollectOutcome) => void | Promise<void>) {
+    this.listeners.push(fn);
+  }
+
+  private async emit(o: CollectOutcome) {
+    for (const fn of this.listeners) {
+      try {
+        await fn(o);
+      } catch (err) {
+        this.log.warn({ err }, '处理采集结果失败');
+      }
+    }
+  }
 
   constructor(
     private readonly db: Db,
@@ -56,7 +80,13 @@ export class Collector {
   }
 
   clientFor(source: typeof sources.$inferSelect) {
-    return new AppleCmsClient({ apiUrl: source.apiUrl, format: source.format, headers: source.headers, fetch: this.fetchImpl });
+    return new AppleCmsClient({
+      apiUrl: source.apiUrl,
+      backupUrls: source.backupUrls,
+      format: source.format,
+      headers: source.headers,
+      fetch: this.fetchImpl,
+    });
   }
 
   private async getSource(sourceId: number) {
@@ -175,10 +205,12 @@ export class Collector {
       await this.db.update(sources).set({ lastCollectedAt: new Date() }).where(eq(sources.id, sourceId));
       await flush({ status: 'ok', finishedAt: new Date() });
       this.log.info({ sourceId, mode, ...stats }, '采集完成');
+      await this.emit({ sourceId, ok: true, network: false });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       await flush({ status: 'error', error: message, finishedAt: new Date() });
       this.log.error({ sourceId, mode, err: message }, '采集失败');
+      await this.emit({ sourceId, ok: false, network: err instanceof CmsError, error: message });
     }
   }
 

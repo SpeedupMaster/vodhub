@@ -22,6 +22,13 @@
       "when": 1795327104083,
       "tag": "0002_m2_ads",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795328570050,
+      "tag": "0003_m3_health",
+      "breakpoints": true
     }
   ]
 }

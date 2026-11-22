@@ -1,0 +1,249 @@
+import type { AdminTask } from '@vodhub/shared';
+import { eq } from 'drizzle-orm';
+import type { Collector, Logger } from '../collector/collector.ts';
+import type { Db } from '../db/client.ts';
+import { sources } from '../db/schema.ts';
+import type { HealthService } from '../health/service.ts';
+
+export interface TaskDef {
+  name: string;
+  label: string;
+  intervalMin: number;
+  /** 启动后第一次运行的延迟 */
+  firstDelayMs: number;
+  /** 返回一句结果摘要 */
+  run: () => Promise<string>;
+}
+
+interface TaskState {
+  def: TaskDef;
+  running: Promise<void> | null;
+  lastRunAt: Date | null;
+  lastResult: string | null;
+  lastError: string | null;
+  nextRunAt: Date | null;
+  timers: NodeJS.Timeout[];
+}
+
+export class TaskBusyError extends Error {}
+
+/**
+ * 进程内的定时任务：采集、健康检测、清理。
+ * 个人站单进程部署，用不着 Redis 队列；同名任务不会并发执行，可以在后台手动触发。
+ */
+export class TaskRunner {
+  private readonly tasks = new Map<string, TaskState>();
+  private started = false;
+
+  constructor(private readonly log?: Logger) {}
+
+  register(def: TaskDef) {
+    this.tasks.set(def.name, { def, running: null, lastRunAt: null, lastResult: null, lastError: null, nextRunAt: null, timers: [] });
+  }
+
+  get isStarted() {
+    return this.started;
+  }
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    for (const t of this.tasks.values()) {
+      const every = t.def.intervalMin * 60_000;
+      t.nextRunAt = new Date(Date.now() + t.def.firstDelayMs);
+      const first = setTimeout(() => {
+        void this.tick(t);
+        const timer = setInterval(() => void this.tick(t), every);
+        timer.unref?.();
+        t.timers.push(timer);
+      }, t.def.firstDelayMs);
+      first.unref?.();
+      t.timers.push(first);
+    }
+    this.log?.info({ tasks: [...this.tasks.keys()] }, '定时任务已启动');
+  }
+
+  stop() {
+    this.started = false;
+    for (const t of this.tasks.values()) {
+      for (const timer of t.timers) clearTimeout(timer);
+      t.timers = [];
+      t.nextRunAt = null;
+    }
+  }
+
+  private async tick(t: TaskState) {
+    if (this.started) t.nextRunAt = new Date(Date.now() + t.def.intervalMin * 60_000);
+    if (t.running) return; // 上一轮还没跑完
+    await this.execute(t);
+  }
+
+  private execute(t: TaskState): Promise<void> {
+    t.running = (async () => {
+      t.lastRunAt = new Date();
+      try {
+        t.lastResult = await t.def.run();
+        t.lastError = null;
+      } catch (err) {
+        t.lastError = err instanceof Error ? err.message : String(err);
+        this.log?.warn({ err, task: t.def.name }, '定时任务失败');
+      } finally {
+        t.running = null;
+      }
+    })();
+    return t.running;
+  }
+
+  /** 立即运行；返回的 Promise 在任务结束时完成 */
+  runNow(name: string): Promise<void> {
+    const t = this.tasks.get(name);
+    if (!t) throw new Error(`没有这个任务：${name}`);
+    if (t.running) throw new TaskBusyError(`${t.def.label}正在运行`);
+    return this.execute(t);
+  }
+
+  has(name: string) {
+    return this.tasks.has(name);
+  }
+
+  get(name: string): AdminTask | null {
+    const t = this.tasks.get(name);
+    return t ? this.view(t) : null;
+  }
+
+  list(): AdminTask[] {
+    return [...this.tasks.values()].map((t) => this.view(t));
+  }
+
+  private view(t: TaskState): AdminTask {
+    return {
+      name: t.def.name,
+      label: t.def.label,
+      intervalMin: t.def.intervalMin,
+      running: !!t.running,
+      lastRunAt: t.lastRunAt?.toISOString() ?? null,
+      lastResult: t.lastResult,
+      lastError: t.lastError,
+      nextRunAt: t.nextRunAt?.toISOString() ?? null,
+    };
+  }
+}
+
+/** 最多 limit 个并发地处理列表 */
+async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) await fn(items[i++]!);
+  });
+  await Promise.all(workers);
+}
+
+export interface DefaultTaskDeps {
+  db: Db;
+  collector: Collector;
+  health: HealthService;
+  log?: Logger;
+  collectIntervalMin: number;
+}
+
+/** 注册默认任务：增量采集、接口层检测（5 分钟）、播放层检测（30 分钟）、清理（每天） */
+export function registerDefaultTasks(runner: TaskRunner, d: DefaultTaskDeps) {
+  const enabled = () => d.db.select({ id: sources.id, name: sources.name }).from(sources).where(eq(sources.enabled, true));
+  // 回溯时长比间隔多 1 小时，避免资源站时间偏差漏采
+  const hours = Math.ceil(d.collectIntervalMin / 60) + 1;
+
+  runner.register({
+    name: 'collect',
+    label: '增量采集',
+    intervalMin: d.collectIntervalMin,
+    firstDelayMs: 30_000,
+    async run() {
+      let done = 0;
+      let failed = 0;
+      let skipped = 0;
+      for (const s of await enabled()) {
+        // 熔断冷却中的源暂停采集；半开时这次采集就是探测
+        if (d.collector.isRunning(s.id) || !(await d.health.allowed(s.id))) {
+          skipped++;
+          continue;
+        }
+        try {
+          await d.collector.run(s.id, 'incremental', { hours });
+          done++;
+        } catch (err) {
+          failed++;
+          d.log?.warn({ err, source: s.name }, '定时增量采集失败');
+        }
+      }
+      return `采集 ${done} 个源${failed ? `，失败 ${failed}` : ''}${skipped ? `，跳过 ${skipped}（采集中或熔断）` : ''}`;
+    },
+  });
+
+  runner.register({
+    name: 'health-api',
+    label: '接口层检测',
+    intervalMin: 5,
+    firstDelayMs: 60_000,
+    async run() {
+      const list = await enabled();
+      let checked = 0;
+      let failed = 0;
+      let skipped = 0;
+      await pool(list, 4, async (s) => {
+        // 熔断冷却中不打扰；冷却结束（半开）时这次检测就是探测
+        if (!(await d.health.allowed(s.id))) {
+          skipped++;
+          return;
+        }
+        try {
+          const c = await d.health.checkApi(s.id);
+          checked++;
+          if (!c.ok) failed++;
+        } catch {
+          skipped++;
+        }
+      });
+      return `检测 ${checked} 个源${failed ? `，失败 ${failed}` : '，全部正常'}${skipped ? `，跳过 ${skipped}` : ''}`;
+    },
+  });
+
+  runner.register({
+    name: 'health-play',
+    label: '播放层检测',
+    intervalMin: 30,
+    firstDelayMs: 3 * 60_000,
+    async run() {
+      const list = await enabled();
+      const health = await d.health.all();
+      let ok = 0;
+      let total = 0;
+      let skipped = 0;
+      // 每个源抽 3 集，单源内串行，源之间 2 个并发，避免占满带宽
+      await pool(list, 2, async (s) => {
+        if (health.get(s.id)?.breaker && health.get(s.id)!.breaker !== 'closed') {
+          skipped++;
+          return;
+        }
+        try {
+          const rows = await d.health.checkPlay(s.id);
+          total += rows.length;
+          ok += rows.filter((r) => r.ok).length;
+        } catch {
+          skipped++;
+        }
+      });
+      return `抽检 ${total} 集，成功 ${ok}${skipped ? `，跳过 ${skipped} 个源` : ''}`;
+    },
+  });
+
+  runner.register({
+    name: 'cleanup',
+    label: '清理检测记录',
+    intervalMin: 24 * 60,
+    firstDelayMs: 10 * 60_000,
+    async run() {
+      await d.health.cleanup(7);
+      return '已删除 7 天前的检测记录和播放上报';
+    },
+  });
+}

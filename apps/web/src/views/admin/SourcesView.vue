@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import type { Category, CollectRun, SourceCategory, SourceSummary, SourceTestResult } from '@vodhub/shared';
+import type { Category, CollectRun, HealthCheckRow, SourceCategory, SourceHealth, SourceHealthDetail, SourceSummary, SourceTestResult } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { api, type SourceInput } from '../../api.ts';
 import AdminNav from '../../components/AdminNav.vue';
 
+const route = useRoute();
 const sources = ref<SourceSummary[]>([]);
 const runs = ref<CollectRun[]>([]);
 const siteCategories = ref<Category[]>([]);
@@ -34,6 +36,15 @@ const anyRunning = computed(() => sources.value.some((s) => s.running));
 onMounted(async () => {
   siteCategories.value = await api.categories().catch(() => []);
   await refresh();
+  // 从仪表盘的待处理事项跳过来时直接展开对应源的健康详情
+  const fromQuery = Number(route.query.id);
+  if (fromQuery && sources.value.some((s) => s.id === fromQuery)) {
+    await openHealth(fromQuery);
+    // 顶栏是 sticky 的，滚动时让出它的高度
+    const el = document.getElementById(`src-${fromQuery}`);
+    const header = document.querySelector('header')?.getBoundingClientRect().height ?? 0;
+    if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - header - 12 });
+  }
   // 有采集任务在跑时每 2 秒刷新一次进度
   pollTimer = setInterval(() => {
     if (anyRunning.value) void refresh();
@@ -45,7 +56,7 @@ onBeforeUnmount(() => {
 });
 
 // ---------- 新增 / 编辑 ----------
-const emptyForm = (): SourceInput & { id: number | null; headersText: string } => ({
+const emptyForm = (): SourceInput & { id: number | null; headersText: string; backupText: string } => ({
   id: null,
   name: '',
   apiUrl: '',
@@ -55,7 +66,9 @@ const emptyForm = (): SourceInput & { id: number | null; headersText: string } =
   requestIntervalMs: 500,
   headers: {},
   adFilter: true,
+  backupUrls: [],
   headersText: '',
+  backupText: '',
 });
 const form = reactive(emptyForm());
 const formOpen = ref(false);
@@ -66,7 +79,13 @@ function openForm(s?: SourceSummary) {
   Object.assign(form, emptyForm());
   formError.value = '';
   if (s) {
-    Object.assign(form, { ...s, headersText: Object.entries(s.headers).map(([k, v]) => `${k}: ${v}`).join('\n') });
+    Object.assign(form, {
+      ...s,
+      headersText: Object.entries(s.headers)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join('\n'),
+      backupText: s.backupUrls.join('\n'),
+    });
   }
   formOpen.value = true;
 }
@@ -92,6 +111,10 @@ async function submitForm() {
     requestIntervalMs: Number(form.requestIntervalMs),
     headers: parseHeaders(form.headersText),
     adFilter: form.adFilter,
+    backupUrls: form.backupText
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean),
   };
   try {
     if (form.id) {
@@ -148,6 +171,72 @@ async function collect(s: SourceSummary, mode: 'full' | 'incremental') {
     flash((e as Error).message);
   }
 }
+
+// ---------- 健康检测 ----------
+const healthOpen = ref<number | null>(null);
+const healthDetail = ref<SourceHealthDetail | null>(null);
+const probing = ref<number | null>(null);
+const checkingAll = ref(false);
+
+async function openHealth(id: number) {
+  healthOpen.value = id;
+  healthDetail.value = null;
+  try {
+    healthDetail.value = await api.admin.sourceHealth(id);
+  } catch (e) {
+    flash((e as Error).message);
+  }
+}
+function toggleHealth(id: number) {
+  if (healthOpen.value === id) healthOpen.value = null;
+  else void openHealth(id);
+}
+
+async function probe(s: SourceSummary) {
+  probing.value = s.id;
+  try {
+    const r = await api.admin.probeSource(s.id);
+    const play = r.play.length ? ` · 播放 ${r.play.filter((p) => p.ok).length}/${r.play.length}` : '';
+    flash(`${s.name}：接口${r.api.ok ? '正常' : '失败'}${play}`);
+    await Promise.all([refresh(), openHealth(s.id)]);
+  } catch (e) {
+    flash((e as Error).message);
+  } finally {
+    probing.value = null;
+  }
+}
+
+async function resetBreaker(s: SourceSummary) {
+  await api.admin.resetSource(s.id);
+  flash(`${s.name}：已手动恢复`);
+  await Promise.all([refresh(), openHealth(s.id)]);
+}
+
+async function checkAll() {
+  checkingAll.value = true;
+  try {
+    const t = await api.admin.runTask('health-api', true);
+    flash(t.lastError ?? t.lastResult ?? '检测完成');
+    await refresh();
+    if (healthOpen.value) await openHealth(healthOpen.value);
+  } catch (e) {
+    flash((e as Error).message);
+  } finally {
+    checkingAll.value = false;
+  }
+}
+
+const STATUS_TEXT: Record<SourceHealth['status'], string> = { healthy: '健康', degraded: '降级', down: '不可用', unknown: '未检测' };
+const STATUS_CLASS: Record<SourceHealth['status'], string> = { healthy: 'ok', degraded: 'warn', down: 'bad', unknown: '' };
+const statusText = (h: SourceHealth) => (h.breaker === 'open' ? '熔断' : h.breaker === 'half_open' ? '半开' : STATUS_TEXT[h.status]);
+const statusClass = (h: SourceHealth) => (h.breaker !== 'closed' ? 'bad' : STATUS_CLASS[h.status]);
+const cooldownOf = (openCount: number) => Math.min(10 * 2 ** Math.max(0, openCount - 1), 360);
+const minutesUntil = (iso: string | null) => (iso ? Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 60000)) : 0);
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+const LAYER_TAG: Record<HealthCheckRow['layer'], string> = { api: 'API ', play: 'PLAY', breaker: 'BRKR' };
+const clock = (iso: string) => new Date(iso).toLocaleTimeString('zh-CN', { hour12: false });
+const playDot = (p: SourceHealthDetail['layers']['play']) => (!p.total ? '' : p.ok === p.total ? 'ok' : p.ok ? 'warn' : 'bad');
+const userDot = (u: SourceHealthDetail['layers']['user']) => (u.demotedLines ? 'bad' : u.fails24h ? 'warn' : 'ok');
 
 // ---------- 分类绑定 ----------
 const catSource = ref<number | null>(null);
@@ -207,10 +296,14 @@ const duration = (r: CollectRun) => {
     <AdminNav />
     <div class="head">
       <div>
-        <h1 class="title-serif">采集源</h1>
+        <h1 class="title-serif">采集源与健康</h1>
         <p class="faint">兼容苹果 CMS v10 接口（…/api.php/provide/vod）。只采集 m3u8 线路；同名同年份的影片会自动合并。</p>
+        <p class="faint formula">健康分 = 0.4 可用率(24h) + 0.25 速度 + 0.15 响应时间 + 0.1 新鲜度 + 0.1 × (1 − 用户失败率)；≥70 健康，40–70 降级，&lt;40 不可用</p>
       </div>
-      <button type="button" class="btn primary" @click="openForm()">添加采集源</button>
+      <div class="row">
+        <button type="button" class="btn" :disabled="checkingAll" @click="checkAll">{{ checkingAll ? '检测中…' : '全部源健康检测' }}</button>
+        <button type="button" class="btn primary" @click="openForm()">添加采集源</button>
+      </div>
     </div>
 
     <p v-if="error" class="error-box">{{ error }}</p>
@@ -222,10 +315,11 @@ const duration = (r: CollectRun) => {
     </div>
 
     <div v-else class="list">
-      <article v-for="s in sources" :key="s.id" class="src card" :class="{ off: !s.enabled }">
+      <article v-for="s in sources" :id="`src-${s.id}`" :key="s.id" class="src card" :class="{ off: !s.enabled }">
         <div class="src-main">
           <div class="row title-row">
             <strong class="name">{{ s.name }}</strong>
+            <span class="badge" :class="statusClass(s.health)">{{ statusText(s.health) }}</span>
             <span v-if="s.running" class="badge accent">采集中</span>
             <span v-else-if="!s.enabled" class="badge">已停用</span>
             <span class="badge mono" title="权重越高，播放时越优先">权重 {{ s.weight }}</span>
@@ -236,6 +330,19 @@ const duration = (r: CollectRun) => {
             <span><span class="mono">{{ s.videoCount }}</span> 部影片</span>
             <span :class="{ warn: s.categoriesMapped === 0 }">分类已绑定 <span class="mono">{{ s.categoriesMapped }}/{{ s.categoriesTotal }}</span></span>
             <span class="faint">上次采集 {{ ago(s.lastCollectedAt) }}</span>
+          </div>
+          <div class="row stats">
+            <span class="score" :title="s.health.score == null ? '还没有检测数据' : `健康分 ${s.health.score}`">
+              健康分
+              <span class="bar" aria-hidden="true"><i :class="statusClass(s.health)" :style="{ width: `${s.health.score ?? 0}%` }"></i></span>
+              <span class="mono">{{ s.health.score ?? '—' }}</span>
+            </span>
+            <span>接口 <span class="mono">{{ s.health.apiLatencyMs != null ? `${s.health.apiLatencyMs}ms` : '—' }}</span></span>
+            <span :class="{ warn: s.health.stale }">最新数据 {{ ago(s.health.latestDataAt) }}{{ s.health.stale ? '（停更）' : '' }}</span>
+            <span v-if="s.health.consecutiveFails > 0 && s.health.breaker === 'closed'" class="warn">连续失败 {{ s.health.consecutiveFails }} 次</span>
+            <button type="button" class="linkbtn" :aria-expanded="healthOpen === s.id" @click="toggleHealth(s.id)">
+              {{ healthOpen === s.id ? '收起健康详情' : '健康详情' }}
+            </button>
           </div>
           <div v-if="testResult?.id === s.id" class="test" :class="testResult.result.ok ? 'ok' : 'bad'">
             <template v-if="testResult.result.ok">
@@ -251,6 +358,7 @@ const duration = (r: CollectRun) => {
           </div>
         </div>
         <div class="src-actions">
+          <button type="button" class="btn small" :disabled="probing === s.id" @click="probe(s)">{{ probing === s.id ? '探测中…' : '立即探测' }}</button>
           <button type="button" class="btn small" :disabled="testing === s.id" @click="test(s)">{{ testing === s.id ? '测试中…' : '测试' }}</button>
           <button type="button" class="btn small" @click="openCategories(s.id)">分类绑定</button>
           <button type="button" class="btn small" :disabled="s.running" @click="collect(s, 'incremental')">增量采集</button>
@@ -259,6 +367,85 @@ const duration = (r: CollectRun) => {
           <button type="button" class="btn small ghost" @click="toggle(s)">{{ s.enabled ? '停用' : '启用' }}</button>
           <button type="button" class="btn small ghost danger" @click="remove(s)">删除</button>
         </div>
+
+        <section v-if="healthOpen === s.id" class="health" :aria-label="`${s.name} 健康详情`">
+          <div v-if="s.health.breaker !== 'closed'" class="breaker">
+            <div>
+              <strong>{{ s.health.breaker === 'open' ? '熔断中（open）' : '半开（half-open）' }}</strong>
+              连续 {{ s.health.consecutiveFails }} 次失败 · 冷却时长 {{ cooldownOf(s.health.openCount) }} 分钟（第 {{ s.health.openCount }} 次熔断{{
+                s.health.openCount > 1 ? '，冷却加倍' : ''
+              }}） ·
+              {{ s.health.breaker === 'open' ? `${minutesUntil(s.health.openUntil)} 分钟后进入半开探测` : '下一次检测即为探测' }}
+            </div>
+            <div class="faint">熔断期间暂停定时采集，播放时这个源排在最后。</div>
+            <div class="row">
+              <button type="button" class="btn small" :disabled="probing === s.id" @click="probe(s)">立即探测</button>
+              <button type="button" class="btn small ghost" @click="resetBreaker(s)">手动恢复</button>
+            </div>
+          </div>
+
+          <p v-if="!healthDetail" class="faint">加载中…</p>
+          <template v-else>
+            <div class="layers">
+              <div class="layer">
+                <div class="lh">
+                  <span class="dot" :class="healthDetail.layers.api ? (healthDetail.layers.api.ok ? 'ok' : 'bad') : ''"></span>接口层
+                  <span class="faint">每 5 分钟</span>
+                </div>
+                <div class="ld mono">{{ healthDetail.layers.api?.detail ?? '尚未检测' }}</div>
+                <div v-if="healthDetail.layers.api" class="faint lt">{{ ago(healthDetail.layers.api.checkedAt) }}</div>
+              </div>
+              <div class="layer">
+                <div class="lh"><span class="dot" :class="playDot(healthDetail.layers.play)"></span>播放层 <span class="faint">每 30 分钟，抽 3 集</span></div>
+                <div class="ld mono">
+                  <template v-if="healthDetail.layers.play.total">
+                    {{ healthDetail.layers.play.ok }}/{{ healthDetail.layers.play.total }} 成功
+                    <template v-if="healthDetail.layers.play.avgSpeedKBps != null"> · 平均 {{ healthDetail.layers.play.avgSpeedKBps }}KB/s</template>
+                  </template>
+                  <template v-else>尚未检测</template>
+                </div>
+                <div v-if="healthDetail.layers.play.total && healthDetail.layers.play.ok < healthDetail.layers.play.total" class="ld mono bad-text">
+                  {{ healthDetail.layers.play.detail }}
+                </div>
+                <div v-if="healthDetail.layers.play.at" class="faint lt">{{ ago(healthDetail.layers.play.at) }}</div>
+              </div>
+              <div class="layer">
+                <div class="lh"><span class="dot" :class="userDot(healthDetail.layers.user)"></span>用户层 <span class="faint">播放器实时上报</span></div>
+                <div class="ld mono">
+                  24h 成功 {{ healthDetail.layers.user.oks24h }} · 失败 {{ healthDetail.layers.user.fails24h }} · 10 分钟内失败 {{ healthDetail.layers.user.fails10m }}
+                </div>
+                <div v-if="healthDetail.layers.user.demotedLines" class="ld bad-text">{{ healthDetail.layers.user.demotedLines }} 条线路近期多次失败，已排到后面</div>
+              </div>
+            </div>
+
+            <div v-if="healthDetail.health.parts" class="parts">
+              <span>可用率 <b class="mono">{{ pct(healthDetail.health.parts.availability) }}</b></span>
+              <span>速度 <b class="mono">{{ pct(healthDetail.health.parts.speed) }}</b></span>
+              <span>响应 <b class="mono">{{ pct(healthDetail.health.parts.latency) }}</b></span>
+              <span>新鲜度 <b class="mono">{{ pct(healthDetail.health.parts.freshness) }}</b></span>
+              <span>用户失败率 <b class="mono">{{ pct(healthDetail.health.parts.userFail) }}</b></span>
+            </div>
+
+            <div class="two-col">
+              <div>
+                <h3>最近检测记录</h3>
+                <div class="log mono">
+                  <div v-for="c in healthDetail.log" :key="c.id" :class="{ bad: !c.ok && c.layer !== 'breaker', brk: c.layer === 'breaker' }">
+                    <span class="faint">{{ clock(c.checkedAt) }}</span>  {{ LAYER_TAG[c.layer] }}  {{ c.detail }}
+                  </div>
+                  <div v-if="!healthDetail.log.length" class="faint">暂无记录，点“立即探测”检测一次</div>
+                </div>
+              </div>
+              <div>
+                <h3>备用域名</h3>
+                <div class="log mono">
+                  <div v-for="u in s.backupUrls" :key="u">{{ u }}</div>
+                  <div v-if="!s.backupUrls.length" class="faint">未设置。主地址失败时会依次尝试备用地址，可在“编辑”里添加。</div>
+                </div>
+              </div>
+            </div>
+          </template>
+        </section>
       </article>
     </div>
 
@@ -304,6 +491,10 @@ const duration = (r: CollectRun) => {
         <label class="field">
           接口地址
           <input v-model="form.apiUrl" class="input mono" required type="url" placeholder="https://example.com/api.php/provide/vod" />
+        </label>
+        <label class="field">
+          备用接口地址（可选，每行一个，最多 5 个；主地址失败时依次尝试）
+          <textarea v-model="form.backupText" class="input mono" rows="2" placeholder="https://backup.example.com/api.php/provide/vod" />
         </label>
         <div class="two">
           <label class="field">
@@ -361,6 +552,7 @@ const duration = (r: CollectRun) => {
 .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 h1 { margin: 0 0 4px; font-size: 28px; }
 .head p { margin: 0; font-size: 14px; }
+.head .formula { margin-top: 4px; font-size: 12px; }
 code { font-family: var(--mono); color: var(--accent); }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 50; margin: 0; padding: 10px 16px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); }
 .list { display: grid; gap: 12px; }
@@ -371,7 +563,7 @@ code { font-family: var(--mono); color: var(--accent); }
 .name { font-size: 17px; }
 .url { font-size: 12px; overflow-wrap: anywhere; }
 .stats { gap: 18px; font-size: 13px; color: var(--text-2); }
-.stats .warn { color: var(--warn); }
+.warn { color: var(--warn); }
 .src-actions { display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; justify-content: flex-end; flex: 0 1 380px; }
 .test { margin-top: 6px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: 13px; }
 .test.ok { color: var(--ok); }
@@ -389,4 +581,38 @@ code { font-family: var(--mono); color: var(--accent); }
 .cat-list { display: grid; gap: 6px; }
 .cat-row { display: grid; grid-template-columns: 1fr 160px; align-items: center; gap: 12px; font-size: 14px; }
 .cat-row .child { padding-left: 16px; }
+
+/* 健康 */
+.badge.warn { color: var(--warn); }
+.score { display: inline-flex; align-items: center; gap: 8px; }
+.bar { width: 80px; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--text-3); }
+.bar i.ok { background: var(--ok); }
+.bar i.warn { background: var(--warn); }
+.bar i.bad { background: var(--bad); }
+.linkbtn { background: none; border: 0; padding: 0; min-height: 32px; color: var(--accent); cursor: pointer; font-size: 13px; }
+.linkbtn:hover { text-decoration: underline; }
+.health { flex: 1 1 100%; display: grid; gap: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.breaker { display: grid; gap: 8px; padding: 12px 14px; border-radius: 8px; background: rgb(232 112 95 / 0.1); border: 1px solid rgb(232 112 95 / 0.35); font-size: 14px; }
+.breaker strong { color: var(--bad); margin-right: 6px; }
+.breaker .faint { font-size: 13px; }
+.layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.layer { padding: 10px 12px; border-radius: 8px; background: var(--surface-2); display: grid; gap: 4px; align-content: start; }
+.lh { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.lh .faint { font-weight: 400; font-size: 12px; }
+.ld { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.lt { font-size: 12px; }
+.bad-text { color: var(--bad); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
+.dot.ok { background: var(--ok); }
+.dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); }
+.parts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--text-2); }
+.parts b { color: var(--text); font-weight: 600; }
+.two-col { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 760px) { .two-col { grid-template-columns: 1fr; } }
+.two-col h3 { margin: 0 0 6px; font-size: 14px; }
+.log { padding: 10px 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); font-size: 12px; line-height: 1.7; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.log .bad { color: var(--bad); }
+.log .brk { color: var(--warn); }
 </style>

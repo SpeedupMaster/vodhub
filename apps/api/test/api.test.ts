@@ -4,20 +4,31 @@ import { buildApp } from '../src/app.ts';
 import { Collector, type Logger } from '../src/collector/collector.ts';
 import { openDb, type DbHandle } from '../src/db/client.ts';
 import { seed } from '../src/db/seed.ts';
+import { computeScore, cooldownMin } from '../src/health/service.ts';
 import { adPlaylist, cmsHandler } from './fixtures/cms.ts';
 
 const quiet: Logger = { info() {}, warn() {}, error() {} };
 
 const MASTER = ['#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=200000', 'low.m3u8', '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720', 'hd/index.m3u8'].join('\n');
 
-/** 假 fetch：a.test / b.test 两个模拟资源站；a.test/hls/ 下是插了广告的 m3u8 */
-const handlers = { 'a.test': cmsHandler('a', { hlsBaseUrl: 'http://a.test' }), 'b.test': cmsHandler('b', { brokenBaseUrl: 'http://b.test' }) };
+/** 假 fetch：a.test / b.test 两个模拟资源站；a.test/hls/ 下是插了广告的 m3u8；b2.test 是 b 的备用域名 */
+const handlers: Record<string, (url: URL) => unknown> = {
+  'a.test': cmsHandler('a', { hlsBaseUrl: 'http://a.test' }),
+  'b.test': cmsHandler('b', { brokenBaseUrl: 'http://b.test' }),
+};
+handlers['b2.test'] = handlers['b.test']!;
+/** 模拟宕机的域名 */
+const down = new Set<string>();
+/** 测试时钟偏移（快进熔断冷却） */
+let clockOffset = 0;
 const fakeFetch = async (input: string) => {
   const url = new URL(input);
+  if (down.has(url.host)) return new Response('bad gateway', { status: 502 });
+  if (url.pathname.endsWith('.ts')) return new Response(new Uint8Array(600 * 1024));
   if (url.host === 'm.test') return new Response(url.pathname === '/master.m3u8' ? MASTER : adPlaylist());
   if (url.pathname.startsWith('/hls/')) return new Response(adPlaylist());
   if (url.pathname.startsWith('/broken/')) return new Response('gone', { status: 404 });
-  const h = handlers[url.host as keyof typeof handlers];
+  const h = handlers[url.host];
   if (!h) return new Response('not found', { status: 404 });
   return new Response(JSON.stringify(h(url)), { headers: { 'content-type': 'application/json' } });
 };
@@ -31,7 +42,7 @@ beforeAll(async () => {
   await handle.migrate();
   await seed(handle.db);
   collector = new Collector(handle.db, quiet, fakeFetch);
-  app = await buildApp({ db: handle.db, collector, sitePassword: '', cookieSecret: 'x'.repeat(32), cookieSecure: false, hlsFetch: fakeFetch });
+  app = await buildApp({ db: handle.db, collector, sitePassword: '', cookieSecret: 'x'.repeat(32), cookieSecure: false, hlsFetch: fakeFetch, now: () => Date.now() + clockOffset });
 });
 
 afterAll(async () => {
@@ -298,6 +309,153 @@ describe('片头片尾与影片管理', () => {
     expect(byTitle.items[0]).toMatchObject({ title: '半山听雨', sourceCount: 1 });
     const byId = (await json('GET', `/api/admin/videos?q=${byTitle.items[0].id}`)).body;
     expect(byId.items).toHaveLength(1);
+  });
+});
+
+describe('健康检测与熔断', () => {
+  type Src = { id: number; name: string; backupUrls: string[]; health: { status: string; score: number | null; breaker: string; consecutiveFails: number; openCount: number; openUntil: string | null } };
+  const sourceByName = async (name: string) => ((await json('GET', '/api/admin/sources')).body as Src[]).find((s) => s.name === name)!;
+  const playFog = async () => {
+    const id = (await json('GET', '/api/search?q=雾港来信')).body.items[0].id;
+    return (await json('GET', `/api/play/${id}?ep=n1`)).body.candidates as { lineId: number; sourceName: string; health: string; demoted: boolean }[];
+  };
+
+  it('健康分公式与冷却时长', () => {
+    expect([1, 2, 3, 4, 6, 7, 10].map(cooldownMin)).toEqual([10, 20, 40, 80, 320, 360, 360]);
+    const now = Date.now();
+    const perfect = computeScore({
+      checks: [
+        { ok: true, layer: 'api', latencyMs: 200, speedKBps: null },
+        { ok: true, layer: 'play', latencyMs: 300, speedKBps: 4096 },
+      ],
+      latestDataAt: new Date(now - 3600_000),
+      userOk: 5,
+      userFail: 0,
+      now,
+    });
+    expect(perfect?.score).toBe(100);
+    expect(computeScore({ checks: [], latestDataAt: null, userOk: 0, userFail: 0, now })).toBeNull();
+    // 只有一次失败的接口检测：可用率 0、响应 0、无播放样本给 0.6 速度分、新鲜度未知 0.5
+    expect(computeScore({ checks: [{ ok: false, layer: 'api', latencyMs: null, speedKBps: null }], latestDataAt: null, userOk: 0, userFail: 0, now })?.score).toBe(30);
+  });
+
+  it('立即探测：接口层 + 播放层，计算健康分', async () => {
+    const a = await sourceByName('源A');
+    const res = await json('POST', `/api/admin/sources/${a.id}/probe`);
+    expect(res.status).toBe(200);
+    expect(res.body.api).toMatchObject({ layer: 'api', ok: true });
+    expect(res.body.api.detail).toMatch(/^200 \d+ms list=6/);
+    expect(res.body.play).toHaveLength(3);
+    expect(res.body.play.every((p: { ok: boolean; speedKBps: number }) => p.ok && p.speedKBps > 300)).toBe(true);
+    expect(res.body.health).toMatchObject({ status: 'healthy', breaker: 'closed' });
+    expect(res.body.health.score).toBeGreaterThanOrEqual(80);
+    expect(res.body.health.latestDataAt).toBeTruthy();
+  });
+
+  it('播放层：m3u8 打不开记为失败，健康分下降', async () => {
+    const b = await sourceByName('源B');
+    const res = await json('POST', `/api/admin/sources/${b.id}/probe`);
+    expect(res.body.api.ok).toBe(true);
+    expect(res.body.play.length).toBeGreaterThan(0);
+    expect(res.body.play.every((p: { ok: boolean; detail: string }) => !p.ok && p.detail.includes('m3u8 404'))).toBe(true);
+    const detail = (await json('GET', `/api/admin/sources/${b.id}/health`)).body;
+    expect(detail.layers.play).toMatchObject({ ok: 0, avgSpeedKBps: null });
+    expect(detail.health.score).toBeLessThan(70);
+    expect(detail.health.breaker).toBe('closed'); // 播放层失败不触发熔断
+  });
+
+  it('用户层：同一线路 10 分钟内失败 3 次就排到后面', async () => {
+    const before = await playFog();
+    const lineA = before.find((c) => c.sourceName === '源A')!.lineId;
+    expect((await json('POST', '/api/play/report', { lineId: 999999, kind: 'fail' })).body.ok).toBe(false);
+    for (let i = 0; i < 3; i++) expect((await json('POST', '/api/play/report', { lineId: lineA, kind: 'fail', reason: 'test' })).body.ok).toBe(true);
+    const after = await playFog();
+    expect(after.at(-1)).toMatchObject({ sourceName: '源A', demoted: true });
+    expect(after[0]).toMatchObject({ sourceName: '源B', demoted: false });
+    // 10 分钟后恢复
+    clockOffset += 11 * 60_000;
+    expect((await playFog()).find((c) => c.sourceName === '源A')!.demoted).toBe(false);
+  });
+
+  it('熔断：连续 5 次失败打开，冷却中跳过定时检测和采集，半开探测失败冷却翻倍，成功后恢复', async () => {
+    const b = await sourceByName('源B');
+    down.add('b.test');
+    try {
+      for (let i = 0; i < 4; i++) await json('POST', `/api/admin/sources/${b.id}/probe`);
+      expect((await sourceByName('源B')).health).toMatchObject({ breaker: 'closed', consecutiveFails: 4 });
+      const fifth = await json('POST', `/api/admin/sources/${b.id}/probe`);
+      expect(fifth.body.api).toMatchObject({ ok: false, detail: expect.stringContaining('502') });
+      expect(fifth.body.play).toEqual([]);
+      let h = (await sourceByName('源B')).health;
+      expect(h).toMatchObject({ breaker: 'open', status: 'down', openCount: 1 });
+      expect(Math.round((Date.parse(h.openUntil!) - (Date.now() + clockOffset)) / 60_000)).toBe(10);
+
+      // 熔断中：播放排最后、仪表盘有待处理、定时检测和采集都跳过
+      expect((await playFog()).at(-1)).toMatchObject({ sourceName: '源B', health: 'down' });
+      const dash = (await json('GET', '/api/admin/dashboard')).body;
+      expect(dash.kpis).toMatchObject({ sourcesTotal: 2, sourcesOpen: 1, sourcesUsable: 1 });
+      expect(dash.todos.some((t: { kind: string; text: string }) => t.kind === 'breaker' && t.text.includes('源B'))).toBe(true);
+      expect(dash.uptime).toHaveLength(2);
+      expect(dash.uptime[0].cells).toHaveLength(24);
+      expect(dash.tasks.map((t: { name: string }) => t.name)).toEqual(['collect', 'health-api', 'health-play', 'cleanup']);
+      expect(dash.schedulerOn).toBe(false);
+      await app.tasks.runNow('health-api');
+      expect(app.tasks.get('health-api')!.lastResult).toContain('跳过 1');
+      await app.tasks.runNow('collect');
+      expect(app.tasks.get('collect')!.lastResult).toContain('跳过 1');
+
+      // 冷却结束 → 半开，探测失败 → 再次熔断，冷却 20 分钟
+      clockOffset += 11 * 60_000;
+      expect((await sourceByName('源B')).health.breaker).toBe('half_open');
+      await json('POST', `/api/admin/sources/${b.id}/probe`);
+      h = (await sourceByName('源B')).health;
+      expect(h).toMatchObject({ breaker: 'open', openCount: 2 });
+      expect(Math.round((Date.parse(h.openUntil!) - (Date.now() + clockOffset)) / 60_000)).toBe(20);
+
+      // 冷却结束，定时检测作为半开探测，成功后恢复
+      clockOffset += 21 * 60_000;
+      down.delete('b.test');
+      const res = await json('POST', '/api/admin/tasks/health-api/run', { wait: true });
+      expect(res.body.lastResult).toContain('检测 2 个源');
+      expect((await sourceByName('源B')).health).toMatchObject({ breaker: 'closed', consecutiveFails: 0, openCount: 0 });
+      const log = (await json('GET', `/api/admin/sources/${b.id}/health`)).body.log as { layer: string; ok: boolean; detail: string }[];
+      const events = log.filter((l) => l.layer === 'breaker').map((l) => l.detail);
+      expect(events[0]).toContain('熔断已解除');
+      expect(events[1]).toContain('半开探测失败');
+      expect(events[2]).toContain('连续 5 次失败');
+    } finally {
+      down.delete('b.test');
+    }
+  });
+
+  it('主地址不通时用备用地址', async () => {
+    const b = await sourceByName('源B');
+    expect((await json('PATCH', `/api/admin/sources/${b.id}`, { backupUrls: ['ftp://x'] })).status).toBe(400);
+    await json('PATCH', `/api/admin/sources/${b.id}`, { backupUrls: ['http://b2.test/api.php/provide/vod'] });
+    expect((await sourceByName('源B')).backupUrls).toEqual(['http://b2.test/api.php/provide/vod']);
+    down.add('b.test');
+    try {
+      const res = await json('POST', `/api/admin/sources/${b.id}/probe`, { play: false });
+      expect(res.body.api).toMatchObject({ ok: true, detail: expect.stringContaining('备用地址 b2.test') });
+      const run = await collector.run(b.id, 'incremental', { hours: 24 });
+      expect(run.status).toBe('ok');
+    } finally {
+      down.delete('b.test');
+      await json('PATCH', `/api/admin/sources/${b.id}`, { backupUrls: [] });
+    }
+  });
+
+  it('手动恢复关闭熔断器', async () => {
+    const b = await sourceByName('源B');
+    down.add('b.test');
+    try {
+      for (let i = 0; i < 5; i++) await json('POST', `/api/admin/sources/${b.id}/probe`, { play: false });
+      expect((await sourceByName('源B')).health.breaker).toBe('open');
+      const res = await json('POST', `/api/admin/sources/${b.id}/reset`);
+      expect(res.body).toMatchObject({ breaker: 'closed', consecutiveFails: 0 });
+    } finally {
+      down.delete('b.test');
+    }
   });
 });
 

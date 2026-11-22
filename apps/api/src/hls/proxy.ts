@@ -152,6 +152,8 @@ export class HlsProxy {
       if (!g.removed.length) continue;
       for (const h of g.hits) counts.set(h.rule, (counts.get(h.rule) ?? 0) + 1);
     }
+    // 每天去掉的广告段数（仪表盘用）
+    counts.set(AD_GROUPS_KEY, report.removedGroups);
     const day = new Date().toLocaleDateString('sv-SE');
     for (const [rule, n] of counts) {
       await this.db
@@ -273,3 +275,6 @@ export class HlsProxy {
 }
 
 export { BUILTIN_AD_RULES };
+
+/** ad_rule_hits 里记录每天去广告段数的特殊键 */
+export const AD_GROUPS_KEY = '_groups';

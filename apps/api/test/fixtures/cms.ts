@@ -100,11 +100,23 @@ export function cmsHandler(which: 'a' | 'b', opts: { brokenBaseUrl?: string; hls
   const pageSize = opts.pageSize ?? 6;
   return (url: URL): unknown => {
     const ac = url.searchParams.get('ac');
-    if (ac === 'list') return { code: 1, msg: '数据列表', class: CLASSES, list: [] };
     const pg = Number(url.searchParams.get('pg') ?? 1);
     const h = Number(url.searchParams.get('h') ?? 0);
     const filtered = h ? all.filter((v) => v.time >= '2026-11-20') : all;
     const slice = filtered.slice((pg - 1) * pageSize, pg * pageSize);
+    if (ac === 'list') {
+      // 列表接口：分类 + 简要条目（健康检测用它判断接口是否正常、数据是否更新）
+      return {
+        code: 1,
+        msg: '数据列表',
+        page: pg,
+        pagecount: Math.max(1, Math.ceil(filtered.length / pageSize)),
+        limit: String(pageSize),
+        total: filtered.length,
+        class: CLASSES,
+        list: slice.map((v) => ({ vod_id: v.id, vod_name: v.name, type_id: v.typeId, vod_remarks: v.remarks, vod_time: v.time, vod_play_from: playUrl(v, which).from })),
+      };
+    }
     return {
       code: 1,
       page: pg,

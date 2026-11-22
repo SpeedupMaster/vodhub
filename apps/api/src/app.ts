@@ -6,16 +6,21 @@ import { registerAuth } from './auth.ts';
 import type { FetchLike } from './collector/applecms.ts';
 import { Collector, SourceBusyError } from './collector/collector.ts';
 import type { Db } from './db/client.ts';
+import { HealthService } from './health/service.ts';
 import { HlsProxy, ProxyError } from './hls/proxy.ts';
 import { AdminService } from './services/admin.ts';
+import { registerDefaultTasks, TaskBusyError, TaskRunner } from './jobs/runner.ts';
 import { AdsAdminService } from './services/ads-admin.ts';
 import { CatalogService } from './services/catalog.ts';
+import { DashboardService } from './services/dashboard.ts';
 import { SettingsService } from './services/settings.ts';
 import { VideoAdminError, VideosAdminService } from './services/videos-admin.ts';
 
 declare module 'fastify' {
   interface FastifyInstance {
     collector: Collector;
+    health: HealthService;
+    tasks: TaskRunner;
   }
 }
 
@@ -30,6 +35,12 @@ export interface AppDeps {
   logger?: FastifyServerOptions['logger'];
   /** m3u8 代理用的 fetch（测试注入） */
   hlsFetch?: FetchLike;
+  /** 健康检测用的 fetch（测试注入），默认同 hlsFetch */
+  healthFetch?: FetchLike;
+  /** 当前时间（测试快进熔断冷却） */
+  now?: () => number;
+  /** 定时增量采集间隔（分钟） */
+  collectIntervalMin?: number;
 }
 
 const id = z.coerce.number().int().positive();
@@ -49,6 +60,15 @@ const sourceFields = z.object({
   requestIntervalMs: z.number().int().min(0).max(60000),
   headers: z.record(z.string(), z.string()),
   adFilter: z.boolean(),
+  backupUrls: z
+    .array(
+      z
+        .string()
+        .trim()
+        .url()
+        .refine((u) => /^https?:\/\//i.test(u), '只支持 http / https 地址'),
+    )
+    .max(5),
 });
 const sourceInput = sourceFields.extend({
   format: sourceFields.shape.format.default('json'),
@@ -57,6 +77,7 @@ const sourceInput = sourceFields.extend({
   requestIntervalMs: sourceFields.shape.requestIntervalMs.default(500),
   headers: sourceFields.shape.headers.default({}),
   adFilter: sourceFields.shape.adFilter.default(true),
+  backupUrls: sourceFields.shape.backupUrls.default([]),
 });
 
 const adRuleFields = z.object({
@@ -100,10 +121,17 @@ export async function buildApp(deps: AppDeps) {
   const app = Fastify({ logger: deps.logger ?? false, trustProxy: true });
   const collector = deps.collector ?? new Collector(deps.db, app.log);
   app.decorate('collector', collector);
+  const health = new HealthService(deps.db, collector, { fetch: deps.healthFetch ?? deps.hlsFetch, now: deps.now, log: app.log });
+  app.decorate('health', health);
+  const tasks = new TaskRunner(app.log);
+  registerDefaultTasks(tasks, { db: deps.db, collector, health, log: app.log, collectIntervalMin: deps.collectIntervalMin ?? 20 });
+  app.decorate('tasks', tasks);
+  app.addHook('onClose', async () => tasks.stop());
   const settings = new SettingsService(deps.db);
   const proxy = new HlsProxy(deps.db, settings, deps.cookieSecret, deps.hlsFetch);
-  const catalog = new CatalogService(deps.db, settings, proxy);
-  const admin = new AdminService(deps.db, collector);
+  const catalog = new CatalogService(deps.db, settings, proxy, health);
+  const admin = new AdminService(deps.db, collector, health);
+  const dashboard = new DashboardService(deps.db, health, admin, tasks);
   const adsAdmin = new AdsAdminService(deps.db, settings, proxy);
   const videosAdmin = new VideosAdminService(deps.db);
 
@@ -116,7 +144,7 @@ export async function buildApp(deps: AppDeps) {
       const custom = err.issues.find((i) => i.code === 'custom');
       return reply.code(400).send({ error: custom?.message ?? '参数错误', issues: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`) });
     }
-    if (err instanceof SourceBusyError) return reply.code(409).send({ error: err.message });
+    if (err instanceof SourceBusyError || err instanceof TaskBusyError) return reply.code(409).send({ error: err.message });
     if (err instanceof ProxyError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof VideoAdminError) return reply.code(400).send({ error: err.message });
     const status = (err as { statusCode?: number }).statusCode ?? 500;
@@ -165,6 +193,19 @@ export async function buildApp(deps: AppDeps) {
     const q = z.object({ ep: z.string().regex(/^[ns]\d+$/).optional(), line: id.optional() }).parse(req.query);
     const info = await catalog.play(videoId, q.ep, q.line, req.userKey);
     return info ?? reply.code(404).send({ error: '没有可播放的线路' });
+  });
+
+  // 播放器上报（用户层检测）：成功 / 失败 / 卡顿
+  app.post('/api/play/report', { logLevel: 'warn' }, async (req) => {
+    const body = z
+      .object({
+        lineId: z.number().int().positive(),
+        episodeId: z.number().int().positive().optional(),
+        kind: z.enum(['ok', 'fail', 'stall']),
+        reason: z.string().max(200).optional(),
+      })
+      .parse(typeof req.body === 'string' ? JSON.parse(req.body) : req.body);
+    return { ok: await health.report(req.userKey, body) };
   });
 
   app.put('/api/videos/:id/prefs', async (req) => {
@@ -265,6 +306,39 @@ export async function buildApp(deps: AppDeps) {
       .parse(req.body ?? {});
     const runId = await collector.start(sourceId, body.mode, { hours: body.hours });
     return reply.code(202).send({ runId });
+  });
+
+  // 健康检测 / 熔断
+  app.get('/api/admin/sources/:id/health', (req) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    return health.detail(sourceId);
+  });
+  app.post('/api/admin/sources/:id/probe', async (req, reply) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    const body = z.object({ play: z.boolean().default(true) }).parse(req.body ?? {});
+    try {
+      const api = await health.checkApi(sourceId);
+      const play = body.play && api.ok ? await health.checkPlay(sourceId) : [];
+      return { api, play, health: await health.get(sourceId) };
+    } catch (err) {
+      return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+  app.post('/api/admin/sources/:id/reset', async (req) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    await health.reset(sourceId);
+    return health.get(sourceId);
+  });
+
+  app.get('/api/admin/dashboard', () => dashboard.get());
+  app.get('/api/admin/tasks', () => tasks.list());
+  app.post('/api/admin/tasks/:name/run', async (req, reply) => {
+    const { name } = z.object({ name: z.string().max(40) }).parse(req.params);
+    const { wait } = z.object({ wait: z.boolean().default(false) }).parse(req.body ?? {});
+    if (!tasks.has(name)) return reply.code(404).send({ error: '任务不存在' });
+    const done = tasks.runNow(name);
+    if (wait) await done;
+    return reply.code(wait ? 200 : 202).send(tasks.get(name));
   });
 
   // 去广告规则

@@ -11,7 +11,7 @@ export const router = createRouter({
     { path: '/v/:id(\\d+)', name: 'detail', component: () => import('./views/DetailView.vue') },
     { path: '/play/:id(\\d+)', name: 'play', component: () => import('./views/PlayView.vue') },
     { path: '/history', name: 'history', component: () => import('./views/HistoryView.vue') },
-    { path: '/admin', redirect: '/admin/sources' },
+    { path: '/admin', name: 'admin-dashboard', component: () => import('./views/admin/DashboardView.vue') },
     { path: '/admin/sources', name: 'admin-sources', component: () => import('./views/admin/SourcesView.vue') },
     { path: '/admin/ad-rules', name: 'admin-ad-rules', component: () => import('./views/admin/AdRulesView.vue') },
     { path: '/admin/videos', name: 'admin-videos', component: () => import('./views/admin/VideosView.vue') },

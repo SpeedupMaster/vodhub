@@ -15,6 +15,7 @@ import {
 import { and, asc, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { categories, episodes, playLines, sources, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
+import type { HealthService } from '../health/service.ts';
 import type { HlsProxy } from '../hls/proxy.ts';
 import type { SettingsService } from './settings.ts';
 
@@ -54,6 +55,7 @@ export class CatalogService {
     private readonly db: Db,
     private readonly settings: SettingsService,
     private readonly proxy: HlsProxy,
+    private readonly health: HealthService,
   ) {}
 
   async categories(): Promise<Category[]> {
@@ -220,7 +222,7 @@ export class CatalogService {
 
   /**
    * 播放候选：在每条线路里找“同一集”（按集号，其次按顺序），
-   * 顺序 = 指定线路 → 上次播放的线路 → 源权重。前端按顺序尝试，失败自动切下一个。
+   * 顺序见下方排序（指定线路 → 健康分层 → 上次线路 → 权重 × 健康分）。前端按顺序尝试，失败自动切下一个。
    */
   async play(videoId: number, epKey: string | undefined, lineId: number | undefined, userKey: string): Promise<PlayInfo | null> {
     const [v] = await this.db.select({ id: videos.id, title: videos.title }).from(videos).where(eq(videos.id, videoId));
@@ -239,11 +241,18 @@ export class CatalogService {
     const adOn = (await this.settings.adFilter()).enabled;
 
     const key = epKey ?? h?.epKey ?? episodeKey(lines[0]!.episodes[0] ?? { epNo: null, sort: 0 });
-    const preferred = [lineId, h?.lineId].filter((x): x is number => x != null);
+    // 顺序：指定线路 → 健康分层（源不可用 / 线路刚被用户上报多次失败的排后面）→ 上次播放的线路 → 权重 × 健康分
+    const healthMap = await this.health.all();
+    const demoted = await this.health.demotedLines(lines.map((l) => l.lineId));
+    const healthOf = (sourceId: number) => healthMap.get(sourceId) ?? this.health.toPublic(undefined);
+    const tier = (l: (typeof lines)[number]) => (healthOf(l.sourceId).status === 'down' || demoted.has(l.lineId) ? 1 : 0);
+    const priority = (l: (typeof lines)[number]) => (l.weight * (healthOf(l.sourceId).score ?? 70)) / 100;
     const ordered = [...lines].sort((a, b) => {
-      const pa = preferred.indexOf(a.lineId);
-      const pb = preferred.indexOf(b.lineId);
-      return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb);
+      if (lineId != null && (a.lineId === lineId) !== (b.lineId === lineId)) return a.lineId === lineId ? -1 : 1;
+      if (tier(a) !== tier(b)) return tier(a) - tier(b);
+      const last = h?.lineId;
+      if (last != null && (a.lineId === last) !== (b.lineId === last)) return a.lineId === last ? -1 : 1;
+      return priority(b) - priority(a);
     });
 
     const candidates = ordered
@@ -257,6 +266,8 @@ export class CatalogService {
         url: adOn && l.adFilter ? this.proxy.episodeUrl(ep!.id) : ep!.url,
         rawUrl: ep!.url,
         adFiltered: adOn && l.adFilter,
+        health: healthOf(l.sourceId).status,
+        demoted: demoted.has(l.lineId),
         label: ep!.label,
       }));
     if (candidates.length === 0) return null;

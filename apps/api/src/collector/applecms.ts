@@ -42,6 +42,8 @@ export interface CmsPage {
 
 export interface AppleCmsOptions {
   apiUrl: string;
+  /** 备用接口地址：主地址请求失败时依次尝试 */
+  backupUrls?: string[];
   /** 只决定请求用的 ac 参数；解析时按返回内容自动识别 JSON / XML */
   format: 'json' | 'xml';
   headers?: Record<string, string>;
@@ -74,6 +76,18 @@ export function parseCmsTime(v: unknown): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/** 健康检测用的轻量探测结果 */
+export interface CmsProbe {
+  /** 实际成功的接口地址（可能是备用地址） */
+  baseUrl: string;
+  usedBackup: boolean;
+  status: number;
+  categories: number;
+  listCount: number;
+  /** 列表里最新一条的更新时间 */
+  newest: Date | null;
+}
+
 export class CmsError extends Error {
   constructor(message: string, readonly url: string) {
     super(message);
@@ -92,18 +106,21 @@ export class AppleCmsClient {
 
   constructor(private readonly opts: AppleCmsOptions) {
     this.fetchImpl = opts.fetch ?? ((url, init) => fetch(url, init));
+    this.lastBaseUrl = opts.apiUrl;
   }
 
-  buildUrl(params: Record<string, string | number | undefined>): string {
-    const url = new URL(this.opts.apiUrl);
+  /** 最近一次请求成功用的接口地址 */
+  lastBaseUrl: string;
+
+  buildUrl(params: Record<string, string | number | undefined>, base = this.opts.apiUrl): string {
+    const url = new URL(base);
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== '') url.searchParams.set(k, String(v));
     }
     return url.toString();
   }
 
-  private async getText(url: string): Promise<string> {
-    const retries = this.opts.retries ?? 2;
+  private async getOnce(url: string, retries: number): Promise<{ text: string; status: number }> {
     let lastError: unknown;
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
@@ -112,15 +129,36 @@ export class AppleCmsClient {
           signal: AbortSignal.timeout(this.opts.timeoutMs ?? 15000),
         });
         if (!res.ok) throw new CmsError(`HTTP ${res.status}`, url);
-        return await res.text();
+        return { text: await res.text(), status: res.status };
       } catch (err) {
         lastError = err;
         if (err instanceof CmsError && /^HTTP 4/.test(err.message)) break; // 4xx 不重试
         if (attempt < retries) await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
       }
     }
-    const reason = lastError instanceof Error ? lastError.message : String(lastError);
-    throw new CmsError(`请求失败：${reason}`, url);
+    const reason = lastError instanceof Error ? (lastError.name === 'TimeoutError' ? `超时（>${this.opts.timeoutMs ?? 15000}ms）` : lastError.message) : String(lastError);
+    throw new CmsError(reason, url);
+  }
+
+  /**
+   * 请求并解析：先试主地址（按 retries 重试），失败后依次试备用地址（各一次）。
+   * 内容解析失败（被拦截成网页等）也会换下一个地址。
+   */
+  private async request(params: Record<string, string | number | undefined>) {
+    const bases = [this.opts.apiUrl, ...(this.opts.backupUrls ?? [])];
+    const errors: string[] = [];
+    for (const [i, base] of bases.entries()) {
+      const url = this.buildUrl(params, base);
+      try {
+        const { text, status } = await this.getOnce(url, i === 0 ? (this.opts.retries ?? 2) : 0);
+        const parsed = this.parse(text, url);
+        this.lastBaseUrl = base;
+        return { parsed, url, status, base, usedBackup: i > 0 };
+      } catch (err) {
+        errors.push(`${i === 0 ? '主地址' : `备用${i}`} ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    throw new CmsError(`请求失败：${errors.join('；')}`, this.buildUrl(params));
   }
 
   private parse(text: string, url: string): { kind: 'json'; data: any } | { kind: 'xml'; data: any } {
@@ -137,8 +175,7 @@ export class AppleCmsClient {
   }
 
   async categories(): Promise<CmsCategory[]> {
-    const url = this.buildUrl({ ac: 'list' });
-    const parsed = this.parse(await this.getText(url), url);
+    const { parsed } = await this.request({ ac: 'list' });
     if (parsed.kind === 'json') {
       const cls: any[] = Array.isArray(parsed.data.class) ? parsed.data.class : [];
       return cls
@@ -151,16 +188,43 @@ export class AppleCmsClient {
       .filter((c) => c.id != null && c.name);
   }
 
+  /** 健康检测：请求 ac=list&pg=1（不带播放地址，最轻），检查结构和最新数据时间 */
+  async probe(): Promise<CmsProbe> {
+    const { parsed, status, base, usedBackup, url } = await this.request({ ac: 'list', pg: 1 });
+    let categories = 0;
+    let times: unknown[] = [];
+    if (parsed.kind === 'json') {
+      const d = parsed.data;
+      if (!d || typeof d !== 'object') throw new CmsError('返回结构异常', url);
+      categories = Array.isArray(d.class) ? d.class.length : 0;
+      const list: any[] = Array.isArray(d.list) ? d.list : [];
+      times = list.map((v) => v?.vod_time);
+    } else {
+      const rss = parsed.data?.rss;
+      if (!rss) throw new CmsError('返回结构异常（没有 rss 节点）', url);
+      categories = (rss.class?.ty ?? []).length;
+      times = ((rss.list?.video ?? []) as any[]).map((v) => v?.last);
+    }
+    const dates = times.map(parseCmsTime).filter((d): d is Date => d !== null);
+    return {
+      baseUrl: base,
+      usedBackup,
+      status,
+      categories,
+      listCount: times.length,
+      newest: dates.length ? new Date(Math.max(...dates.map((d) => d.getTime()))) : null,
+    };
+  }
+
   /** 拉一页带播放地址的列表。hours：只要最近 N 小时更新的；typeId：只要某个分类 */
   async page(params: { pg: number; hours?: number; typeId?: number; ids?: string[] }): Promise<CmsPage> {
-    const url = this.buildUrl({
+    const { parsed } = await this.request({
       ac: this.opts.format === 'xml' ? 'videolist' : 'detail',
       pg: params.pg,
       h: params.hours,
       t: params.typeId,
       ids: params.ids?.join(','),
     });
-    const parsed = this.parse(await this.getText(url), url);
     if (parsed.kind === 'json') {
       const d = parsed.data;
       const list: any[] = Array.isArray(d.list) ? d.list : [];

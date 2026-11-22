@@ -56,7 +56,7 @@ async function logout() {
       </form>
       <div class="tools">
         <RouterLink to="/history" class="nav-link" :class="{ on: route.path === '/history' }">观看记录</RouterLink>
-        <RouterLink to="/admin/sources" class="nav-link" :class="{ on: route.path.startsWith('/admin') }">管理</RouterLink>
+        <RouterLink to="/admin" class="nav-link" :class="{ on: route.path.startsWith('/admin') }">管理</RouterLink>
         <button class="nav-link plain" type="button" @click="logout">退出</button>
       </div>
     </div>

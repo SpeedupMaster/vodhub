@@ -1,16 +1,22 @@
 import type {
   AdDebugResult,
   AdFilterSettings,
+  AdminDashboard,
+  AdminTask,
   AdminVideoDetail,
   AdminVideoRow,
   AdRulesOverview,
   Category,
   CollectRun,
+  HealthCheckRow,
   HistoryEntry,
   HomeData,
   Paged,
   PlayInfo,
+  PlayReportInput,
   SourceCategory,
+  SourceHealth,
+  SourceHealthDetail,
   SourceSummary,
   SkipPrefs,
   SourceTestResult,
@@ -80,6 +86,7 @@ export interface SourceInput {
   requestIntervalMs: number;
   headers: Record<string, string>;
   adFilter: boolean;
+  backupUrls: string[];
 }
 
 export interface AdRuleInput {
@@ -124,6 +131,11 @@ export const api = {
     }
   },
 
+  /** 播放器上报（用户层健康检测）；失败不影响播放 */
+  report(r: PlayReportInput) {
+    void fetch('/api/play/report', { method: 'POST', body: JSON.stringify(r), headers: { 'content-type': 'application/json' }, keepalive: true }).catch(() => {});
+  },
+
   admin: {
     sources: () => request<SourceSummary[]>('GET', '/api/admin/sources'),
     createSource: (s: SourceInput) => request<{ id: number }>('POST', '/api/admin/sources', s),
@@ -136,6 +148,13 @@ export const api = {
       request<{ ok: true }>('PUT', `/api/admin/sources/${id}/categories`, items),
     collect: (id: number, mode: 'full' | 'incremental', hours?: number) =>
       request<{ runId: number }>('POST', `/api/admin/sources/${id}/collect`, { mode, hours }),
+    sourceHealth: (id: number) => request<SourceHealthDetail>('GET', `/api/admin/sources/${id}/health`),
+    probeSource: (id: number, play = true) =>
+      request<{ api: HealthCheckRow; play: HealthCheckRow[]; health: SourceHealth }>('POST', `/api/admin/sources/${id}/probe`, { play }),
+    resetSource: (id: number) => request<SourceHealth>('POST', `/api/admin/sources/${id}/reset`),
+    dashboard: () => request<AdminDashboard>('GET', '/api/admin/dashboard'),
+    tasks: () => request<AdminTask[]>('GET', '/api/admin/tasks'),
+    runTask: (name: string, wait = false) => request<AdminTask>('POST', `/api/admin/tasks/${name}/run`, { wait }),
     runs: (sourceId?: number) => request<CollectRun[]>('GET', `/api/admin/runs${qs({ sourceId })}`),
 
     ads: () => request<AdRulesOverview>('GET', '/api/admin/ads'),

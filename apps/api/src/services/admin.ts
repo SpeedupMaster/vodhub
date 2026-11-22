@@ -1,6 +1,7 @@
 import { parsePlayData, type CollectRun, type SourceCategory, type SourceSummary, type SourceTestResult } from '@vodhub/shared';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Collector } from '../collector/collector.ts';
+import type { HealthService } from '../health/service.ts';
 import type { Db } from '../db/client.ts';
 import { collectRuns, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
 
@@ -13,12 +14,14 @@ export interface SourceInput {
   requestIntervalMs: number;
   headers: Record<string, string>;
   adFilter: boolean;
+  backupUrls: string[];
 }
 
 export class AdminService {
   constructor(
     private readonly db: Db,
     private readonly collector: Collector,
+    private readonly health: HealthService,
   ) {}
 
   async listSources(): Promise<SourceSummary[]> {
@@ -31,6 +34,7 @@ export class AdminService {
       })
       .from(sources)
       .orderBy(desc(sources.weight), sources.id);
+    const health = await this.health.all();
     return rows.map(({ s, ...counts }) => ({
       id: s.id,
       name: s.name,
@@ -41,6 +45,8 @@ export class AdminService {
       requestIntervalMs: s.requestIntervalMs,
       headers: s.headers,
       adFilter: s.adFilter,
+      backupUrls: s.backupUrls,
+      health: health.get(s.id) ?? this.health.toPublic(undefined),
       lastCollectedAt: s.lastCollectedAt?.toISOString() ?? null,
       ...counts,
       running: this.collector.isRunning(s.id),

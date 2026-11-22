@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PlayCandidate, PlayInfo, VideoDetail } from '@vodhub/shared';
-import Hls, { ErrorTypes, Events } from 'hls.js';
+import Hls, { ErrorDetails, ErrorTypes, Events } from 'hls.js';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { api, type HistoryInput } from '../api.ts';
@@ -110,8 +110,13 @@ function clearTimers() {
   firstFrameTimer = undefined;
 }
 
+/** 每次 start 绑定在 video 上的监听器；换线路时一起解绑，避免旧线路的回调在新线路上触发 */
+let listeners: AbortController | null = null;
+
 function teardown() {
   clearTimers();
+  listeners?.abort();
+  listeners = null;
   hls.value?.destroy();
   hls.value = null;
   const v = videoEl.value;
@@ -161,6 +166,7 @@ function fail(reason: string) {
     return;
   }
   failures.value.push({ name: candName(c), reason });
+  api.report({ lineId: c.lineId, episodeId: c.episodeId, kind: 'fail', reason });
   // 往后找还没失败过的线路，到末尾再从头找（手动选了后面的线路时也能回到前面能用的）
   const all = info.value?.candidates ?? [];
   const failed = new Set(failures.value.map((f) => f.name));
@@ -173,6 +179,13 @@ function fail(reason: string) {
     teardown();
     state.value = 'failed';
   }
+}
+
+let lastStallAt = 0;
+
+const HEALTH_TEXT: Record<PlayCandidate['health'], string> = { healthy: '健康', degraded: '降级', down: '不可用', unknown: '未检测' };
+function candTitle(c: PlayCandidate) {
+  return `${c.sourceName} · 源状态：${HEALTH_TEXT[c.health]}${c.demoted ? ' · 最近多次播放失败，已排到后面' : ''}`;
 }
 
 function start(i: number, startAt: number) {
@@ -191,8 +204,11 @@ function start(i: number, startAt: number) {
   const onReady = () => {
     clearTimers();
     state.value = 'ready';
+    api.report({ lineId: c.lineId, episodeId: c.episodeId, kind: 'ok' });
   };
-  v.addEventListener('loadeddata', onReady, { once: true });
+  listeners = new AbortController();
+  const { signal } = listeners;
+  v.addEventListener('loadeddata', onReady, { once: true, signal });
 
   if (Hls.isSupported()) {
     const h = new Hls({ startPosition: startAt > 0 ? startAt : -1, enableWorker: true });
@@ -206,7 +222,14 @@ function start(i: number, startAt: number) {
       h.on(Events.LEVEL_LOADED, readAds);
     }
     h.on(Events.ERROR, (_e, data) => {
-      if (!data.fatal) return;
+      if (!data.fatal) {
+        // 卡顿上报：同一线路每分钟最多一次
+        if (data.details === ErrorDetails.BUFFER_STALLED_ERROR && Date.now() - lastStallAt > 60_000) {
+          lastStallAt = Date.now();
+          api.report({ lineId: c.lineId, episodeId: c.episodeId, kind: 'stall' });
+        }
+        return;
+      }
       if (data.type === ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
         mediaRecovered = true;
         h.recoverMediaError();
@@ -225,8 +248,8 @@ function start(i: number, startAt: number) {
         .then((r) => (adInfo.value = parseAdsHeader(r.headers.get('x-vodhub-ads'))))
         .catch(() => {});
     }
-    v.addEventListener('loadedmetadata', () => startAt > 0 && (v.currentTime = startAt), { once: true });
-    v.addEventListener('error', () => fail('播放器错误'), { once: true });
+    v.addEventListener('loadedmetadata', () => startAt > 0 && (v.currentTime = startAt), { once: true, signal });
+    v.addEventListener('error', () => fail('播放器错误'), { once: true, signal });
   } else {
     clearTimers();
     error.value = '当前浏览器不支持 HLS 播放';
@@ -433,10 +456,14 @@ onBeforeUnmount(() => {
               :key="c.lineId"
               type="button"
               class="chip"
-              :class="{ on: i === candIdx, dead: failures.some((f) => f.name === candName(c)) }"
+              :class="{ on: i === candIdx, dead: failures.some((f) => f.name === candName(c)), weak: c.demoted }"
+              :title="candTitle(c)"
               @click="pick(i)"
             >
+              <span class="hdot" :class="c.health" aria-hidden="true"></span>
               {{ candName(c) }}
+              <span class="sr-only">（{{ candTitle(c) }}）</span>
+              <span v-if="c.demoted" class="weak-tag" aria-hidden="true">不稳定</span>
             </button>
           </div>
 
@@ -520,6 +547,12 @@ onBeforeUnmount(() => {
 .cands { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 10px; }
 .cands .label { font-size: 13px; margin-right: 6px; }
 .chip.dead { color: var(--bad); text-decoration: line-through; }
+.chip { gap: 6px; }
+.hdot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--text-3); }
+.hdot.healthy { background: var(--ok); }
+.hdot.degraded { background: var(--warn); }
+.hdot.down { background: var(--bad); }
+.weak-tag { font-size: 11px; color: var(--warn); }
 .tools { margin-top: 14px; padding: 12px 14px; display: grid; gap: 10px; }
 .toggles { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .switch { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; cursor: pointer; }
