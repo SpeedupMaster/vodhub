@@ -22,7 +22,8 @@ async function getText(url: string, signal: AbortSignal) {
   const timer = setTimeout(stop, PLAYLIST_TIMEOUT_MS);
   signal.addEventListener('abort', stop, { once: true });
   try {
-    const res = await fetch(url, { signal: ctl.signal });
+    // 不用缓存：正在播放的线路，播放器已经拉过列表和第一个分片，读缓存会测出假的高速度
+    const res = await fetch(url, { signal: ctl.signal, cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.text();
   } finally {
@@ -65,7 +66,7 @@ export async function measure(url: string, signal: AbortSignal): Promise<SpeedRe
     const s0 = performance.now();
     let bytes = 0;
     try {
-      const res = await fetch(seg.uri, { signal: ctl.signal });
+      const res = await fetch(seg.uri, { signal: ctl.signal, cache: 'no-store' });
       if (!res.ok || !res.body) throw new Error(`分片 HTTP ${res.status}`);
       const reader = res.body.getReader();
       try {
