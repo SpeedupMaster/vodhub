@@ -110,6 +110,13 @@ export interface PlayInfo {
   skip: SkipPrefs;
 }
 
+/** “为你推荐”的一项（M10） */
+export interface RecommendItem {
+  video: VideoCard;
+  /** 推荐理由，例如“看过《雾港来信》” */
+  reason: string;
+}
+
 export interface HomeData {
   continueWatching: (HistoryEntry & { video: VideoCard })[];
   /** 追的剧里有新集没看的 */
@@ -373,6 +380,10 @@ export interface OffsiteInfo {
   encrypt: boolean;
   hasPassphrase: boolean;
   uploading: boolean;
+  /** 远端还不是用当前口令加密的备份份数（含未加密、还没确认过的）（M10） */
+  staleCount: number;
+  rekeying: boolean;
+  lastRekey: { at: string; message: string; ok: boolean } | null;
 }
 
 export interface OffsiteInput {
@@ -620,6 +631,48 @@ export interface SessionUser {
   hasPassword: boolean;
   /** 隐藏的分类（slug）：首页、搜索、全站日历不显示 */
   hiddenCategories: string[];
+  /** 开启了两步验证（M10） */
+  twoFactor: boolean;
+}
+
+/** 登录 / 找回密码的结果：twoFactor 为 true 时还要输入验证码（M10） */
+export interface LoginResult {
+  ok: true;
+  twoFactor?: boolean;
+}
+
+/** 两步验证第二步的结果 */
+export interface TwoFactorLoginResult {
+  ok: true;
+  /** 用的是恢复码 */
+  usedRecovery: boolean;
+  /** 剩余恢复码数量 */
+  recoveryLeft: number;
+}
+
+export interface TwoFactorStatus {
+  enabled: boolean;
+  enabledAt: string | null;
+  recoveryLeft: number;
+}
+
+export interface TwoFactorSetup {
+  /** Base32 密钥，扫不了码时手动输入 */
+  secret: string;
+  /** otpauth:// 地址，生成二维码用 */
+  uri: string;
+}
+
+/** 登录设备（M10） */
+export interface SessionItem {
+  id: string;
+  /** 例如“Chrome · Windows” */
+  device: string;
+  ip: string;
+  createdAt: string;
+  lastSeenAt: string;
+  /** 就是当前这台设备 */
+  current: boolean;
 }
 
 export interface AuthMe {
@@ -655,6 +708,10 @@ export interface UserAdminItem {
   channels: number;
   /** 最近 30 天观看时长（秒） */
   watch30: number;
+  /** 开启了两步验证（M10） */
+  twoFactor: boolean;
+  /** 登录中的设备数（M10） */
+  sessions: number;
 }
 
 export interface InviteItem {

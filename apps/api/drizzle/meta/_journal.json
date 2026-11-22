@@ -64,6 +64,13 @@
       "when": 1795341901238,
       "tag": "0008_m8_recovery_folders",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795356714667,
+      "tag": "0009_m10_sessions_2fa",
+      "breakpoints": true
     }
   ]
 }

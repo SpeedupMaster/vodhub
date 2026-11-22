@@ -15,6 +15,7 @@ import {
   notifyPrefs,
   pushChannels,
   subscriptions,
+  userSessions,
   users,
   videoPrefs,
   watchDays,
@@ -90,6 +91,9 @@ export function normUsername(name: string) {
 }
 
 type UserRow = typeof users.$inferSelect;
+
+/** 关闭两步验证时清空的字段 */
+export const NO_2FA = { totpSecret: null, totpPending: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: [] as string[] };
 type InviteRow = typeof invites.$inferSelect;
 
 export interface UsersOptions {
@@ -126,12 +130,12 @@ export class UsersService {
     if (this.opts.resetOwnerPassword) {
       await this.db
         .update(users)
-        .set({ passwordHash: null, disabled: false, role: 'admin', sessionVersion: sql`${users.sessionVersion} + 1` })
+        .set({ passwordHash: null, disabled: false, role: 'admin', sessionVersion: sql`${users.sessionVersion} + 1`, ...NO_2FA })
         .where(eq(users.key, OWNER));
       log?.warn(
         this.opts.sitePassword
-          ? '已按 RESET_OWNER_PASSWORD 清除站长密码：现在用 SITE_PASSWORD 登录，登录后请重新设置密码并去掉这个环境变量'
-          : '已按 RESET_OWNER_PASSWORD 清除站长密码：没有设置 SITE_PASSWORD 且没有其他账号有密码时会进入免密码模式',
+          ? '已按 RESET_OWNER_PASSWORD 清除站长密码和两步验证：现在用 SITE_PASSWORD 登录，登录后请重新设置密码并去掉这个环境变量'
+          : '已按 RESET_OWNER_PASSWORD 清除站长密码和两步验证：没有设置 SITE_PASSWORD 且没有其他账号有密码时会进入免密码模式',
       );
     }
     this.cache = null;
@@ -147,6 +151,20 @@ export class UsersService {
 
   private invalidate() {
     this.cache = null;
+  }
+
+  /** 别的服务直接改了 users 表之后调用 */
+  reload() {
+    this.invalidate();
+  }
+
+  /** 校验自己的密码（开关两步验证等敏感操作前）；站长没设密码时用 SITE_PASSWORD */
+  async checkPassword(key: string, password: string): Promise<boolean> {
+    const u = await this.byKey(key);
+    if (!u) return false;
+    if (u.passwordHash) return verifyPassword(password, u.passwordHash);
+    if (u.key === OWNER && this.opts.sitePassword) return sameSecret(password, this.opts.sitePassword);
+    return false;
   }
 
   async byKey(key: string): Promise<UserRow | null> {
@@ -203,6 +221,7 @@ export class UsersService {
       timezoneSet: !!u.timezone,
       hasPassword: !!u.passwordHash,
       hiddenCategories: u.hiddenCategories,
+      twoFactor: !!u.totpEnabledAt,
     };
   }
 
@@ -383,7 +402,7 @@ export class UsersService {
       return new Map(rows.map((r) => [r.k, r.n]));
     };
     const since = addDays(zonedDate(this.now(), serverTimeZone()), -29);
-    const [follows, history, channels, watched] = await Promise.all([
+    const [follows, history, channels, watched, sessions] = await Promise.all([
       countBy(subscriptions),
       countBy(watchHistory),
       countBy(pushChannels),
@@ -393,6 +412,13 @@ export class UsersService {
         .where(and(inArray(watchDays.userKey, keys), gte(watchDays.day, since)))
         .groupBy(watchDays.userKey)
         .then((rows) => new Map(rows.map((r) => [r.k, Math.round(Number(r.s))]))),
+      this.db
+        .select({ k: userSessions.userKey, n: count() })
+        .from(userSessions)
+        .innerJoin(users, and(eq(users.key, userSessions.userKey), eq(users.sessionVersion, userSessions.version)))
+        .where(gte(userSessions.createdAt, new Date(this.now() - 30 * 86400_000)))
+        .groupBy(userSessions.userKey)
+        .then((rows) => new Map(rows.map((r) => [r.k, r.n]))),
     ]);
     const nameOf = (key: string | null) => {
       if (!key) return null;
@@ -415,6 +441,8 @@ export class UsersService {
       history: history.get(u.key) ?? 0,
       channels: channels.get(u.key) ?? 0,
       watch30: watched.get(u.key) ?? 0,
+      twoFactor: !!u.totpEnabledAt,
+      sessions: sessions.get(u.key) ?? 0,
     }));
 
     const inviteRows = await this.db.select().from(invites).orderBy(sql`${invites.id} desc`).limit(100);
@@ -477,11 +505,23 @@ export class UsersService {
     return pw;
   }
 
+  /** 成员丢了手机又没有恢复码：管理员关掉他的两步验证，所有设备退出登录 */
+  async adminResetTwoFactor(actorKey: string, key: string) {
+    const u = await this.target(actorKey, key);
+    if (!u.totpEnabledAt) throw new UserError('这个账号没有开启两步验证');
+    await this.db
+      .update(users)
+      .set({ ...NO_2FA, sessionVersion: sql`${users.sessionVersion} + 1` })
+      .where(eq(users.key, key));
+    this.invalidate();
+    return this.overview();
+  }
+
   /** 删除账号和它的观看记录、追剧、通知、推送渠道等个人数据 */
   async adminDelete(actorKey: string, key: string) {
     await this.target(actorKey, key);
     await this.db.transaction(async (tx) => {
-      for (const t of [watchHistory, videoPrefs, subscriptions, keywordSubs, notifications, emailCodes, pushChannels, notifyPrefs, favorites, favoriteFolders, watchDays]) {
+      for (const t of [watchHistory, videoPrefs, subscriptions, keywordSubs, notifications, emailCodes, pushChannels, notifyPrefs, favorites, favoriteFolders, watchDays, userSessions]) {
         await tx.delete(t).where(eq(t.userKey, key));
       }
       await tx.delete(users).where(eq(users.key, key));

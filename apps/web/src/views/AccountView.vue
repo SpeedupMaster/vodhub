@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import MyTabs from '../components/MyTabs.vue';
+import SessionsCard from '../components/SessionsCard.vue';
+import TwoFactorCard from '../components/TwoFactorCard.vue';
 import type { Category } from '@vodhub/shared';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { api, ApiError } from '../api.ts';
 import { browserTimeZone, loadMe, me, setUser, user } from '../lib/session.ts';
 
 type Note = { ok: boolean; text: string } | null;
-const notes = reactive<Record<'profile' | 'tz' | 'pw' | 'others' | 'lib', Note>>({ profile: null, tz: null, pw: null, others: null, lib: null });
-const busy = reactive({ profile: false, tz: false, pw: false, others: false, lib: false });
+const notes = reactive<Record<'profile' | 'tz' | 'pw' | 'lib', Note>>({ profile: null, tz: null, pw: null, lib: null });
+const busy = reactive({ profile: false, tz: false, pw: false, lib: false });
 
 const profile = reactive({ username: '', displayName: '' });
 const cats = ref<Category[]>([]);
@@ -100,12 +102,6 @@ const savePassword = () =>
     return wasOpen ? '密码已设置：以后访问需要登录，现在可以在后台“用户”里邀请其他人了' : '密码已修改，其他设备已退出登录';
   });
 
-const logoutOthers = () =>
-  run('others', async () => {
-    if (!confirm('让其他所有设备退出登录？这台设备保持登录。')) throw new Error('已取消');
-    await api.account.logoutOthers();
-    return '其他设备已退出登录';
-  });
 </script>
 
 <template>
@@ -206,14 +202,8 @@ const logoutOthers = () =>
         </div>
       </form>
 
-      <section v-if="!openMode" class="card sec" aria-labelledby="h-dev">
-        <h2 id="h-dev">登录设备</h2>
-        <p class="faint small">在别人的设备上登录过、或者手机丢了，可以让其他设备全部退出登录。修改密码也会让其他设备退出。</p>
-        <div class="ops">
-          <button class="btn" type="button" :disabled="busy.others" @click="logoutOthers">退出其他所有设备</button>
-          <span v-if="notes.others && notes.others.text !== '已取消'" class="small" :class="notes.others.ok ? 'ok' : 'bad'" role="status">{{ notes.others.text }}</span>
-        </div>
-      </section>
+      <TwoFactorCard v-if="!openMode" :username="user.username" />
+      <SessionsCard v-if="!openMode" />
     </div>
   </div>
 </template>

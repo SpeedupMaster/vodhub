@@ -95,6 +95,35 @@ export async function createEncryptStream(passphrase: string): Promise<Transform
 
 const BAD = '口令不对，或者文件不完整 / 已损坏';
 
+/** 读第一块需要的字节数（文件头 + 至多一整块） */
+export const PROBE_LEN = HEADER_LEN + CHUNK + TAG;
+
+/**
+ * 只看文件开头（文件头 + 第一块）判断能不能用这个口令解开（M10，重新加密远端旧备份时用）。
+ * head 至少要有 min(PROBE_LEN, total) 字节；total 是整个加密文件的长度。
+ */
+export async function opensWith(head: Buffer, total: number, passphrase: string): Promise<boolean> {
+  if (total < HEADER_LEN + TAG || head.length < Math.min(PROBE_LEN, total)) return false;
+  if (!head.subarray(0, MAGIC.length).equals(MAGIC)) return false;
+  const logN = head[MAGIC.length]!;
+  if (logN < 10 || logN > 22) return false;
+  const salt = Buffer.from(head.subarray(MAGIC.length + 1, MAGIC.length + 17));
+  const prefix = Buffer.from(head.subarray(MAGIC.length + 17, HEADER_LEN));
+  const key = await deriveKey(passphrase, salt, logN);
+  const final = total - HEADER_LEN <= CHUNK + TAG;
+  const block = head.subarray(HEADER_LEN, HEADER_LEN + Math.min(CHUNK + TAG, total - HEADER_LEN));
+  const d = createDecipheriv('aes-256-gcm', key, nonce(prefix, 0));
+  d.setAAD(aad(final));
+  d.setAuthTag(block.subarray(block.length - TAG));
+  try {
+    d.update(block.subarray(0, block.length - TAG));
+    d.final();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 解密流。认证失败时报错；调用方应先写到临时文件，成功后再改名 */
 export class DecryptStream extends Transform {
   private buf: Buffer = Buffer.alloc(0);

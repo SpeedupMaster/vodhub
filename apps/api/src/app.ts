@@ -34,6 +34,9 @@ import { MergeService } from './services/merges.ts';
 import { StatsService } from './services/stats.ts';
 import { systemInfo } from './services/system.ts';
 import { UserError, UsersService } from './services/users.ts';
+import { SessionsService } from './services/sessions.ts';
+import { TwoFactorService } from './services/twofactor.ts';
+import { RecommendService } from './services/recommend.ts';
 import type { MailTransportFactory } from './notify/mail.ts';
 
 declare module 'fastify' {
@@ -168,6 +171,7 @@ export async function buildApp(deps: AppDeps) {
   const settings = new SettingsService(deps.db);
   const users = new UsersService(deps.db, { sitePassword: deps.sitePassword, resetOwnerPassword: deps.resetOwnerPassword, now: deps.now });
   await users.init(app.log);
+  const sessions = new SessionsService(deps.db, deps.now);
   const notifyFetch = deps.notifyFetch ?? deps.healthFetch ?? deps.hlsFetch;
   const notify = new NotifyService(deps.db, settings, {
     secretKey: deps.secretKey ?? DEV_SECRET_KEY,
@@ -213,7 +217,8 @@ export async function buildApp(deps: AppDeps) {
     async extraCleanup() {
       const fp = await fingerprints.cleanup();
       const img = imgOpts.enabled ? await images.cleanup() : 0;
-      return `清理指纹候选 ${fp} 条${img ? `、图片缓存 ${img} 个` : ''}`;
+      const ses = await sessions.cleanup();
+      return `清理指纹候选 ${fp} 条${img ? `、图片缓存 ${img} 个` : ''}${ses ? `、过期登录 ${ses} 条` : ''}`;
     },
   });
   registerFollowTasks(tasks, { follow, notify });
@@ -224,12 +229,19 @@ export async function buildApp(deps: AppDeps) {
   const proxy = new HlsProxy(deps.db, settings, deps.cookieSecret, deps.hlsFetch, fingerprints);
   const stats = new StatsService(deps.db, (k) => users.timezone(k), deps.now);
   const catalog = new CatalogService(deps.db, settings, proxy, health, follow, users, stats);
+  const recommend = new RecommendService(deps.db, users, deps.now);
   const admin = new AdminService(deps.db, collector, health);
   const dashboard = new DashboardService(deps.db, health, admin, tasks, { merges, backups: deps.backup ? backups : null });
   const adsAdmin = new AdsAdminService(deps.db, settings, proxy, fingerprints);
 
   await app.register(cookie, { secret: deps.cookieSecret });
-  registerAuth(app, users, deps.cookieSecure, new RecoveryService(users, notify, app.log));
+  registerAuth(app, {
+    users,
+    secureCookie: deps.cookieSecure,
+    recovery: new RecoveryService(users, notify, app.log),
+    sessions,
+    twoFactor: new TwoFactorService(deps.db, users, new Sealer(deps.secretKey ?? DEV_SECRET_KEY), deps.now),
+  });
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) {
@@ -292,6 +304,13 @@ export async function buildApp(deps: AppDeps) {
     return detail ?? reply.code(404).send({ error: '影片不存在' });
   });
 
+  // 相似影片和为你推荐（M10）：单独请求，不拖慢详情页和首页
+  app.get('/api/videos/:id/similar', async (req) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    return recommend.similar(videoId, req.userKey);
+  });
+  app.get('/api/recommend', (req) => recommend.forYou(req.userKey));
+
   app.get('/api/play/:id', async (req, reply) => {
     const { id: videoId } = z.object({ id }).parse(req.params);
     const q = z.object({ ep: z.string().regex(/^[ns]\d+$/).optional(), line: id.optional() }).parse(req.query);
@@ -347,6 +366,7 @@ export async function buildApp(deps: AppDeps) {
   const saveHistory = async (req: { body: unknown; userKey: string }) => {
     const body = historyInput.parse(typeof req.body === 'string' ? JSON.parse(req.body) : req.body);
     await catalog.saveHistory(req.userKey, body);
+    recommend.forget(req.userKey);
     return { ok: true };
   };
   app.put('/api/history', saveHistory);
@@ -366,6 +386,7 @@ export async function buildApp(deps: AppDeps) {
     const { id: videoId } = z.object({ id }).parse(req.params);
     const body = z.object({ notify: z.boolean().optional() }).parse(req.body ?? {});
     await follow.follow(req.userKey, videoId);
+    recommend.forget(req.userKey);
     if (body.notify != null) return follow.setNotify(req.userKey, videoId, body.notify);
     return follow.status(req.userKey, videoId);
   });
@@ -512,6 +533,10 @@ export async function buildApp(deps: AppDeps) {
   app.post('/api/admin/users/:key/password', async (req) => {
     const { key } = userKeyParam.parse(req.params);
     return { password: await users.adminResetPassword(req.userKey, key) };
+  });
+  app.post('/api/admin/users/:key/2fa/reset', (req) => {
+    const { key } = userKeyParam.parse(req.params);
+    return users.adminResetTwoFactor(req.userKey, key);
   });
   app.delete('/api/admin/users/:key', async (req) => {
     const { key } = userKeyParam.parse(req.params);
@@ -794,6 +819,14 @@ export async function buildApp(deps: AppDeps) {
     offsite.upload(true).catch((err) => app.log.warn({ err }, '异地备份上传失败'));
     return reply.code(202).send({ started: true });
   });
+  // 换口令后把远端旧备份改用新口令加密（M10），同样后台进行
+  app.post('/api/admin/offsite/rekey', async (_req, reply) => {
+    const o = await offsite.info();
+    if (o.kind === 'none') throw new OffsiteError('先配置并保存异地备份');
+    if (!o.encrypt || !o.hasPassphrase) throw new OffsiteError('先开启加密并设置口令');
+    offsite.rekey().catch((err) => app.log.warn({ err }, '重新加密远端备份失败'));
+    return reply.code(202).send({ started: true });
+  });
   app.delete('/api/admin/images/cache', async () => ({ removed: imgOpts.enabled ? await images.clear() : 0 }));
 
   // 影片管理：合并 / 拆分
@@ -835,6 +868,7 @@ export async function buildApp(deps: AppDeps) {
   app.put('/api/favorites/:id', async (req, reply) => {
     const { id: videoId } = z.object({ id }).parse(req.params);
     if (!(await catalog.addFavorite(req.userKey, videoId))) return reply.code(404).send({ error: '影片不存在' });
+    recommend.forget(req.userKey);
     return { favorite: true };
   });
 

@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import type { VideoDetail } from '@vodhub/shared';
+import type { VideoCard, VideoDetail } from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { api } from '../api.ts';
+import PosterCard from '../components/PosterCard.vue';
 
 const route = useRoute();
 const detail = ref<VideoDetail | null>(null);
+/** 相似影片（M10）：和详情分开加载 */
+const similar = ref<VideoCard[]>([]);
 const error = ref('');
 const lineIdx = ref(0);
 const brokenPoster = ref(false);
@@ -65,8 +68,15 @@ watch(
   id,
   async (v) => {
     detail.value = null;
+    similar.value = [];
     error.value = '';
     brokenPoster.value = false;
+    void api
+      .similar(v)
+      .then((r) => {
+        if (id.value === v) similar.value = r;
+      })
+      .catch(() => undefined);
     try {
       const d = await api.detail(v);
       detail.value = d;
@@ -220,6 +230,16 @@ const playTo = computed(() => {
         </div>
       </section>
       <p v-else class="empty">暂无可播放的线路（采集源可能都已停用）</p>
+
+      <section v-if="similar.length" class="similar" aria-labelledby="h-similar">
+        <div class="section-head">
+          <h2 id="h-similar">相似影片</h2>
+          <span class="faint small">类型、主创或系列相近</span>
+        </div>
+        <div class="grid-posters">
+          <PosterCard v-for="v in similar" :key="v.id" :video="v" />
+        </div>
+      </section>
     </template>
     <p v-else class="empty">加载中…</p>
   </div>

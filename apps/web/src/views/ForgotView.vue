@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { api, ApiError } from '../api.ts';
+import TwoFactorStep from '../components/TwoFactorStep.vue';
 import { loadMe } from '../lib/session.ts';
 
 const LAST_USER = 'vodhub:lastUser';
 
-const step = ref<'ask' | 'reset'>('ask');
+const step = ref<'ask' | 'reset' | 'code'>('ask');
 const login = ref(localStorage.getItem(LAST_USER) ?? '');
 const code = ref('');
 const password = ref('');
@@ -47,14 +48,23 @@ async function reset() {
   busy.value = true;
   error.value = '';
   try {
-    await api.resetPassword(login.value.trim(), code.value.trim(), password.value);
+    const r = await api.resetPassword(login.value.trim(), code.value.trim(), password.value);
     if (!login.value.includes('@')) localStorage.setItem(LAST_USER, login.value.trim().toLowerCase());
-    location.assign('/'); // 已经登录了；其他设备都已退出
+    // 开了两步验证：密码已经改好，还要输入验证器的数字才能登录
+    if (r.twoFactor) step.value = 'code';
+    else location.assign('/'); // 已经登录了；其他设备都已退出
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : '重置失败，请检查网络';
   } finally {
     busy.value = false;
   }
+}
+
+function goHome() {
+  location.assign('/');
+}
+function goLogin() {
+  location.assign('/login');
 }
 </script>
 
@@ -77,6 +87,11 @@ async function reset() {
         <p v-if="error" class="error-box" role="alert">{{ error }}</p>
         <button class="btn primary" type="submit" :disabled="busy || !login.trim() || available === null">{{ busy ? '发送中…' : '发送验证码' }}</button>
       </form>
+
+      <template v-else-if="step === 'code'">
+        <p class="muted small" role="status">新密码已设置。这个账号开启了两步验证，还要输入验证码才能登录。</p>
+        <TwoFactorStep @done="goHome" @cancel="goLogin" />
+      </template>
 
       <form v-else class="form" @submit.prevent="reset">
         <p class="muted small" role="status">{{ info }}</p>

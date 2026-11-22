@@ -112,6 +112,12 @@ const resetPassword = (u: UserAdminItem) =>
     const r = await api.admin.resetUserPassword(u.key);
     tempPw.value = { name: u.displayName, username: u.username, password: r.password };
   });
+const resetTwoFactor = (u: UserAdminItem) =>
+  act(`u:${u.key}`, async () => {
+    if (!confirm(`关闭 ${u.displayName} 的两步验证？TA 的所有设备会退出登录，之后只用密码就能登录。\n只在 TA 丢了手机、恢复码也找不到时这样做。`)) return;
+    await api.admin.resetUserTwoFactor(u.key);
+    return `已关闭 ${u.displayName} 的两步验证`;
+  });
 const removeUser = (u: UserAdminItem) =>
   act(`u:${u.key}`, async () => {
     const typed = prompt(`删除账号 ${u.displayName}（${u.username}）以及 TA 的观看记录、追剧、通知和推送渠道，无法恢复。\n输入用户名确认：`);
@@ -233,6 +239,7 @@ function hours(sec: number) {
                   <span class="faint mono small"> {{ u.username }}</span>
                   <span class="role small" :class="{ admin: u.role === 'admin' }">{{ roleText(u) }}</span>
                   <span v-if="u.disabled" class="role small bad">已停用</span>
+                  <span v-if="u.twoFactor" class="role small ok" title="开启了两步验证">两步验证</span>
                   <span v-if="u.key === me?.key" class="faint small">（你）</span>
                 </span>
                 <span class="faint small">
@@ -240,7 +247,7 @@ function hours(sec: number) {
                   <template v-if="u.invitedBy"> · {{ u.invitedBy }} 邀请</template>
                   <template v-if="u.owner && !u.hasPassword"> · {{ data.sitePassword ? '用 SITE_PASSWORD 登录' : '没有设置密码' }}</template>
                 </span>
-                <span class="faint small">近 30 天观看 {{ hours(u.watch30) }} · 追剧 {{ u.follows }} · 观看记录 {{ u.history }} · 推送渠道 {{ u.channels }}{{ u.timezone ? ` · ${u.timezone}` : '' }}</span>
+                <span class="faint small">近 30 天观看 {{ hours(u.watch30) }} · 追剧 {{ u.follows }} · 观看记录 {{ u.history }} · 推送渠道 {{ u.channels }} · 登录设备 {{ u.sessions }}{{ u.timezone ? ` · ${u.timezone}` : '' }}</span>
               </div>
               <span v-if="editable(u)" class="ops">
                 <template v-if="isOwner">
@@ -248,6 +255,7 @@ function hours(sec: number) {
                   <button v-else type="button" class="btn small ghost" :disabled="busy === `u:${u.key}`" @click="setRole(u, 'user')">取消管理员</button>
                 </template>
                 <button type="button" class="btn small ghost" :disabled="busy === `u:${u.key}`" @click="resetPassword(u)">重置密码</button>
+                <button v-if="u.twoFactor" type="button" class="btn small ghost" :disabled="busy === `u:${u.key}`" @click="resetTwoFactor(u)">关闭两步验证</button>
                 <button type="button" class="btn small ghost" :disabled="busy === `u:${u.key}`" @click="setDisabled(u, !u.disabled)">{{ u.disabled ? '启用' : '停用' }}</button>
                 <button type="button" class="btn small ghost danger" :disabled="busy === `u:${u.key}`" :aria-label="`删除账号 ${u.displayName}`" @click="removeUser(u)">删除</button>
               </span>
@@ -305,6 +313,7 @@ function hours(sec: number) {
 .avatar { flex: none; width: 34px; height: 34px; border-radius: 999px; display: grid; place-items: center; background: var(--surface-2); color: var(--accent); font-weight: 700; }
 .role { margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); }
 .role.admin { color: var(--accent); }
+.role.ok { color: var(--ok); }
 .bad { color: var(--bad); }
 .backdrop { position: fixed; inset: 0; z-index: 70; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; padding: 20px; }
 .dialog { width: min(420px, 100%); padding: 22px; display: grid; gap: 12px; }

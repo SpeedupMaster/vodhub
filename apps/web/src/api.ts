@@ -8,7 +8,13 @@ import type {
   YearReview,
   AuthMe,
   InviteCheck,
+  LoginResult,
+  RecommendItem,
+  SessionItem,
   SessionUser,
+  TwoFactorLoginResult,
+  TwoFactorSetup,
+  TwoFactorStatus,
   SmtpInfo,
   SmtpSecurity,
   UserRole,
@@ -136,10 +142,11 @@ export interface AdDebugInput {
 
 export const api = {
   me: () => request<AuthMe>('GET', '/api/auth/me'),
-  login: (username: string, password: string) => request<{ ok: true }>('POST', '/api/auth/login', { username, password }),
+  login: (username: string, password: string) => request<LoginResult>('POST', '/api/auth/login', { username, password }),
+  login2fa: (code: string) => request<TwoFactorLoginResult>('POST', '/api/auth/login/2fa', { code }),
   forgot: (login: string) => request<{ ok: true }>('POST', '/api/auth/forgot', { login }),
   resetPassword: (login: string, code: string, password: string) =>
-    request<{ ok: true }>('POST', '/api/auth/reset', { login, code, password }),
+    request<LoginResult>('POST', '/api/auth/reset', { login, code, password }),
   logout: () => request<{ ok: true }>('POST', '/api/auth/logout'),
   inviteCheck: (code: string) => request<InviteCheck>('GET', `/api/auth/invite/${encodeURIComponent(code)}`),
   register: (body: { code: string; username: string; password: string; displayName?: string }) =>
@@ -150,10 +157,19 @@ export const api = {
       request<SessionUser>('PATCH', '/api/account', patch),
     password: (current: string, next: string) => request<{ ok: true }>('POST', '/api/account/password', { current, next }),
     logoutOthers: () => request<{ ok: true }>('POST', '/api/account/logout-others', {}),
+    sessions: () => request<SessionItem[]>('GET', '/api/account/sessions'),
+    revokeSession: (id: string) => request<{ ok: true; self: boolean }>('DELETE', `/api/account/sessions/${encodeURIComponent(id)}`),
+    twoFactor: () => request<TwoFactorStatus>('GET', '/api/account/2fa'),
+    twoFactorSetup: (password: string) => request<TwoFactorSetup>('POST', '/api/account/2fa/setup', { password }),
+    twoFactorEnable: (code: string) => request<{ codes: string[] }>('POST', '/api/account/2fa/enable', { code }),
+    twoFactorDisable: (password: string, code: string) => request<{ ok: true }>('POST', '/api/account/2fa/disable', { password, code }),
+    recoveryCodes: (code: string) => request<{ codes: string[] }>('POST', '/api/account/2fa/recovery', { code }),
   },
 
   categories: () => request<Category[]>('GET', '/api/categories'),
   home: () => request<HomeData>('GET', '/api/home'),
+  recommend: () => request<RecommendItem[]>('GET', '/api/recommend'),
+  similar: (id: number) => request<VideoCard[]>('GET', `/api/videos/${id}/similar`),
   videos: (q: ListQuery) => request<Paged<VideoCard>>('GET', `/api/videos${qs({ ...q })}`),
   filters: (category?: string) => request<{ years: number[]; areas: string[] }>('GET', `/api/filters${qs({ category })}`),
   search: (q: string, page = 1) => request<Paged<VideoCard>>('GET', `/api/search${qs({ q, page })}`),
@@ -275,6 +291,7 @@ export const api = {
     updateUser: (key: string, patch: { role?: UserRole; disabled?: boolean; displayName?: string }) =>
       request<UsersOverview>('PATCH', `/api/admin/users/${encodeURIComponent(key)}`, patch),
     resetUserPassword: (key: string) => request<{ password: string }>('POST', `/api/admin/users/${encodeURIComponent(key)}/password`, {}),
+    resetUserTwoFactor: (key: string) => request<UsersOverview>('POST', `/api/admin/users/${encodeURIComponent(key)}/2fa/reset`, {}),
     deleteUser: (key: string) => request<{ ok: true }>('DELETE', `/api/admin/users/${encodeURIComponent(key)}`),
     createInvite: (body: { role: UserRole; maxUses: number; expiresDays: number | null; note: string }) =>
       request<{ code: string }>('POST', '/api/admin/invites', body),
@@ -289,6 +306,7 @@ export const api = {
     saveOffsite: (input: OffsiteInput) => request<OffsiteInfo>('PUT', '/api/admin/offsite', input),
     testOffsite: () => request<{ ok: true; files: number }>('POST', '/api/admin/offsite/test'),
     uploadOffsite: () => request<{ started: true }>('POST', '/api/admin/offsite/upload'),
+    rekeyOffsite: () => request<{ started: true }>('POST', '/api/admin/offsite/rekey'),
     clearImageCache: () => request<{ removed: number }>('DELETE', '/api/admin/images/cache'),
 
     videos: (q: string, page = 1) => request<Paged<AdminVideoRow>>('GET', `/api/admin/videos${qs({ q, page })}`),

@@ -1,13 +1,19 @@
 <script setup lang="ts">
-import type { HomeData } from '@vodhub/shared';
+import type { HomeData, RecommendItem } from '@vodhub/shared';
 import { onMounted, ref } from 'vue';
 import { api } from '../api.ts';
 import PosterCard from '../components/PosterCard.vue';
 
 const data = ref<HomeData | null>(null);
 const error = ref('');
+/** 为你推荐（M10）：单独加载，算得慢也不耽误首页 */
+const picks = ref<RecommendItem[]>([]);
 
 onMounted(async () => {
+  void api
+    .recommend()
+    .then((r) => (picks.value = r))
+    .catch(() => undefined);
   try {
     data.value = await api.home();
   } catch (e) {
@@ -51,6 +57,16 @@ onMounted(async () => {
             :progress="h.durationSec ? h.positionSec / h.durationSec : 0"
             :sub="`看到 ${h.epLabel}`"
           />
+        </div>
+      </section>
+
+      <section v-if="picks.length >= 4" aria-labelledby="h-picks">
+        <div class="section-head">
+          <h2 id="h-picks">为你推荐</h2>
+          <span class="faint small">根据你看过、在追和收藏的剧</span>
+        </div>
+        <div class="grid-posters">
+          <PosterCard v-for="p in picks" :key="p.video.id" :video="p.video" :sub="p.reason" />
         </div>
       </section>
 

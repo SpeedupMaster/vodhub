@@ -462,8 +462,36 @@ export const users = pgTable('users', {
   inviteId: integer('invite_id'),
   invitedBy: text('invited_by'),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+  // ---- 两步验证（M10）：密钥用 COOKIE_SECRET 派生的密钥加密保存
+  /** 已启用的 TOTP 密钥（加密） */
+  totpSecret: text('totp_secret'),
+  /** 正在设置、还没确认的密钥（加密） */
+  totpPending: text('totp_pending'),
+  totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
+  /** 最近一次用过的时间步，同一个验证码不能用两次 */
+  totpLastStep: integer('totp_last_step'),
+  /** 恢复码的 SHA-256，用掉一个删一个 */
+  recoveryCodes: text('recovery_codes').array().notNull().default(sql`'{}'::text[]`),
   createdAt: createdAt(),
 });
+
+/**
+ * 登录设备（M10）：每次登录一行，cookie 里带着它的 id。
+ * 删掉这一行，这台设备就退出登录；version 跟着账号的 sessionVersion，旧版本的行等清理时删掉。
+ */
+export const userSessions = pgTable(
+  'user_sessions',
+  {
+    id: text('id').primaryKey(),
+    userKey: text('user_key').notNull(),
+    version: integer('version').notNull(),
+    userAgent: text('user_agent').notNull().default(''),
+    ip: text('ip').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('user_sessions_user_idx').on(t.userKey)],
+);
 
 /** 邀请码 */
 export const invites = pgTable('invites', {

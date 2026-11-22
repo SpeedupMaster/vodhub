@@ -79,6 +79,7 @@ label.check { display: inline-flex; align-items: center; gap: 8px; min-height: 4
 .badge.accent { color: var(--accent); }
 
 .empty { padding: 64px 0; text-align: center; color: var(--text-3); }
+.warn-box { padding: 8px 12px; border-radius: 8px; background: #2a2414; color: var(--warn); }
 .error-box { padding: 12px 14px; border-radius: 8px; background: #2a1714; color: #f2b3a8; border: 1px solid #4a2620; }
 
 table.table { width: 100%; border-collapse: collapse; font-size: 14px; }

@@ -127,6 +127,13 @@ export interface OffsiteSettings {
   /** 上传前加密（M9）；口令用 COOKIE_SECRET 派生的密钥再加密保存 */
   encrypt: boolean;
   passEnc: string | null;
+  /** 当前口令的随机编号（M10），用来记远端每个文件是用哪个口令加密的 */
+  passId: string | null;
+  /** 换下来的旧口令（同样加密保存），重新加密远端旧备份时用；用不上了会自动删掉 */
+  oldPasses: { id: string; enc: string }[];
+  /** 远端文件名 → 口令编号；'plain' 未加密，'?' 还没确认 */
+  remoteKeys: Record<string, string>;
+  lastRekey: { at: string; message: string; ok: boolean } | null;
   lastUploadAt: string | null;
   lastFile: string | null;
   lastError: string | null;
@@ -140,6 +147,10 @@ export const DEFAULT_OFFSITE: OffsiteSettings = {
   keep: 14,
   encrypt: false,
   passEnc: null,
+  passId: null,
+  oldPasses: [],
+  remoteKeys: {},
+  lastRekey: null,
   lastUploadAt: null,
   lastFile: null,
   lastError: null,

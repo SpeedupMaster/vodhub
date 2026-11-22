@@ -35,7 +35,7 @@ onMounted(async () => {
     fillOffsite(info.value.offsite);
   }
   pollTimer = setInterval(() => {
-    if (info.value?.tasks.some((t) => t.running) || info.value?.offsite.uploading) void refresh();
+    if (info.value?.tasks.some((t) => t.running) || info.value?.offsite.uploading || info.value?.offsite.rekeying) void refresh();
   }, 3000);
 });
 onBeforeUnmount(() => {
@@ -112,7 +112,12 @@ async function saveOffsite() {
     osError.value = '两次输入的加密口令不一样';
     return;
   }
-  if (f.passphrase && info.value?.offsite.hasPassphrase && !confirm('换了口令后，之前上传的加密备份仍然只能用旧口令解密。确定更换？')) return;
+  if (
+    f.passphrase &&
+    info.value?.offsite.hasPassphrase &&
+    !confirm('换了口令后，之前上传的加密备份仍然只能用旧口令解密；保存后可以点“用新口令重新加密”把它们都换成新口令。确定更换？')
+  )
+    return;
   busy.value = 'offsite';
   try {
     const o = await api.admin.saveOffsite({
@@ -149,6 +154,11 @@ const uploadOffsite = () =>
   act('offsite-up', async () => {
     await api.admin.uploadOffsite();
     return '开始上传最新的本地备份，完成后这里会更新';
+  });
+const rekeyOffsite = () =>
+  act('offsite-rekey', async () => {
+    await api.admin.rekeyOffsite();
+    return '开始重新加密远端的备份：逐个下载、换成当前口令再传回去，完成后这里会更新';
   });
 
 // ---------- TMDB ----------
@@ -300,6 +310,18 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
           <span v-if="info.offsite.encrypt">已加密</span>
         </div>
         <p v-if="info.offsite.lastError" class="error-box small">上次上传失败：{{ info.offsite.lastError }}</p>
+        <div v-if="info.offsite.kind !== 'none' && info.offsite.encrypt && (info.offsite.staleCount || info.offsite.rekeying)" class="warn-box small rekey" role="status">
+          <span v-if="info.offsite.rekeying">正在用当前口令重新加密远端的备份…</span>
+          <span v-else>
+            远端有 <strong class="mono">{{ info.offsite.staleCount }}</strong> 份备份不是用当前口令加密的（旧口令、没加密或还没确认过）。恢复时得分别记着各自的口令。
+          </span>
+          <button type="button" class="btn small" :disabled="busy === 'offsite-rekey' || info.offsite.rekeying || info.offsite.uploading" @click="rekeyOffsite">
+            {{ info.offsite.rekeying ? '重新加密中…' : '用当前口令重新加密' }}
+          </button>
+        </div>
+        <p v-if="info.offsite.lastRekey && !info.offsite.rekeying" class="small" :class="info.offsite.lastRekey.ok ? 'faint' : 'error-box'">
+          上次重新加密（{{ ago(info.offsite.lastRekey.at) }}）：{{ info.offsite.lastRekey.message }}
+        </p>
         <p v-if="!info.backups.available" class="warn-box small">本地备份不可用，异地备份也不会运行。</p>
         <form class="form" @submit.prevent="saveOffsite">
           <div class="two">
@@ -588,7 +610,6 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
 .pad p { margin: 0; }
 .pad a { color: var(--accent); }
 .path { word-break: break-all; }
-.warn-box { padding: 8px 12px; border-radius: 8px; background: #2a2414; color: var(--warn); }
 .files, .tasks { list-style: none; margin: 0; padding: 0; display: grid; }
 .files li, .tasks li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .files li:last-child, .tasks li:last-child { border-bottom: 0; }
@@ -615,5 +636,12 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
 .meter i { display: block; height: 100%; background: var(--accent); }
 @media (max-width: 960px) {
   .grid { grid-template-columns: 1fr; }
+}
+.rekey {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: space-between;
 }
 </style>
