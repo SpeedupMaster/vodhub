@@ -4,13 +4,14 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { Sealer } from '../notify/secrets.ts';
+import { createEncryptStream, ENC_SUFFIX, encryptedSize, MIN_PASSPHRASE } from './backup-crypto.ts';
 import type { BackupService } from './backups.ts';
 import type { OffsiteSettings, SettingsService } from './settings.ts';
 
 export class OffsiteError extends Error {}
 
 /** 本地备份的文件名（远端也只管理这种名字的文件） */
-const NAME_RE = /^vodhub-\d{8}-\d{6}\.(tar\.gz|dump)$/;
+const NAME_RE = /^vodhub-\d{8}-\d{6}\.(tar\.gz|dump)(\.enc)?$/;
 const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const TIMEOUT_MS = 30_000;
 /** 上传大文件的超时 */
@@ -225,6 +226,8 @@ export class OffsiteService {
       lastFile: s.lastFile,
       lastError: s.lastError,
       remoteCount: s.remoteCount,
+      encrypt: s.encrypt,
+      hasPassphrase: !!s.passEnc,
       uploading: this.running !== null,
     };
   }
@@ -258,10 +261,17 @@ export class OffsiteService {
         passEnc: input.webdav.password === undefined ? cur.webdav.passEnc : input.webdav.password ? this.sealer.seal(input.webdav.password) : null,
       };
     }
-    // 换了存储位置，之前的上传记录不再适用
+    if (input.passphrase !== undefined) {
+      const p = input.passphrase;
+      if (p && [...p].length < MIN_PASSPHRASE) throw new OffsiteError(`加密口令至少 ${MIN_PASSPHRASE} 个字符`);
+      next.passEnc = p ? this.sealer.seal(p) : null;
+    }
+    next.encrypt = input.encrypt ?? cur.encrypt;
+    if (next.encrypt && !next.passEnc) throw new OffsiteError('开启加密需要设置口令');
+    // 换了存储位置、开关加密或换了口令，之前的上传记录不再适用（下次重新上传最新备份）
     const where = (o: OffsiteSettings) =>
       o.kind === 's3' ? `s3|${o.s3.endpoint}|${o.s3.bucket}|${o.s3.prefix}` : o.kind === 'webdav' ? `webdav|${o.webdav.url}` : 'none';
-    if (where(next) !== where(cur)) {
+    if (where(next) !== where(cur) || next.encrypt !== cur.encrypt || (next.encrypt && input.passphrase)) {
       Object.assign(next, { lastFile: null, lastUploadAt: null, remoteCount: null });
     }
     await this.settings.setOffsite(next);
@@ -315,8 +325,24 @@ export class OffsiteService {
     try {
       const path = this.backups.path(latest.name);
       const st = await stat(path);
+      let remoteName = latest.name;
+      let body = { stream: () => Readable.toWeb(createReadStream(path)) as ReadableStream, size: st.size };
+      if (s.encrypt) {
+        const pass = s.passEnc ? this.sealer.open<string>(s.passEnc) : null;
+        if (!pass) throw new OffsiteError('加密口令无法读取（COOKIE_SECRET 变了？），请重新设置口令');
+        const enc = await createEncryptStream(pass);
+        remoteName += ENC_SUFFIX;
+        body = {
+          stream: () => {
+            const src = createReadStream(path);
+            src.once('error', (e) => enc.destroy(e));
+            return Readable.toWeb(src.pipe(enc)) as ReadableStream;
+          },
+          size: encryptedSize(st.size),
+        };
+      }
       await r.prepare();
-      await r.put(latest.name, { stream: () => Readable.toWeb(createReadStream(path)) as ReadableStream, size: st.size });
+      await r.put(remoteName, body);
       const remote = (await r.list()).filter((f) => NAME_RE.test(f)).sort((a, b) => b.localeCompare(a));
       for (const old of remote.slice(s.keep)) await r.remove(old);
       await this.settings.setOffsite({
@@ -326,7 +352,7 @@ export class OffsiteService {
         lastError: null,
         remoteCount: Math.min(remote.length, s.keep),
       });
-      return `已上传 ${latest.name}（${(st.size / 1024 / 1024).toFixed(1)} MB），远端保留 ${Math.min(remote.length, s.keep)} 份`;
+      return `已上传 ${remoteName}（${(body.size / 1024 / 1024).toFixed(1)} MB${s.encrypt ? '，已加密' : ''}），远端保留 ${Math.min(remote.length, s.keep)} 份`;
     } catch (err) {
       const msg = err instanceof Error ? (err.name === 'TimeoutError' ? '连接超时' : err.message) : String(err);
       await this.settings.setOffsite({ ...(await this.settings.offsite()), lastError: msg });

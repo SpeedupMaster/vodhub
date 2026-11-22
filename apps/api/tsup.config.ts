@@ -1,7 +1,8 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/main.ts'],
+  // decrypt-backup：恢复加密的异地备份，只依赖 node 内置模块，可以单独拷到别的机器上用
+  entry: { main: 'src/main.ts', 'decrypt-backup': 'src/cli/decrypt-backup.ts' },
   format: ['esm'],
   platform: 'node',
   target: 'node22',

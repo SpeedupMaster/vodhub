@@ -77,6 +77,7 @@ export interface VideoDetail {
 export interface PlayCandidate {
   lineId: number;
   lineName: string;
+  sourceId: number;
   sourceName: string;
   episodeId: number;
   /** 实际播放地址：开启去广告时是本站代理地址 */
@@ -368,6 +369,9 @@ export interface OffsiteInfo {
   lastError: string | null;
   /** 上次上传后远端的备份份数 */
   remoteCount: number | null;
+  /** 上传前用口令加密（M9） */
+  encrypt: boolean;
+  hasPassphrase: boolean;
   uploading: boolean;
 }
 
@@ -378,6 +382,10 @@ export interface OffsiteInput {
   s3?: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; secretKey?: string; pathStyle: boolean };
   /** password 不传表示不改 */
   webdav?: { url: string; user: string; password?: string };
+  /** 不传表示不改 */
+  encrypt?: boolean;
+  /** 加密口令：不传表示不改，空串清除 */
+  passphrase?: string;
 }
 
 export type SmtpSecurity = 'tls' | 'starttls' | 'none';

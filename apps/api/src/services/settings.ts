@@ -124,6 +124,9 @@ export interface OffsiteSettings {
   webdav: { url: string; user: string; passEnc: string | null };
   /** 远端保留几份 */
   keep: number;
+  /** 上传前加密（M9）；口令用 COOKIE_SECRET 派生的密钥再加密保存 */
+  encrypt: boolean;
+  passEnc: string | null;
   lastUploadAt: string | null;
   lastFile: string | null;
   lastError: string | null;
@@ -135,6 +138,8 @@ export const DEFAULT_OFFSITE: OffsiteSettings = {
   s3: { endpoint: '', region: 'us-east-1', bucket: '', prefix: 'vodhub/', accessKey: '', secretEnc: null, pathStyle: false },
   webdav: { url: '', user: '', passEnc: null },
   keep: 14,
+  encrypt: false,
+  passEnc: null,
   lastUploadAt: null,
   lastFile: null,
   lastError: null,

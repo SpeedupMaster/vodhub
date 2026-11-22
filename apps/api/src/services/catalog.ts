@@ -330,6 +330,7 @@ export class CatalogService {
       .map(({ l, ep }) => ({
         lineId: l.lineId,
         lineName: l.lineName,
+        sourceId: l.sourceId,
         sourceName: l.sourceName,
         episodeId: ep!.id,
         url: adOn && l.adFilter ? this.proxy.episodeUrl(ep!.id) : ep!.url,

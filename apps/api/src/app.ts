@@ -780,6 +780,8 @@ export async function buildApp(deps: AppDeps) {
           })
           .optional(),
         webdav: z.object({ url: s, user: z.string().max(200), password: s.optional() }).optional(),
+        encrypt: z.boolean().optional(),
+        passphrase: z.string().max(200).optional(),
       })
       .parse(req.body);
     return offsite.save(body);

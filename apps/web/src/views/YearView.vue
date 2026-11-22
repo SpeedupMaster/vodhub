@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { YearReview } from '@vodhub/shared';
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { api } from '../api.ts';
 import MyTabs from '../components/MyTabs.vue';
 import PosterCard from '../components/PosterCard.vue';
 import { dateLong, dur, durText } from '../lib/duration.ts';
+import { CARD_H, CARD_W, drawYearCard } from '../lib/shareCard.ts';
 
 const route = useRoute();
 const data = ref<YearReview | null>(null);
@@ -61,6 +62,43 @@ const hideTip = () => (tip.value = null);
 const topMax = computed(() => Math.max(1, ...(data.value?.top.map((t) => t.seconds) ?? [1])));
 const catTotal = computed(() => Math.max(1, data.value?.categories.reduce((n, c) => n + c.seconds, 0) ?? 1));
 const pct = (v: number, max: number) => `${Math.max(v > 0 ? 1.5 : 0, (v / max) * 100)}%`;
+
+// 分享图：在浏览器里画，不经过服务器
+const shareDlg = ref<HTMLDialogElement | null>(null);
+const card = ref<{ url: string; file: File } | null>(null);
+const cardBusy = ref(false);
+const cardError = ref('');
+const canShareFile = ref(false);
+function dropCard() {
+  if (card.value) URL.revokeObjectURL(card.value.url);
+  card.value = null;
+}
+async function openShare() {
+  if (!data.value) return;
+  cardBusy.value = true;
+  cardError.value = '';
+  dropCard();
+  shareDlg.value?.showModal();
+  try {
+    const blob = await drawYearCard(data.value);
+    const file = new File([blob], `vodhub-${data.value.year}.png`, { type: 'image/png' });
+    card.value = { url: URL.createObjectURL(blob), file };
+    canShareFile.value = !!navigator.canShare?.({ files: [file] });
+  } catch (e) {
+    cardError.value = (e as Error).message;
+  } finally {
+    cardBusy.value = false;
+  }
+}
+async function shareCard() {
+  if (!card.value) return;
+  try {
+    await navigator.share({ files: [card.value.file], title: `${data.value?.year} 年度回顾` });
+  } catch {
+    // 用户取消分享
+  }
+}
+onBeforeUnmount(dropCard);
 </script>
 
 <template>
@@ -72,6 +110,7 @@ const pct = (v: number, max: number) => `${Math.max(v > 0 ? 1.5 : 0, (v / max) *
 
     <div class="filters">
       <RouterLink to="/stats" class="back small">← 观看统计</RouterLink>
+      <button v-if="data && !empty" type="button" class="btn small share-btn" @click="openShare">生成分享图</button>
       <nav v-if="data && data.years.length > 1" class="chips" aria-label="年份">
         <RouterLink
           v-for="y in data.years"
@@ -217,6 +256,23 @@ const pct = (v: number, max: number) => `${Math.max(v > 0 ? 1.5 : 0, (v / max) *
 
       <p class="foot faint small">日期按 <span class="mono">{{ data.timezone }}</span> 时区计算。</p>
     </div>
+
+    <dialog ref="shareDlg" class="share-dlg" aria-labelledby="share-title" @close="dropCard">
+      <form method="dialog" class="share-body">
+        <h2 id="share-title">分享图</h2>
+        <p class="faint small">只包含时长、数字和片名，不含用户名。</p>
+        <div class="share-preview" :style="{ aspectRatio: `${CARD_W} / ${CARD_H}` }">
+          <img v-if="card" :src="card.url" :alt="`${data?.year} 年度回顾分享图`" />
+          <p v-else-if="cardError" class="error-box" role="alert">{{ cardError }}</p>
+          <p v-else class="faint small" role="status">{{ cardBusy ? '正在生成…' : '' }}</p>
+        </div>
+        <div class="share-ops">
+          <button type="submit" class="btn ghost small">关闭</button>
+          <button v-if="card && canShareFile" type="button" class="btn small" @click="shareCard">分享…</button>
+          <a v-if="card" class="btn primary small" :href="card.url" :download="card.file.name">保存图片</a>
+        </div>
+      </form>
+    </dialog>
   </div>
 </template>
 
@@ -229,6 +285,14 @@ h2 { margin: 0; font-size: 16px; }
 .blank p { margin: 4px 0; }
 
 .filters { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.share-btn { margin-left: auto; }
+.share-dlg { width: min(440px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); }
+.share-dlg::backdrop { background: rgb(0 0 0 / 0.6); }
+.share-body { padding: 20px; display: grid; gap: 12px; }
+.share-body p { margin: 0; }
+.share-preview { position: relative; width: 100%; max-height: 62vh; display: grid; place-items: center; border-radius: 10px; overflow: hidden; background: var(--bg); }
+.share-preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.share-ops { display: flex; justify-content: flex-end; gap: 8px; }
 .back { color: var(--text-2); min-height: 36px; display: inline-flex; align-items: center; }
 .back:hover { color: var(--text); }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }

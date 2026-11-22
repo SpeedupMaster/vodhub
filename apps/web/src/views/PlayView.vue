@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import type { PlayCandidate, PlayInfo, VideoDetail } from '@vodhub/shared';
+import { preferFastest, speedKey, type PlayCandidate, type PlayInfo, type VideoDetail } from '@vodhub/shared';
 import Hls, { ErrorDetails, ErrorTypes, Events } from 'hls.js';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { api, type HistoryInput } from '../api.ts';
+import { clearSpeeds, loadSpeeds, saveSpeed } from '../lib/linePrefs.ts';
 import { measure, speedText, type SpeedResult } from '../lib/speedtest.ts';
 
 /** 首帧超时：超过这个时间还没加载出画面，就换下一条线路 */
@@ -15,10 +16,12 @@ interface PlayerPrefs {
   adFilter: boolean;
   skip: boolean;
   autoNext: boolean;
+  /** 优先用这台设备上测得较快的线路（M9） */
+  preferFast: boolean;
 }
 
 function loadPrefs(): PlayerPrefs {
-  const base: PlayerPrefs = { adFilter: true, skip: true, autoNext: true };
+  const base: PlayerPrefs = { adFilter: true, skip: true, autoNext: true, preferFast: true };
   try {
     return { ...base, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') };
   } catch {
@@ -76,6 +79,10 @@ const skipBusy = ref(false);
 const speed = ref<Record<number, SpeedResult | 'pending'>>({});
 const speedBusy = ref(false);
 let speedCtl: AbortController | null = null;
+/** 因为本机记录较快而挪到第一位的线路 */
+const preferred = ref<number | null>(null);
+/** 这条候选的速度记录用哪个键：走代理和直连分开记 */
+const keyOf = (c: PlayCandidate, proxied: boolean) => speedKey(c.sourceId, proxied);
 
 let firstFrameTimer: ReturnType<typeof setTimeout> | undefined;
 let saveTimer: ReturnType<typeof setInterval> | undefined;
@@ -115,6 +122,12 @@ function speedLabel(r: SpeedResult | 'pending') {
   return r.ok ? `${speedText(r.bytesPerSec)} · ${r.latencyMs} ms` : (r.error ?? '失败');
 }
 
+function forgetSpeeds() {
+  clearSpeeds();
+  preferred.value = null;
+  showToast('已清除这台设备的测速记录');
+}
+
 function cancelSpeed() {
   speedCtl?.abort();
   speedCtl = null;
@@ -135,6 +148,7 @@ async function speedTest() {
     const r = await measure(usesProxy(i) ? c.url : c.rawUrl, ctl.signal);
     if (ctl.signal.aborted) return;
     speed.value = { ...speed.value, [c.lineId]: r };
+    saveSpeed(keyOf(c, usesProxy(i)), r.ok ? r.bytesPerSec : 0, 0.7);
   }
   speedBusy.value = false;
   speedCtl = null;
@@ -214,6 +228,7 @@ function fail(reason: string) {
   }
   failures.value.push({ name: candName(c), reason });
   api.report({ lineId: c.lineId, episodeId: c.episodeId, kind: 'fail', reason });
+  saveSpeed(keyOf(c, usesProxy(candIdx.value)), 0);
   // 往后找还没失败过的线路，到末尾再从头找（手动选了后面的线路时也能回到前面能用的）
   const all = info.value?.candidates ?? [];
   const failed = new Set(failures.value.map((f) => f.name));
@@ -268,6 +283,13 @@ function start(i: number, startAt: number) {
       h.on(Events.MANIFEST_LOADED, readAds);
       h.on(Events.LEVEL_LOADED, readAds);
     }
+    // 播放时顺便记下分片下载速度（太小的分片主要是延迟，不算）
+    const sampleKey = keyOf(c, url !== c.rawUrl);
+    h.on(Events.FRAG_LOADED, (_e, data) => {
+      const st = data.frag.stats;
+      const ms = st.loading.end - st.loading.start;
+      if (st.loaded >= 256 * 1024 && ms > 0) saveSpeed(sampleKey, st.loaded / (ms / 1000));
+    });
     h.on(Events.ERROR, (_e, data) => {
       if (!data.fatal) {
         // 卡顿上报：同一线路每分钟最多一次
@@ -322,11 +344,27 @@ async function load() {
   const ep = typeof route.query.ep === 'string' ? route.query.ep : undefined;
   const line = route.query.line ? Number(route.query.line) : undefined;
   try {
-    const [p, d] = await Promise.all([
+    const [fetched, d] = await Promise.all([
       api.play(videoId.value, ep, line),
       detail.value?.video.id === videoId.value ? Promise.resolve(detail.value) : api.detail(videoId.value),
     ]);
     if (seq !== loadSeq) return;
+    let p = fetched;
+    preferred.value = null;
+    // 没有手动指定线路时，把这台设备上明显更快的线路挪到第一位（只影响自己，不改服务器上的排序）
+    if (prefs.preferFast && line == null) {
+      const r = preferFastest(
+        p.candidates,
+        (c) => keyOf(c, prefs.adFilter && c.adFiltered),
+        (c) => c.health !== 'down' && !c.demoted,
+        loadSpeeds(),
+        Date.now(),
+      );
+      if (r.moved) {
+        p = { ...p, candidates: r.order };
+        preferred.value = r.moved.lineId;
+      }
+    }
     info.value = p;
     detail.value = d;
     document.title = `${p.video.title} ${p.episode.label} - VodHub`;
@@ -518,6 +556,7 @@ onBeforeUnmount(() => {
                 {{ speedLabel(speed[c.lineId]!) }}
               </span>
               <span v-if="fastest === c.lineId && !speedBusy" class="fast-tag">最快</span>
+              <span v-else-if="preferred === c.lineId" class="pref-tag" title="这台设备上测得这条线路明显更快，所以先用它">本机较快</span>
             </button>
             <button
               type="button"
@@ -544,6 +583,11 @@ onBeforeUnmount(() => {
                 <input v-model="prefs.autoNext" type="checkbox" />
                 <span>自动播放下一集</span>
               </label>
+              <label class="switch" title="根据这台设备的测速和播放速度，先用明显更快的线路；记录只存在本机，14 天后过期">
+                <input v-model="prefs.preferFast" type="checkbox" />
+                <span>优先用本机较快的线路</span>
+              </label>
+              <button type="button" class="btn ghost small" @click="forgetSpeeds">清除本机测速记录</button>
             </div>
             <div class="skip-row">
               <span class="faint">本剧片头</span>
@@ -620,6 +664,7 @@ onBeforeUnmount(() => {
 .spd.bad { color: var(--bad); }
 .fast-tag { padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 600; }
 .speed-btn { margin-left: 4px; }
+.pref-tag { padding: 1px 6px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); font-size: 11px; }
 .tools { margin-top: 14px; padding: 12px 14px; display: grid; gap: 10px; }
 .toggles { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .switch { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; cursor: pointer; }

@@ -86,16 +86,35 @@ const osForm = reactive({
   url: '',
   user: '',
   password: '',
+  encrypt: false,
+  passphrase: '',
+  passphrase2: '',
 });
 const osError = ref('');
 function fillOffsite(o: OffsiteInfo) {
-  Object.assign(osForm, { kind: o.kind, keep: o.keep, ...o.s3, url: o.webdav.url, user: o.webdav.user, secretKey: '', password: '' });
+  Object.assign(osForm, {
+    kind: o.kind,
+    keep: o.keep,
+    ...o.s3,
+    url: o.webdav.url,
+    user: o.webdav.user,
+    secretKey: '',
+    password: '',
+    encrypt: o.encrypt,
+    passphrase: '',
+    passphrase2: '',
+  });
 }
 async function saveOffsite() {
   osError.value = '';
+  const f = osForm;
+  if (f.passphrase !== f.passphrase2) {
+    osError.value = '两次输入的加密口令不一样';
+    return;
+  }
+  if (f.passphrase && info.value?.offsite.hasPassphrase && !confirm('换了口令后，之前上传的加密备份仍然只能用旧口令解密。确定更换？')) return;
   busy.value = 'offsite';
   try {
-    const f = osForm;
     const o = await api.admin.saveOffsite({
       kind: f.kind,
       keep: Number(f.keep),
@@ -109,6 +128,8 @@ async function saveOffsite() {
         ...(f.secretKey ? { secretKey: f.secretKey } : {}),
       },
       webdav: { url: f.url, user: f.user, ...(f.password ? { password: f.password } : {}) },
+      encrypt: f.encrypt,
+      ...(f.passphrase ? { passphrase: f.passphrase } : {}),
     });
     fillOffsite(o);
     flash(o.kind === 'none' ? '已关闭异地备份' : '已保存，可以点“测试连接”确认');
@@ -276,6 +297,7 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
           <span v-else class="faint">还没有上传过</span>
           <span v-if="info.offsite.lastFile" class="mono">{{ info.offsite.lastFile }}</span>
           <span v-if="info.offsite.remoteCount !== null">远端 <strong class="mono">{{ info.offsite.remoteCount }}</strong> 份</span>
+          <span v-if="info.offsite.encrypt">已加密</span>
         </div>
         <p v-if="info.offsite.lastError" class="error-box small">上次上传失败：{{ info.offsite.lastError }}</p>
         <p v-if="!info.backups.available" class="warn-box small">本地备份不可用，异地备份也不会运行。</p>
@@ -344,6 +366,36 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
               </label>
             </div>
           </template>
+          <fieldset v-if="osForm.kind !== 'none'" class="enc">
+            <legend class="sr-only">加密</legend>
+            <label class="check">
+              <input v-model="osForm.encrypt" type="checkbox" />
+              上传前加密（AES-256-GCM，文件名加 <span class="mono">.enc</span>）
+            </label>
+            <template v-if="osForm.encrypt">
+              <div class="half">
+                <label class="field">
+                  {{ info.offsite.hasPassphrase ? '加密口令（留空不变）' : '加密口令' }}
+                  <input
+                    v-model="osForm.passphrase"
+                    class="input mono"
+                    type="password"
+                    autocomplete="new-password"
+                    minlength="12"
+                    maxlength="200"
+                    :required="!info.offsite.hasPassphrase"
+                  />
+                </label>
+                <label class="field">
+                  再输一次
+                  <input v-model="osForm.passphrase2" class="input mono" type="password" autocomplete="new-password" maxlength="200" :required="!!osForm.passphrase" />
+                </label>
+              </div>
+              <p class="warn-box small">
+                至少 12 个字符。请把口令另外记在密码管理器里：服务器整个丢了的时候，只有它能解开备份，VodHub 也找不回来。
+              </p>
+            </template>
+          </fieldset>
           <p class="faint hint">密钥加密后保存在数据库里，用 COOKIE_SECRET 派生的密钥；换了 COOKIE_SECRET 需要重新填写。建议给 VodHub 单独开一个只能访问这个桶 / 目录的账号。</p>
           <p v-if="osError" class="error-box" role="alert">{{ osError }}</p>
           <div class="row end">
@@ -366,6 +418,10 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
           <summary>从异地备份恢复</summary>
           <ol class="small">
             <li>从存储桶 / 网盘下载最新的 <span class="mono">vodhub-日期-时间</span> 文件到服务器。</li>
+            <li>
+              加密的（<span class="mono">.enc</span>）先解密：<span class="mono">node dist/decrypt-backup.js 文件.enc</span>，输入加密口令（Docker 里用
+              <span class="mono">docker compose exec app node dist/decrypt-backup.js /data/backups/文件.enc</span>）。
+            </li>
             <li>停掉 VodHub（<span class="mono">docker compose stop</span> 或结束进程）。</li>
             <li>
               PGlite（<span class="mono">.tar.gz</span>）：把原来的 <span class="mono">data/pglite</span> 改名留底，解压备份得到新的
@@ -551,6 +607,7 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
 }
 .hint { font-size: 12px; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.enc { border: 0; margin: 0; padding: 12px 0 0; border-top: 1px solid var(--line); display: grid; gap: 12px; }
 .guide summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
 .guide ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; color: var(--text-2); }
 .row.end { justify-content: flex-end; gap: 8px; }
