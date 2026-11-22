@@ -66,6 +66,15 @@ export const statusFor = (score: number | null, breaker: BreakerState): HealthSt
 
 type HealthRow = typeof sourceHealth.$inferSelect;
 
+export interface BreakerEvent {
+  sourceId: number;
+  kind: 'open' | 'recovered';
+  /** open：这是第几次熔断（1 = 从正常进入熔断）；recovered：恢复前累计的熔断次数 */
+  openCount: number;
+  cooldownMin: number;
+  detail: string;
+}
+
 export interface HealthDeps {
   fetch?: FetchLike;
   /** 当前时间（毫秒），测试里用来快进 */
@@ -92,6 +101,22 @@ export class HealthService {
   private readonly log?: Logger;
   /** 正在检测的源，避免定时任务和手动探测同时跑 */
   private readonly busy = new Set<string>();
+  private readonly breakerListeners: ((e: BreakerEvent) => void | Promise<void>)[] = [];
+
+  /** 订阅熔断状态变化（通知站长用） */
+  onBreaker(fn: (e: BreakerEvent) => void | Promise<void>) {
+    this.breakerListeners.push(fn);
+  }
+
+  private async emitBreaker(e: BreakerEvent) {
+    for (const fn of this.breakerListeners) {
+      try {
+        await fn(e);
+      } catch (err) {
+        this.log?.warn({ err }, '处理熔断事件失败');
+      }
+    }
+  }
 
   constructor(
     private readonly db: Db,
@@ -196,6 +221,7 @@ export class HealthService {
         await this.addCheck(sourceId, 'breaker', { ok: true, detail: '探测成功，熔断已解除' });
         this.log?.info({ sourceId }, '采集源熔断解除');
       }
+      const recovered = r.breaker !== 'closed';
       if (r.breaker !== 'closed' || r.consecutiveFails !== 0 || r.openCount !== 0) {
         await this.db
           .update(sourceHealth)
@@ -203,6 +229,7 @@ export class HealthService {
           .where(eq(sourceHealth.sourceId, sourceId));
         await this.recompute(sourceId);
       }
+      if (recovered) await this.emitBreaker({ sourceId, kind: 'recovered', openCount: r.openCount, cooldownMin: 0, detail: '探测成功，熔断已解除' });
       return;
     }
 
@@ -221,6 +248,7 @@ export class HealthService {
       await this.addCheck(sourceId, 'breaker', { ok: false, detail: why ? `${detail} · ${why}` : detail });
       this.log?.warn({ sourceId, fails, openCount, minutes }, '采集源熔断');
       await this.recompute(sourceId);
+      await this.emitBreaker({ sourceId, kind: 'open', openCount, cooldownMin: minutes, detail: why || detail });
     } else {
       await this.db.update(sourceHealth).set({ consecutiveFails: fails, updatedAt: new Date(now) }).where(eq(sourceHealth.sourceId, sourceId));
     }

@@ -13,6 +13,18 @@ const page = computed(() => (route.query.page ? Number(route.query.page) : 1));
 const result = ref<Paged<VideoCard> | null>(null);
 const error = ref('');
 const loading = ref(false);
+const reserved = ref('');
+const reserveError = ref('');
+
+async function reserve() {
+  reserveError.value = '';
+  try {
+    await api.addKeyword(q.value);
+    reserved.value = q.value;
+  } catch (e) {
+    reserveError.value = (e as Error).message;
+  }
+}
 
 watch(
   [q, page],
@@ -51,7 +63,10 @@ watch(
       </div>
       <div v-else class="empty">
         <p>片库里没有找到相关影片。</p>
-        <p class="faint">可以换个关键词，或在管理页面对采集源执行一次全量采集。</p>
+        <p class="faint">可以换个关键词；或者预约追剧，资源站收录后会通知你并自动加入追剧。</p>
+        <p v-if="reserved === q" class="reserved">已预约“{{ q }}”，收录后会提醒你 · <RouterLink to="/following">查看预约</RouterLink></p>
+        <button v-else type="button" class="btn primary" @click="reserve">预约追剧“{{ q }}”</button>
+        <p v-if="reserveError" class="error-box narrow">{{ reserveError }}</p>
       </div>
       <PagerNav :page="result.page" :total="result.total" :page-size="result.pageSize" @go="(p) => router.push({ query: { q, page: p } })" />
     </template>
@@ -60,5 +75,8 @@ watch(
 
 <style scoped>
 .heading { margin: 0 0 12px; font-size: 26px; }
+.reserved { color: var(--accent); }
+.reserved a { text-decoration: underline; }
+.narrow { max-width: 420px; margin: 12px auto 0; }
 .count { margin: 0 0 14px; font-size: 13px; }
 </style>

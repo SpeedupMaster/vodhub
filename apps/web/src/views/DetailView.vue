@@ -12,6 +12,40 @@ const brokenPoster = ref(false);
 const desc = ref(false);
 
 const id = computed(() => Number(route.params.id));
+const followBusy = ref(false);
+const followError = ref('');
+
+async function toggleFollow() {
+  const d = detail.value;
+  if (!d || followBusy.value) return;
+  followBusy.value = true;
+  followError.value = '';
+  try {
+    if (d.follow) {
+      await api.unfollow(d.video.id);
+      d.follow = null;
+    } else {
+      d.follow = await api.follow(d.video.id);
+    }
+  } catch (e) {
+    followError.value = (e as Error).message;
+  } finally {
+    followBusy.value = false;
+  }
+}
+
+async function toggleNotify() {
+  const d = detail.value;
+  if (!d?.follow || followBusy.value) return;
+  followBusy.value = true;
+  try {
+    d.follow = await api.follow(d.video.id, !d.follow.notify);
+  } catch (e) {
+    followError.value = (e as Error).message;
+  } finally {
+    followBusy.value = false;
+  }
+}
 watch(
   id,
   async (v) => {
@@ -80,7 +114,33 @@ const playTo = computed(() => {
               <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
               {{ detail.history ? `继续看 ${detail.history.epLabel}` : '立即播放' }}
             </RouterLink>
+            <button type="button" class="btn" :class="{ following: detail.follow }" :aria-pressed="!!detail.follow" :disabled="followBusy" @click="toggleFollow">
+              <svg v-if="!detail.follow" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
+              <svg v-else aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10" /></svg>
+              {{ detail.follow ? '已追剧' : '追剧' }}
+            </button>
+            <button
+              v-if="detail.follow"
+              type="button"
+              class="btn bell"
+              :class="{ on: detail.follow.notify }"
+              :aria-pressed="detail.follow.notify"
+              :aria-label="detail.follow.notify ? '更新提醒：已开启（点击关闭）' : '更新提醒：已关闭（点击开启）'"
+              :title="detail.follow.notify ? '更新提醒已开启' : '更新提醒已关闭'"
+              :disabled="followBusy"
+              @click="toggleNotify"
+            >
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" /><path d="M10 20a2 2 0 0 0 4 0" />
+                <path v-if="!detail.follow.notify" d="M3 3l18 18" />
+              </svg>
+            </button>
           </div>
+          <p v-if="followError" class="error-box">{{ followError }}</p>
+          <p v-else-if="detail.follow && !detail.video.isFinished" class="faint hint">
+            <template v-if="detail.follow.notify">有新集时会发站内信，并推送到你配置的<RouterLink to="/settings">推送渠道</RouterLink></template>
+            <template v-else>这部剧的更新提醒已关闭</template>
+          </p>
         </div>
       </section>
 
@@ -134,7 +194,12 @@ h1 { margin: 0; font-size: 36px; line-height: 1.25; }
 .meta dd { margin: 0; }
 .desc { margin: 0; max-width: 760px; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .desc.open { display: block; }
-.actions { margin-top: 6px; }
+.actions { margin-top: 6px; gap: 8px; }
+.following { color: var(--accent); border-color: var(--accent); }
+.bell { width: 44px; padding: 0; color: var(--text-3); }
+.bell.on { color: var(--accent); }
+.hint { margin: 0; font-size: 13px; }
+.hint a { color: var(--accent); }
 .lines { gap: 6px; margin-bottom: 14px; }
 .ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 .ep { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; text-align: center; }

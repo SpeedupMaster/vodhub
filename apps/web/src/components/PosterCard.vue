@@ -2,7 +2,7 @@
 import type { VideoCard } from '@vodhub/shared';
 import { computed, ref } from 'vue';
 
-const props = defineProps<{ video: VideoCard; progress?: number; sub?: string; to?: string }>();
+const props = defineProps<{ video: VideoCard; progress?: number; sub?: string; to?: string; badge?: string }>();
 const broken = ref(false);
 const status = computed(() => {
   const v = props.video;
@@ -25,6 +25,7 @@ const status = computed(() => {
         @error="broken = true"
       />
       <div v-else class="placeholder title-serif" aria-hidden="true">{{ video.title.slice(0, 2) }}</div>
+      <span v-if="badge" class="badge-new">{{ badge }}</span>
       <span v-if="status" class="status">{{ status }}</span>
       <div v-if="progress !== undefined" class="progress" aria-hidden="true">
         <i :style="{ width: `${Math.min(100, progress * 100)}%` }" />
@@ -42,6 +43,7 @@ const status = computed(() => {
 .poster-card:hover img { transform: scale(1.04); }
 .placeholder { display: grid; place-items: center; height: 100%; font-size: 30px; color: var(--text-3); background: #1c1916; }
 .status { position: absolute; right: 6px; bottom: 6px; max-width: calc(100% - 12px); padding: 1px 6px; border-radius: 4px; font-size: 12px; background: rgb(0 0 0 / 0.72); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge-new { position: absolute; left: 6px; top: 6px; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 700; background: var(--accent); color: var(--accent-ink); }
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgb(255 255 255 / 0.18); }
 .progress i { display: block; height: 100%; background: var(--accent); }
 .name { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

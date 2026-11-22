@@ -29,6 +29,13 @@
       "when": 1795328570050,
       "tag": "0003_m3_health",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795329787568,
+      "tag": "0004_m4_follow",
+      "breakpoints": true
     }
   ]
 }

@@ -8,6 +8,12 @@ import type {
   AdRulesOverview,
   Category,
   CollectRun,
+  FollowingData,
+  KeywordSub,
+  NotificationList,
+  NotifyPrefs,
+  PushChannelInfo,
+  PushSetup,
   HealthCheckRow,
   HistoryEntry,
   HomeData,
@@ -134,6 +140,35 @@ export const api = {
   /** 播放器上报（用户层健康检测）；失败不影响播放 */
   report(r: PlayReportInput) {
     void fetch('/api/play/report', { method: 'POST', body: JSON.stringify(r), headers: { 'content-type': 'application/json' }, keepalive: true }).catch(() => {});
+  },
+
+  following: () => request<FollowingData>('GET', '/api/following'),
+  follow: (videoId: number, notify?: boolean) =>
+    request<{ notify: boolean }>('PUT', `/api/follows/${videoId}`, notify === undefined ? {} : { notify }),
+  unfollow: (videoId: number) => request<{ ok: true }>('DELETE', `/api/follows/${videoId}`),
+  addKeyword: (keyword: string) => request<KeywordSub[]>('POST', '/api/following/keywords', { keyword }),
+  removeKeyword: (id: number) => request<KeywordSub[]>('DELETE', `/api/following/keywords/${id}`),
+
+  notifications: () => request<NotificationList>('GET', '/api/notifications'),
+  unread: () => request<{ unread: number }>('GET', '/api/notifications/unread'),
+  readNotifications: (ids: number[]) => request<{ unread: number }>('POST', '/api/notifications/read', { ids }),
+  readAllNotifications: () => request<{ unread: number }>('POST', '/api/notifications/read-all', {}),
+
+  push: {
+    setup: () => request<PushSetup>('GET', '/api/push/setup'),
+    savePrefs: (p: Partial<NotifyPrefs>) => request<NotifyPrefs>('PUT', '/api/push/prefs', p),
+    addChannel: (kind: 'bark' | 'webhook', url: string, name = '') => request<PushChannelInfo>('POST', '/api/push/channels', { kind, url, name }),
+    updateChannel: (id: number, patch: { name?: string; enabled?: boolean }) => request<PushChannelInfo>('PATCH', `/api/push/channels/${id}`, patch),
+    deleteChannel: (id: number) => request<{ ok: true }>('DELETE', `/api/push/channels/${id}`),
+    testChannel: (id: number) => request<{ ok: boolean; error: string | null }>('POST', `/api/push/channels/${id}/test`, {}),
+    testInbox: () => request<{ id: number }>('POST', '/api/push/inbox/test', {}),
+    subscribeWebPush: (subscription: PushSubscriptionJSON, name: string) =>
+      request<PushChannelInfo>('POST', '/api/push/webpush', { subscription, name }),
+    unsubscribeWebPush: (endpoint: string) => request<{ ok: true }>('DELETE', '/api/push/webpush', { endpoint }),
+    telegramBind: () => request<{ code: string; link: string; expiresInSec: number }>('POST', '/api/push/telegram/bind', {}),
+    telegramFinish: () => request<PushChannelInfo>('POST', '/api/push/telegram/bind/finish', {}),
+    setTelegramToken: (token: string | null) =>
+      request<{ configured: boolean; botUsername: string | null }>('PUT', '/api/admin/push/telegram', { token }),
   },
 
   admin: {

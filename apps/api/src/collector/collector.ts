@@ -214,6 +214,41 @@ export class Collector {
     }
   }
 
+  /**
+   * 追剧专项采集：只按 ID 拉这个源里指定影片的详情并入库，不记采集记录。
+   * 该源正在采集时跳过（返回 null），避免和全量 / 增量采集抢同一批数据。
+   */
+  async refreshVideos(sourceId: number, remoteIds: string[], batch = 20): Promise<{ updated: number } | null> {
+    if (remoteIds.length === 0) return { updated: 0 };
+    if (this.running.has(sourceId)) return null;
+    this.running.add(sourceId);
+    try {
+      const source = await this.getSource(sourceId);
+      const mapping = new Map<number, number>();
+      for (const row of await this.db.select().from(sourceCategories).where(eq(sourceCategories.sourceId, sourceId))) {
+        if (row.categoryId != null) mapping.set(row.remoteTypeId, row.categoryId);
+      }
+      const client = this.clientFor(source);
+      let updated = 0;
+      for (let i = 0; i < remoteIds.length; i += batch) {
+        if (i > 0) await sleep(source.requestIntervalMs);
+        const page = await client.page({ pg: 1, ids: remoteIds.slice(i, i + batch) });
+        for (const vod of page.list) {
+          const categoryId = mapping.get(vod.remoteTypeId);
+          if (categoryId == null) continue;
+          try {
+            if ((await this.upsertVod(source, vod, categoryId)) === 'updated') updated++;
+          } catch (err) {
+            this.log.warn({ err, sourceId, remoteId: vod.remoteId }, '追剧采集：单条影片入库失败');
+          }
+        }
+      }
+      return { updated };
+    } finally {
+      this.running.delete(sourceId);
+    }
+  }
+
   /** 把一条资源站影片写入库：找到或创建“同一部剧”，替换该源的线路和选集 */
   async upsertVod(source: typeof sources.$inferSelect, vod: CmsVod, categoryId: number): Promise<ItemResult> {
     const lines = parsePlayData(vod.playFrom, vod.playUrl).filter((l) => l.isHls);

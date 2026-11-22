@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import type { BreakerState, HealthLayer, HealthParts, HealthStatus } from '@vodhub/shared';
+import type { BreakerState, HealthLayer, HealthParts, HealthStatus, NotifyKind, NotifyPrefs, PushChannelKind } from '@vodhub/shared';
 import {
   boolean,
   index,
@@ -274,3 +274,83 @@ export const playReports = pgTable(
     index('play_reports_time_idx').on(t.createdAt),
   ],
 );
+
+// ---------------------------------------------------------------- M4 追剧与通知
+
+/** 追剧：lastNotifiedEp 是已经提醒过的最新集数 */
+export const subscriptions = pgTable(
+  'subscriptions',
+  {
+    id: serial('id').primaryKey(),
+    userKey: text('user_key').notNull(),
+    videoId: integer('video_id')
+      .notNull()
+      .references(() => videos.id, { onDelete: 'cascade' }),
+    notify: boolean('notify').notNull().default(true),
+    lastNotifiedEp: integer('last_notified_ep'),
+    finishedNotified: boolean('finished_notified').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('subscriptions_user_video_idx').on(t.userKey, t.videoId), index('subscriptions_video_idx').on(t.videoId)],
+);
+
+/** 预约追剧：还没收录的剧按关键词订阅，收录后提醒并自动追剧 */
+export const keywordSubs = pgTable(
+  'keyword_subs',
+  {
+    id: serial('id').primaryKey(),
+    userKey: text('user_key').notNull(),
+    keyword: text('keyword').notNull(),
+    keywordNorm: text('keyword_norm').notNull(),
+    matchedVideoId: integer('matched_video_id').references(() => videos.id, { onDelete: 'set null' }),
+    matchedAt: timestamp('matched_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('keyword_subs_user_kw_idx').on(t.userKey, t.keywordNorm)],
+);
+
+/** 站内信；push 记录外部推送状态 */
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: serial('id').primaryKey(),
+    userKey: text('user_key').notNull(),
+    kind: text('kind').$type<NotifyKind>().notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull().default(''),
+    href: text('href'),
+    videoId: integer('video_id').references(() => videos.id, { onDelete: 'set null' }),
+    push: text('push').$type<'pending' | 'sent' | 'skipped'>().notNull().default('pending'),
+    deliveredVia: text('delivered_via').array().notNull().default(sql`'{}'::text[]`),
+    createdAt: createdAt(),
+    readAt: timestamp('read_at', { withTimezone: true }),
+  },
+  (t) => [index('notifications_user_time_idx').on(t.userKey, t.createdAt.desc()), index('notifications_push_idx').on(t.push)],
+);
+
+/** 推送渠道；config 加密存储 */
+export const pushChannels = pgTable(
+  'push_channels',
+  {
+    id: serial('id').primaryKey(),
+    userKey: text('user_key').notNull(),
+    kind: text('kind').$type<PushChannelKind>().notNull(),
+    name: text('name').notNull().default(''),
+    configEnc: text('config_enc').notNull(),
+    /** 用于去重的配置指纹（如 web push endpoint 的哈希） */
+    fingerprint: text('fingerprint').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    lastOkAt: timestamp('last_ok_at', { withTimezone: true }),
+    lastError: text('last_error'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('push_channels_user_fp_idx').on(t.userKey, t.fingerprint)],
+);
+
+/** 每个用户的推送规则 */
+export const notifyPrefs = pgTable('notify_prefs', {
+  userKey: text('user_key').primaryKey(),
+  prefs: jsonb('prefs').$type<NotifyPrefs>().notNull(),
+  lastDigestAt: timestamp('last_digest_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

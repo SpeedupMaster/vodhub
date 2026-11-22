@@ -62,6 +62,8 @@ export interface VideoDetail {
   };
   lines: LineInfo[];
   history: HistoryEntry | null;
+  /** 追剧状态；未追为 null */
+  follow: { notify: boolean } | null;
 }
 
 export interface PlayCandidate {
@@ -101,6 +103,8 @@ export interface PlayInfo {
 
 export interface HomeData {
   continueWatching: (HistoryEntry & { video: VideoCard })[];
+  /** 追的剧里有新集没看的 */
+  followUpdates: FollowItem[];
   latest: { category: Category; items: VideoCard[] }[];
 }
 
@@ -314,4 +318,96 @@ export interface AdminDashboard {
   todos: { kind: 'breaker' | 'stale' | 'categories' | 'degraded'; text: string; sub: string; href: string }[];
   tasks: AdminTask[];
   schedulerOn: boolean;
+}
+
+// ---------------------------------------------------------------- M4 追剧与通知
+
+export type NotifyKind = 'episode' | 'finished' | 'online' | 'line' | 'test';
+
+export interface NotificationItem {
+  id: number;
+  kind: NotifyKind;
+  title: string;
+  body: string;
+  /** 站内跳转地址，如 /play/12?ep=n18 */
+  href: string | null;
+  videoId: number | null;
+  poster: string | null;
+  createdAt: string;
+  readAt: string | null;
+  /** 外部推送状态：pending 等待（免打扰 / 每日汇总）、sent 已推送、skipped 没有可用渠道 */
+  push: 'pending' | 'sent' | 'skipped';
+  /** 推送成功的渠道名称 */
+  deliveredVia: string[];
+}
+
+export interface NotificationList {
+  items: NotificationItem[];
+  unread: number;
+}
+
+export type PushChannelKind = 'webpush' | 'telegram' | 'bark' | 'webhook';
+
+export interface PushChannelInfo {
+  id: number;
+  kind: PushChannelKind;
+  /** 设备名 / 备注 */
+  name: string;
+  enabled: boolean;
+  /** 脱敏后的配置摘要，如 api.day.app/•••• */
+  summary: string;
+  lastOkAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface NotifyPrefs {
+  /** realtime：确认可播后推送；digest：每天 digestTime 推一条汇总 */
+  mode: 'realtime' | 'digest';
+  digestTime: string;
+  quietEnabled: boolean;
+  quietStart: string;
+  quietEnd: string;
+  /** 追的剧完结时提醒 */
+  finishedAlert: boolean;
+  /** 预约的关键词被收录时提醒 */
+  onlineAlert: boolean;
+  /** 采集源熔断 / 恢复时提醒 */
+  lineAlert: boolean;
+}
+
+export interface PushSetup {
+  prefs: NotifyPrefs;
+  channels: PushChannelInfo[];
+  telegram: { configured: boolean; botUsername: string | null };
+  webpush: { publicKey: string };
+  /** 推送消息里的链接前缀（PUBLIC_URL）；未设置时外部推送不带链接 */
+  publicUrl: string | null;
+}
+
+export interface FollowItem {
+  video: VideoCard;
+  notify: boolean;
+  /** new：有没看的新集；caught：已追平；finished：已完结但没看完 */
+  group: 'new' | 'caught' | 'finished';
+  /** 已看完的集数 */
+  seenEp: number;
+  /** 没看的新集数 */
+  newEps: number;
+  history: { epKey: string; epLabel: string } | null;
+  /** 主按钮：继续 / 下一集 / 开始看；追平时为空 */
+  cta: { label: string; epKey: string | null } | null;
+  followedAt: string;
+}
+
+export interface KeywordSub {
+  id: number;
+  keyword: string;
+  createdAt: string;
+  matched: { id: number; title: string; at: string } | null;
+}
+
+export interface FollowingData {
+  items: FollowItem[];
+  keywords: KeywordSub[];
 }

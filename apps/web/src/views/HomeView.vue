@@ -20,6 +20,23 @@ onMounted(async () => {
   <div class="container page">
     <p v-if="error" class="error-box">{{ error }}</p>
     <template v-else-if="data">
+      <section v-if="data.followUpdates.length">
+        <div class="section-head">
+          <h2>追剧有更新</h2>
+          <RouterLink to="/following" class="faint">我的追剧</RouterLink>
+        </div>
+        <div class="grid-posters">
+          <PosterCard
+            v-for="f in data.followUpdates"
+            :key="f.video.id"
+            :video="f.video"
+            :to="`/play/${f.video.id}${f.cta?.epKey ? `?ep=${f.cta.epKey}` : ''}`"
+            :badge="`更新了 ${f.newEps} 集`"
+            :sub="f.history ? `看到 ${f.history.epLabel}` : '还没开始看'"
+          />
+        </div>
+      </section>
+
       <section v-if="data.continueWatching.length">
         <div class="section-head">
           <h2>继续观看</h2>

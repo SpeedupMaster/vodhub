@@ -15,11 +15,12 @@ import {
 import { and, asc, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { categories, episodes, playLines, sources, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
+import type { FollowService } from '../follow/service.ts';
 import type { HealthService } from '../health/service.ts';
 import type { HlsProxy } from '../hls/proxy.ts';
 import type { SettingsService } from './settings.ts';
 
-const cardColumns = {
+export const cardColumns = {
   id: videos.id,
   title: videos.title,
   poster: videos.poster,
@@ -33,9 +34,9 @@ const cardColumns = {
   updatedAt: videos.updatedAt,
 };
 
-type CardRow = Omit<VideoCard, 'updatedAt'> & { updatedAt: Date };
+export type CardRow = Omit<VideoCard, 'updatedAt'> & { updatedAt: Date };
 
-const toCard = (r: CardRow): VideoCard => ({ ...r, updatedAt: r.updatedAt.toISOString() });
+export const toCard = (r: CardRow): VideoCard => ({ ...r, updatedAt: r.updatedAt.toISOString() });
 
 const toHistory = (h: typeof watchHistory.$inferSelect): HistoryEntry => ({
   videoId: h.videoId,
@@ -48,7 +49,7 @@ const toHistory = (h: typeof watchHistory.$inferSelect): HistoryEntry => ({
 });
 
 /** 只展示至少有一个启用中采集源的影片 */
-const hasEnabledSource = sql`exists (select 1 from ${videoSources} vs join ${sources} s on s.id = vs.source_id where vs.video_id = ${videos.id} and s.enabled)`;
+export const hasEnabledSource = sql`exists (select 1 from ${videoSources} vs join ${sources} s on s.id = vs.source_id where vs.video_id = ${videos.id} and s.enabled)`;
 
 export class CatalogService {
   constructor(
@@ -56,6 +57,7 @@ export class CatalogService {
     private readonly settings: SettingsService,
     private readonly proxy: HlsProxy,
     private readonly health: HealthService,
+    private readonly follows: FollowService,
   ) {}
 
   async categories(): Promise<Category[]> {
@@ -217,6 +219,7 @@ export class CatalogService {
       },
       lines: lineInfos,
       history: h ? toHistory(h) : null,
+      follow: await this.follows.status(userKey, videoId),
     };
   }
 
@@ -313,11 +316,12 @@ export class CatalogService {
 
   async home(userKey: string): Promise<HomeData> {
     const cats = await this.categories();
-    const [continueWatching, ...latest] = await Promise.all([
+    const [continueWatching, followUpdates, ...latest] = await Promise.all([
       this.history(userKey, 8),
+      this.follows.homeUpdates(userKey),
       ...cats.map((c) => this.list({ category: c.slug, page: 1, pageSize: 12 }).then((p) => ({ category: c, items: p.items }))),
     ]);
-    return { continueWatching, latest };
+    return { continueWatching, followUpdates, latest };
   }
 
   /** 跳过片头片尾：传 null 表示清除 */

@@ -5,15 +5,18 @@ import { Collector, type Logger } from '../src/collector/collector.ts';
 import { openDb, type DbHandle } from '../src/db/client.ts';
 import { seed } from '../src/db/seed.ts';
 import { computeScore, cooldownMin } from '../src/health/service.ts';
-import { adPlaylist, cmsHandler } from './fixtures/cms.ts';
+import { createECDH, randomBytes } from 'node:crypto';
+import { adPlaylist, buildSource, cmsHandler } from './fixtures/cms.ts';
 
 const quiet: Logger = { info() {}, warn() {}, error() {} };
 
 const MASTER = ['#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=200000', 'low.m3u8', '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720', 'hd/index.m3u8'].join('\n');
 
 /** 假 fetch：a.test / b.test 两个模拟资源站；a.test/hls/ 下是插了广告的 m3u8；b2.test 是 b 的备用域名 */
+/** 源A的影片列表，追剧测试里改它模拟资源站更新 */
+const aVods = buildSource('a');
 const handlers: Record<string, (url: URL) => unknown> = {
-  'a.test': cmsHandler('a', { hlsBaseUrl: 'http://a.test' }),
+  'a.test': cmsHandler('a', { hlsBaseUrl: 'http://a.test', vods: aVods }),
   'b.test': cmsHandler('b', { brokenBaseUrl: 'http://b.test' }),
 };
 handlers['b2.test'] = handlers['b.test']!;
@@ -21,9 +24,30 @@ handlers['b2.test'] = handlers['b.test']!;
 const down = new Set<string>();
 /** 测试时钟偏移（快进熔断冷却） */
 let clockOffset = 0;
-const fakeFetch = async (input: string) => {
+/** 推送渠道收到的请求（hook.test / bark.test / push.test / api.telegram.org） */
+const sent: { host: string; path: string; method: string; body: string }[] = [];
+/** 模拟 Telegram 用户发给 Bot 的 /start 消息 */
+let tgStartText: string | null = null;
+let pushStatus = 201;
+const fakeFetch = async (input: string, init?: RequestInit) => {
   const url = new URL(input);
   if (down.has(url.host)) return new Response('bad gateway', { status: 502 });
+  if (['hook.test', 'bark.test', 'push.test', 'fail.test', 'api.telegram.org'].includes(url.host)) {
+    const body = typeof init?.body === 'string' ? init.body : '';
+    sent.push({ host: url.host, path: url.pathname + url.search, method: init?.method ?? 'GET', body });
+    if (url.host === 'fail.test') return new Response('boom', { status: 500 });
+    if (url.host === 'push.test') return new Response('', { status: pushStatus });
+    if (url.host === 'api.telegram.org') {
+      const method = url.pathname.split('/').pop();
+      if (method === 'getMe') return Response.json({ ok: true, result: { id: 1, username: 'vodhub_bot' } });
+      if (method === 'getUpdates') {
+        const result = tgStartText ? [{ update_id: 7, message: { text: tgStartText, chat: { id: 4242, username: 'tester' } } }] : [];
+        return Response.json({ ok: true, result });
+      }
+      return Response.json({ ok: true, result: {} });
+    }
+    return Response.json({ code: 200, message: 'success' });
+  }
   if (url.pathname.endsWith('.ts')) return new Response(new Uint8Array(600 * 1024));
   if (url.host === 'm.test') return new Response(url.pathname === '/master.m3u8' ? MASTER : adPlaylist());
   if (url.pathname.startsWith('/hls/')) return new Response(adPlaylist());
@@ -397,7 +421,7 @@ describe('健康检测与熔断', () => {
       expect(dash.todos.some((t: { kind: string; text: string }) => t.kind === 'breaker' && t.text.includes('源B'))).toBe(true);
       expect(dash.uptime).toHaveLength(2);
       expect(dash.uptime[0].cells).toHaveLength(24);
-      expect(dash.tasks.map((t: { name: string }) => t.name)).toEqual(['collect', 'health-api', 'health-play', 'cleanup']);
+      expect(dash.tasks.map((t: { name: string }) => t.name)).toEqual(['collect', 'health-api', 'health-play', 'cleanup', 'follow', 'push']);
       expect(dash.schedulerOn).toBe(false);
       await app.tasks.runNow('health-api');
       expect(app.tasks.get('health-api')!.lastResult).toContain('跳过 1');
@@ -456,6 +480,242 @@ describe('健康检测与熔断', () => {
     } finally {
       down.delete('b.test');
     }
+  });
+});
+
+describe('追剧与通知', () => {
+  const vod = aVods.find((v) => v.name === '雾港来信')!;
+  const vod2 = aVods.find((v) => v.name === '长夜灯塔')!;
+  let videoId: number;
+  let videoId2: number;
+  let stamp = 0;
+  /** 资源站上把某部剧更新到第 n 集（同时更新 vod_time，否则采集会当作没变） */
+  const bump = (v: typeof vod, eps: number, remarks = `更新至第${eps}集`) => {
+    v.eps = eps;
+    v.remarks = remarks;
+    v.time = `2026-11-22 10:${String(++stamp).padStart(2, '0')}:00`;
+    // 采集写入的 updatedAt 用真实时间，时钟偏移归零才能测防抖
+    clockOffset = 0;
+  };
+  const nowMs = () => Date.now() + clockOffset;
+  const hhmm = (ms: number) => {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+  /** 追剧专项采集 + 比对（等同 follow 任务） */
+  const cycle = async () => {
+    await app.follow.refresh();
+    return app.follow.check();
+  };
+  const inbox = async () => (await json('GET', '/api/notifications')).body as { items: { id: number; kind: string; title: string; href: string; push: string; deliveredVia: string[] }[]; unread: number };
+  const hooks = () => sent.filter((s) => s.host === 'hook.test').map((s) => JSON.parse(s.body) as { title: string; content: string; url: string | null });
+
+  beforeAll(async () => {
+    // 前面的熔断测试可能留下状态，这里先恢复
+    for (const s of (await json('GET', '/api/admin/sources')).body as { id: number }[]) await json('POST', `/api/admin/sources/${s.id}/reset`);
+    down.clear();
+    // 采集写入的 updatedAt 用真实时间，防抖判断要和它对齐
+    clockOffset = 0;
+    const find = async (q: string) => (await json('GET', `/api/search?q=${encodeURIComponent(q)}`)).body.items[0].id as number;
+    videoId = await find('雾港来信');
+    videoId2 = await find('长夜灯塔');
+  });
+
+  it('追剧以当前集数为基线，详情页返回追剧状态', async () => {
+    expect((await json('PUT', `/api/follows/${videoId}`, {})).body).toEqual({ notify: true });
+    expect((await json('GET', `/api/videos/${videoId}`)).body.follow).toEqual({ notify: true });
+    expect((await json('GET', `/api/videos/${videoId2}`)).body.follow).toBeNull();
+    const following = (await json('GET', '/api/following')).body;
+    expect(following.items[0]).toMatchObject({ video: { id: videoId }, notify: true });
+    // 没有新集：比对不提醒
+    expect((await app.follow.check()).episodes).toBe(0);
+  });
+
+  it('添加 Webhook / Bark 渠道，校验地址', async () => {
+    expect((await json('POST', '/api/push/channels', { kind: 'webhook', url: 'ftp://x' })).status).toBe(400);
+    expect((await json('POST', '/api/push/channels', { kind: 'webhook', url: 'http://hook.test/send' })).status).toBe(201);
+    const bark = await json('POST', '/api/push/channels', { kind: 'bark', url: 'http://bark.test/SECRETKEY', name: '我的手机' });
+    expect(bark.body).toMatchObject({ kind: 'bark', name: '我的手机', summary: 'bark.test/••••', enabled: true });
+    // 加密存储：数据库里看不到地址
+    const raw = await handle.db.execute('select config_enc from push_channels' as never);
+    expect(JSON.stringify(raw)).not.toContain('SECRETKEY');
+  });
+
+  it('新集：防抖 10 分钟，确认可播放后合并提醒并推送', async () => {
+    bump(vod, vod.eps + 2);
+    const latest = vod.eps;
+    let r = await cycle();
+    expect(r.episodes).toBe(0); // 刚更新，还在防抖窗口
+    expect((await json('GET', `/api/videos/${videoId}`)).body.video.latestEp).toBe(latest);
+
+    clockOffset += 11 * 60_000;
+    r = await app.follow.check();
+    expect(r.episodes).toBe(1);
+    const n = (await inbox()).items[0]!;
+    expect(n).toMatchObject({ kind: 'episode', title: `《雾港来信》一次更新 2 集，至第 ${latest} 集`, href: `/play/${videoId}?ep=n${latest - 1}`, push: 'sent' });
+    expect(n.deliveredVia.sort()).toEqual(['Bark', 'Webhook']);
+    expect(hooks().at(-1)).toMatchObject({ title: n.title, url: null });
+    const bark = sent.filter((s) => s.host === 'bark.test').at(-1)!;
+    expect(bark.path).toBe('/SECRETKEY');
+    expect(JSON.parse(bark.body)).toMatchObject({ title: n.title, group: 'VodHub' });
+
+    // 已提醒过的集数不会重复提醒
+    expect((await app.follow.check()).episodes).toBe(0);
+    // 追剧列表：有新集
+    const item = (await json('GET', '/api/following')).body.items.find((i: { video: { id: number } }) => i.video.id === videoId);
+    expect(item.group).toBe('new');
+  });
+
+  it('关闭这部剧的提醒后静默跳过', async () => {
+    expect((await json('PUT', `/api/follows/${videoId}`, { notify: false })).body).toEqual({ notify: false });
+    bump(vod, vod.eps + 1);
+    await cycle();
+    clockOffset += 11 * 60_000;
+    expect((await app.follow.check()).episodes).toBe(0);
+    await json('PUT', `/api/follows/${videoId}`, { notify: true });
+    // 重新打开后不会补发关闭期间的集
+    expect((await app.follow.check()).episodes).toBe(0);
+  });
+
+  it('免打扰时段暂存，结束后多条合并成一条推送', async () => {
+    await json('PUT', `/api/follows/${videoId2}`, {});
+    const t = nowMs();
+    await json('PUT', '/api/push/prefs', { quietEnabled: true, quietStart: hhmm(t - 3600_000), quietEnd: hhmm(t + 3 * 3600_000) });
+    const before = hooks().length;
+    bump(vod, vod.eps + 1);
+    bump(vod2, vod2.eps + 1);
+    await cycle();
+    clockOffset += 11 * 60_000;
+    expect((await app.follow.check()).episodes).toBe(2);
+    const pending = (await inbox()).items.filter((i) => i.push === 'pending');
+    expect(pending).toHaveLength(2);
+    expect(hooks()).toHaveLength(before);
+    expect(await app.notify.flush()).toBe(0);
+
+    // 关闭免打扰：积压的两条合并推送
+    await json('PUT', '/api/push/prefs', { quietEnabled: false });
+    expect(hooks()).toHaveLength(before + 1);
+    expect(hooks().at(-1)!.title).toBe('VodHub · 2 条新消息');
+    expect(hooks().at(-1)!.content).toContain('《长夜灯塔》');
+    expect((await inbox()).items.filter((i) => i.push === 'pending')).toHaveLength(0);
+  });
+
+  it('每日汇总：到汇总时间才推送', async () => {
+    bump(vod, vod.eps + 1);
+    await json('PUT', '/api/push/prefs', { mode: 'digest', digestTime: hhmm(nowMs() + 3600_000) });
+    const before = hooks().length;
+    await cycle();
+    clockOffset += 11 * 60_000;
+    expect((await app.follow.check()).episodes).toBe(1);
+    expect(await app.notify.flush()).toBe(0);
+    expect(hooks()).toHaveLength(before);
+
+    clockOffset += 60 * 60_000;
+    expect(await app.notify.flush()).toBe(1);
+    expect(hooks().at(-1)!.title).toContain('《雾港来信》更新至第');
+    await json('PUT', '/api/push/prefs', { mode: 'realtime' });
+  });
+
+  it('完结提醒', async () => {
+    bump(vod, vod.eps, `全${vod.eps}集`);
+    expect((await cycle()).finished).toBe(0); // 同样等防抖
+    clockOffset += 11 * 60_000;
+    expect((await app.follow.check()).finished).toBe(1);
+    expect((await inbox()).items.find((i) => i.kind === 'finished')).toMatchObject({ kind: 'finished', title: `《雾港来信》已完结，共 ${vod.eps} 集`, body: '已完结，可以一口气看完了' } as never);
+    expect((await app.follow.check()).finished).toBe(0);
+  });
+
+  it('预约追剧：关键词收录后提醒并自动追剧', async () => {
+    expect((await json('POST', '/api/following/keywords', { keyword: '雾港' })).status).toBe(400); // 已经收录
+    const kws = (await json('POST', '/api/following/keywords', { keyword: '星河彼岸' })).body;
+    expect(kws[0]).toMatchObject({ keyword: '星河彼岸', matched: null });
+
+    aVods.push({ id: 1900, name: '星河彼岸', typeId: 13, year: 2026, area: '内地', eps: 3, remarks: '更新至第3集', time: '2026-11-22 12:00:00' });
+    const src = ((await json('GET', '/api/admin/sources')).body as { id: number; name: string }[]).find((s) => s.name === '源A')!;
+    await collector.run(src.id, 'incremental');
+    const r = await app.follow.check();
+    expect(r.online).toBe(1);
+    const n = (await inbox()).items.find((i) => i.kind === 'online');
+    expect(n).toMatchObject({ kind: 'online', title: '《星河彼岸》已上线' });
+    const following = (await json('GET', '/api/following')).body;
+    expect(following.keywords[0].matched).toMatchObject({ title: '星河彼岸' });
+    expect(following.items.some((i: { video: { title: string } }) => i.video.title === '星河彼岸')).toBe(true);
+  });
+
+  it('线路异常提醒：首次熔断和恢复时通知（默认关闭）', async () => {
+    const src = ((await json('GET', '/api/admin/sources')).body as { id: number; name: string }[]).find((s) => s.name === '源B')!;
+    const count = async () => (await inbox()).items.filter((i) => i.kind === 'line').length;
+    for (let i = 0; i < 5; i++) await app.health.recordOutcome(src.id, false, 'HTTP 502');
+    expect(await count()).toBe(0);
+    await app.health.recordOutcome(src.id, true);
+
+    await json('PUT', '/api/push/prefs', { lineAlert: true });
+    for (let i = 0; i < 5; i++) await app.health.recordOutcome(src.id, false, 'HTTP 502');
+    expect((await inbox()).items.find((i) => i.kind === 'line')).toMatchObject({ title: '线路异常：源B 已熔断' });
+    await app.health.recordOutcome(src.id, false, 'HTTP 502'); // 再次熔断不重复提醒
+    expect(await count()).toBe(1);
+    await app.health.recordOutcome(src.id, true);
+    expect((await inbox()).items.some((i) => i.title === '线路恢复：源B')).toBe(true);
+    await json('PUT', '/api/push/prefs', { lineAlert: false });
+  });
+
+  it('Telegram：配置 Bot、绑定、发送测试', async () => {
+    expect((await json('POST', '/api/push/telegram/bind')).status).toBe(400); // 还没配置 Bot
+    expect((await json('PUT', '/api/admin/push/telegram', { token: 'bad' })).status).toBe(400);
+    const cfg = await json('PUT', '/api/admin/push/telegram', { token: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ' });
+    expect(cfg.body).toEqual({ configured: true, botUsername: 'vodhub_bot' });
+
+    const bind = (await json('POST', '/api/push/telegram/bind')).body;
+    expect(bind.link).toBe(`https://t.me/vodhub_bot?start=${bind.code}`);
+    expect((await json('POST', '/api/push/telegram/bind/finish')).status).toBe(400); // 还没收到消息
+    tgStartText = `/start ${bind.code}`;
+    const ch = await json('POST', '/api/push/telegram/bind/finish');
+    expect(ch.body).toMatchObject({ kind: 'telegram', summary: '@tester' });
+
+    const test = await json('POST', `/api/push/channels/${ch.body.id}/test`);
+    expect(test.body).toEqual({ ok: true, error: null });
+    const msg = sent.filter((s) => s.path.endsWith('/sendMessage')).at(-1)!;
+    expect(msg.path).toBe('/bot123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ/sendMessage');
+    expect(JSON.parse(msg.body)).toMatchObject({ chat_id: '4242', parse_mode: 'HTML' });
+    await app.inject({ method: 'DELETE', url: `/api/push/channels/${ch.body.id}` });
+  });
+
+  it('发送测试失败时记录错误；浏览器推送订阅失效后自动删除', async () => {
+    const bad = (await json('POST', '/api/push/channels', { kind: 'webhook', url: 'http://fail.test/x' })).body;
+    const r = await json('POST', `/api/push/channels/${bad.id}/test`);
+    expect(r.body.ok).toBe(false);
+    expect(r.body.error).toContain('500');
+    await app.inject({ method: 'DELETE', url: `/api/push/channels/${bad.id}` });
+
+    const setup = (await json('GET', '/api/push/setup')).body;
+    expect(setup.webpush.publicKey).toMatch(/^[\w-]{80,}$/);
+    const ecdh = createECDH('prime256v1');
+    ecdh.generateKeys();
+    const subscription = { endpoint: 'https://push.test/sub/1', keys: { p256dh: ecdh.getPublicKey('base64url'), auth: randomBytes(16).toString('base64url') } };
+    const wp = (await json('POST', '/api/push/webpush', { subscription, name: '这台电脑' })).body;
+    expect(wp).toMatchObject({ kind: 'webpush', name: '这台电脑' });
+    expect((await json('POST', `/api/push/channels/${wp.id}/test`)).body.ok).toBe(true);
+    const req = sent.filter((s) => s.host === 'push.test').at(-1)!;
+    expect(req.method).toBe('POST');
+
+    pushStatus = 410;
+    expect((await json('POST', `/api/push/channels/${wp.id}/test`)).body.ok).toBe(false);
+    expect(((await json('GET', '/api/push/setup')).body.channels as { kind: string }[]).some((c) => c.kind === 'webpush')).toBe(false);
+  });
+
+  it('站内信：未读数与全部已读', async () => {
+    const box = await inbox();
+    expect(box.unread).toBeGreaterThan(0);
+    expect((await json('POST', '/api/notifications/read', { ids: [box.items[0]!.id] })).body.unread).toBe(box.unread - 1);
+    await json('POST', '/api/notifications/read-all');
+    expect((await json('GET', '/api/notifications/unread')).body.unread).toBe(0);
+  });
+
+  it('首页“追剧有更新”，取消追剧', async () => {
+    const home = (await json('GET', '/api/home')).body;
+    expect(home.followUpdates.map((i: { video: { id: number } }) => i.video.id)).toContain(videoId2);
+    await app.inject({ method: 'DELETE', url: `/api/follows/${videoId2}` });
+    expect((await json('GET', `/api/videos/${videoId2}`)).body.follow).toBeNull();
   });
 });
 

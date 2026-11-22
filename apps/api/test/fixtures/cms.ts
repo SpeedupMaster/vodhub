@@ -95,14 +95,16 @@ function playUrl(v: MockVod, which: 'a' | 'b', brokenBaseUrl?: string, hlsBaseUr
 }
 
 /** 生成一个模拟资源站的请求处理函数（返回 JSON） */
-export function cmsHandler(which: 'a' | 'b', opts: { brokenBaseUrl?: string; hlsBaseUrl?: string; pageSize?: number } = {}) {
-  const all = buildSource(which);
+export function cmsHandler(which: 'a' | 'b', opts: { brokenBaseUrl?: string; hlsBaseUrl?: string; pageSize?: number; vods?: MockVod[] } = {}) {
+  // 传入 vods 时直接引用这个数组，测试里可以改集数 / 加新片模拟资源站更新
+  const all = opts.vods ?? buildSource(which);
   const pageSize = opts.pageSize ?? 6;
   return (url: URL): unknown => {
     const ac = url.searchParams.get('ac');
     const pg = Number(url.searchParams.get('pg') ?? 1);
     const h = Number(url.searchParams.get('h') ?? 0);
-    const filtered = h ? all.filter((v) => v.time >= '2026-11-20') : all;
+    const ids = url.searchParams.get('ids')?.split(',').map(Number);
+    const filtered = ids ? all.filter((v) => ids.includes(v.id)) : h ? all.filter((v) => v.time >= '2026-11-20') : all;
     const slice = filtered.slice((pg - 1) * pageSize, pg * pageSize);
     if (ac === 'list') {
       // 列表接口：分类 + 简要条目（健康检测用它判断接口是否正常、数据是否更新）

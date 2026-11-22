@@ -16,9 +16,13 @@ const app = await buildApp({
   webDist: config.webDist,
   logger: { level: config.isProd ? 'info' : 'debug' },
   collectIntervalMin: config.collectIntervalMin,
+  secretKey: config.secretKey,
+  publicUrl: config.publicUrl,
+  vapidSubject: config.vapidSubject,
 });
 
 if (!config.sitePassword) app.log.warn('未设置 SITE_PASSWORD：当前不需要登录，仅限本机开发使用');
+if (!process.env.COOKIE_SECRET) app.log.warn('未设置 COOKIE_SECRET：推送渠道配置用开发密钥加密，生产环境请务必设置');
 if (!config.webDist) app.log.info('未找到前端构建产物，只提供 API（开发时请用 Vite 开发服务器访问前端）');
 app.log.info({ database: handle.kind }, '数据库已就绪');
 

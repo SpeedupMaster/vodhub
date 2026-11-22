@@ -6,10 +6,14 @@ import { registerAuth } from './auth.ts';
 import type { FetchLike } from './collector/applecms.ts';
 import { Collector, SourceBusyError } from './collector/collector.ts';
 import type { Db } from './db/client.ts';
+import { FollowError, FollowService } from './follow/service.ts';
 import { HealthService } from './health/service.ts';
 import { HlsProxy, ProxyError } from './hls/proxy.ts';
 import { AdminService } from './services/admin.ts';
-import { registerDefaultTasks, TaskBusyError, TaskRunner } from './jobs/runner.ts';
+import { registerDefaultTasks, registerFollowTasks, TaskBusyError, TaskRunner } from './jobs/runner.ts';
+import { DEV_SECRET_KEY } from './config.ts';
+import { wireBreakerAlerts } from './notify/alerts.ts';
+import { NotifyError, NotifyService } from './notify/service.ts';
 import { AdsAdminService } from './services/ads-admin.ts';
 import { CatalogService } from './services/catalog.ts';
 import { DashboardService } from './services/dashboard.ts';
@@ -21,6 +25,8 @@ declare module 'fastify' {
     collector: Collector;
     health: HealthService;
     tasks: TaskRunner;
+    notify: NotifyService;
+    follow: FollowService;
   }
 }
 
@@ -41,6 +47,12 @@ export interface AppDeps {
   now?: () => number;
   /** 定时增量采集间隔（分钟） */
   collectIntervalMin?: number;
+  /** 加密推送渠道配置的密钥来源，默认开发密钥 */
+  secretKey?: string;
+  publicUrl?: string | null;
+  vapidSubject?: string | null;
+  /** 推送渠道和追剧可播放校验用的 fetch（测试注入），默认同 healthFetch */
+  notifyFetch?: FetchLike;
 }
 
 const id = z.coerce.number().int().positive();
@@ -123,13 +135,34 @@ export async function buildApp(deps: AppDeps) {
   app.decorate('collector', collector);
   const health = new HealthService(deps.db, collector, { fetch: deps.healthFetch ?? deps.hlsFetch, now: deps.now, log: app.log });
   app.decorate('health', health);
+  const settings = new SettingsService(deps.db);
+  const notifyFetch = deps.notifyFetch ?? deps.healthFetch ?? deps.hlsFetch;
+  const notify = new NotifyService(deps.db, settings, {
+    secretKey: deps.secretKey ?? DEV_SECRET_KEY,
+    publicUrl: deps.publicUrl,
+    vapidSubject: deps.vapidSubject,
+    fetch: notifyFetch,
+    now: deps.now,
+    log: app.log,
+  });
+  app.decorate('notify', notify);
+  const follow = new FollowService(deps.db, collector, health, notify, { fetch: notifyFetch, now: deps.now, log: app.log });
+  app.decorate('follow', follow);
+  wireBreakerAlerts(deps.db, health, notify);
   const tasks = new TaskRunner(app.log);
-  registerDefaultTasks(tasks, { db: deps.db, collector, health, log: app.log, collectIntervalMin: deps.collectIntervalMin ?? 20 });
+  registerDefaultTasks(tasks, {
+    db: deps.db,
+    collector,
+    health,
+    log: app.log,
+    collectIntervalMin: deps.collectIntervalMin ?? 20,
+    afterCollect: () => follow.check(),
+  });
+  registerFollowTasks(tasks, { follow, notify });
   app.decorate('tasks', tasks);
   app.addHook('onClose', async () => tasks.stop());
-  const settings = new SettingsService(deps.db);
   const proxy = new HlsProxy(deps.db, settings, deps.cookieSecret, deps.hlsFetch);
-  const catalog = new CatalogService(deps.db, settings, proxy, health);
+  const catalog = new CatalogService(deps.db, settings, proxy, health, follow);
   const admin = new AdminService(deps.db, collector, health);
   const dashboard = new DashboardService(deps.db, health, admin, tasks);
   const adsAdmin = new AdsAdminService(deps.db, settings, proxy);
@@ -146,7 +179,7 @@ export async function buildApp(deps: AppDeps) {
     }
     if (err instanceof SourceBusyError || err instanceof TaskBusyError) return reply.code(409).send({ error: err.message });
     if (err instanceof ProxyError) return reply.code(err.status).send({ error: err.message });
-    if (err instanceof VideoAdminError) return reply.code(400).send({ error: err.message });
+    if (err instanceof VideoAdminError || err instanceof NotifyError || err instanceof FollowError) return reply.code(400).send({ error: err.message });
     const status = (err as { statusCode?: number }).statusCode ?? 500;
     if (status >= 500) req.log.error(err);
     return reply.code(status).send({ error: status >= 500 ? '服务器内部错误' : (err as Error).message });
@@ -253,6 +286,111 @@ export async function buildApp(deps: AppDeps) {
     const { id: videoId } = z.object({ id }).parse(req.params);
     await catalog.deleteHistory(req.userKey, videoId);
     return { ok: true };
+  });
+
+  // ---------- 追剧 ----------
+  app.get('/api/following', (req) => follow.list(req.userKey));
+
+  app.put('/api/follows/:id', async (req) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    const body = z.object({ notify: z.boolean().optional() }).parse(req.body ?? {});
+    await follow.follow(req.userKey, videoId);
+    if (body.notify != null) return follow.setNotify(req.userKey, videoId, body.notify);
+    return follow.status(req.userKey, videoId);
+  });
+
+  app.delete('/api/follows/:id', async (req) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    await follow.unfollow(req.userKey, videoId);
+    return { ok: true };
+  });
+
+  app.post('/api/following/keywords', async (req) => {
+    const body = z.object({ keyword: z.string().max(40) }).parse(req.body);
+    return follow.addKeyword(req.userKey, body.keyword);
+  });
+
+  app.delete('/api/following/keywords/:id', (req) => {
+    const { id: kwId } = z.object({ id }).parse(req.params);
+    return follow.removeKeyword(req.userKey, kwId);
+  });
+
+  // ---------- 站内信 ----------
+  app.get('/api/notifications', (req) => {
+    const q = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }).parse(req.query);
+    return notify.list(req.userKey, q.limit);
+  });
+  app.get('/api/notifications/unread', { logLevel: 'warn' }, async (req) => ({ unread: await notify.unread(req.userKey) }));
+  app.post('/api/notifications/read', async (req) => {
+    const body = z.object({ ids: z.array(z.number().int().positive()).max(500) }).parse(req.body);
+    await notify.markRead(req.userKey, body.ids);
+    return { unread: await notify.unread(req.userKey) };
+  });
+  app.post('/api/notifications/read-all', async (req) => {
+    await notify.readAll(req.userKey);
+    return { unread: 0 };
+  });
+
+  // ---------- 推送设置 ----------
+  const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间格式应为 HH:MM');
+  const prefsInput = z
+    .object({
+      mode: z.enum(['realtime', 'digest']),
+      digestTime: hhmm,
+      quietEnabled: z.boolean(),
+      quietStart: hhmm,
+      quietEnd: hhmm,
+      finishedAlert: z.boolean(),
+      onlineAlert: z.boolean(),
+      lineAlert: z.boolean(),
+    })
+    .partial();
+
+  app.get('/api/push/setup', (req) => notify.setup(req.userKey));
+  app.put('/api/push/prefs', (req) => notify.savePrefs(req.userKey, prefsInput.parse(req.body)));
+
+  app.post('/api/push/channels', async (req, reply) => {
+    const body = z
+      .object({ kind: z.enum(['bark', 'webhook']), url: z.string().trim().min(1).max(1000), name: z.string().max(40).default('') })
+      .parse(req.body);
+    return reply.code(201).send(await notify.addUrlChannel(req.userKey, body.kind, body.url, body.name));
+  });
+  app.patch('/api/push/channels/:id', (req) => {
+    const { id: channelId } = z.object({ id }).parse(req.params);
+    const body = z.object({ name: z.string().trim().min(1).max(40), enabled: z.boolean() }).partial().parse(req.body);
+    return notify.updateChannel(req.userKey, channelId, body);
+  });
+  app.delete('/api/push/channels/:id', async (req) => {
+    const { id: channelId } = z.object({ id }).parse(req.params);
+    await notify.deleteChannel(req.userKey, channelId);
+    return { ok: true };
+  });
+  app.post('/api/push/channels/:id/test', (req) => {
+    const { id: channelId } = z.object({ id }).parse(req.params);
+    return notify.testChannel(req.userKey, channelId);
+  });
+  app.post('/api/push/inbox/test', async (req) => ({ id: await notify.testInbox(req.userKey) }));
+
+  app.post('/api/push/webpush', (req) => {
+    const body = z
+      .object({
+        subscription: z.object({ endpoint: z.string().url().max(2000), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) }),
+        name: z.string().max(40).default(''),
+      })
+      .parse(req.body);
+    return notify.subscribeWebPush(req.userKey, body.subscription, body.name);
+  });
+  app.delete('/api/push/webpush', async (req) => {
+    const body = z.object({ endpoint: z.string().max(2000) }).parse(req.body);
+    await notify.unsubscribeWebPush(req.userKey, body.endpoint);
+    return { ok: true };
+  });
+
+  app.post('/api/push/telegram/bind', (req) => notify.startTelegramBind(req.userKey));
+  app.post('/api/push/telegram/bind/finish', (req) => notify.finishTelegramBind(req.userKey));
+  app.put('/api/admin/push/telegram', (req) => {
+    const body = z.object({ token: z.string().max(200).nullable() }).parse(req.body);
+    return notify.setTelegramToken(body.token);
   });
 
   // ---------- 后台 ----------

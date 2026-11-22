@@ -3,7 +3,9 @@ import { eq } from 'drizzle-orm';
 import type { Collector, Logger } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
 import { sources } from '../db/schema.ts';
+import type { FollowService } from '../follow/service.ts';
 import type { HealthService } from '../health/service.ts';
+import type { NotifyService } from '../notify/service.ts';
 
 export interface TaskDef {
   name: string;
@@ -144,6 +146,8 @@ export interface DefaultTaskDeps {
   health: HealthService;
   log?: Logger;
   collectIntervalMin: number;
+  /** 增量采集后执行（追剧比对） */
+  afterCollect?: () => Promise<unknown>;
 }
 
 /** 注册默认任务：增量采集、接口层检测（5 分钟）、播放层检测（30 分钟）、清理（每天） */
@@ -175,6 +179,7 @@ export function registerDefaultTasks(runner: TaskRunner, d: DefaultTaskDeps) {
           d.log?.warn({ err, source: s.name }, '定时增量采集失败');
         }
       }
+      if (d.afterCollect) await d.afterCollect().catch((err) => d.log?.warn({ err }, '采集后的追剧比对失败'));
       return `采集 ${done} 个源${failed ? `，失败 ${failed}` : ''}${skipped ? `，跳过 ${skipped}（采集中或熔断）` : ''}`;
     },
   });
@@ -244,6 +249,39 @@ export function registerDefaultTasks(runner: TaskRunner, d: DefaultTaskDeps) {
     async run() {
       await d.health.cleanup(7);
       return '已删除 7 天前的检测记录和播放上报';
+    },
+  });
+}
+
+export interface FollowTaskDeps {
+  follow: FollowService;
+  notify: NotifyService;
+}
+
+/** 追剧任务：每 10 分钟专项采集被追的剧并比对更新；每分钟把到时间的推送（免打扰结束 / 每日汇总）推出去 */
+export function registerFollowTasks(runner: TaskRunner, d: FollowTaskDeps) {
+  runner.register({
+    name: 'follow',
+    label: '追剧更新',
+    intervalMin: 10,
+    firstDelayMs: 2 * 60_000,
+    async run() {
+      const fetched = await d.follow.refresh();
+      const r = await d.follow.check();
+      await d.notify.cleanup();
+      const sent = [r.episodes && `新集 ${r.episodes}`, r.finished && `完结 ${r.finished}`, r.online && `上线 ${r.online}`].filter(Boolean);
+      return `${fetched}；${sent.length ? `提醒：${sent.join('、')}` : '没有新提醒'}${r.deferred ? `，${r.deferred} 条等待可播放` : ''}`;
+    },
+  });
+
+  runner.register({
+    name: 'push',
+    label: '推送队列',
+    intervalMin: 1,
+    firstDelayMs: 20_000,
+    async run() {
+      const n = await d.notify.flush();
+      return n ? `推送 ${n} 条` : '没有待推送的消息';
     },
   });
 }

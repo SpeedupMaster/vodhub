@@ -18,6 +18,9 @@ function loadDotEnv() {
   }
 }
 
+/** 没有 COOKIE_SECRET 时（仅开发环境）加密推送渠道配置用的固定密钥 */
+export const DEV_SECRET_KEY = 'vodhub-dev-only-secret-key';
+
 export interface AppConfig {
   isProd: boolean;
   host: string;
@@ -31,6 +34,12 @@ export interface AppConfig {
   cookieSecure: boolean;
   runScheduler: boolean;
   collectIntervalMin: number;
+  /** 加密推送渠道配置的密钥来源（COOKIE_SECRET）；未设置时用固定的开发密钥 */
+  secretKey: string;
+  /** 站点的对外地址（如 https://vod.example.com），外部推送里的链接用它拼绝对地址 */
+  publicUrl: string | null;
+  /** Web Push 的 VAPID subject（mailto: 或站点地址） */
+  vapidSubject: string | null;
   webDist: string | null;
 }
 
@@ -57,6 +66,9 @@ export function loadConfig(): AppConfig {
     cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : isProd,
     runScheduler: env.RUN_SCHEDULER !== 'false',
     collectIntervalMin: Math.max(5, Number(env.COLLECT_INTERVAL_MIN ?? 20)),
+    secretKey: cookieSecret || DEV_SECRET_KEY,
+    publicUrl: env.PUBLIC_URL ? env.PUBLIC_URL.replace(/\/+$/, '') : null,
+    vapidSubject: env.VAPID_SUBJECT || null,
     webDist: webDistCandidates.find((d) => existsSync(resolve(d, 'index.html'))) ?? null,
   };
 }

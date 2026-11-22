@@ -36,4 +36,32 @@ export class SettingsService {
     await this.set('adFilter', next);
     return next;
   }
+
+  /** Telegram Bot：token 加密保存 */
+  telegram() {
+    return this.get<TelegramSettings>('telegram', { tokenEnc: null, botUsername: null });
+  }
+
+  async setTelegram(value: TelegramSettings) {
+    await this.set('telegram', value);
+  }
+
+  /** Web Push 的 VAPID 密钥：私钥加密保存，首次使用时生成 */
+  vapid() {
+    return this.get<VapidSettings>('vapid', { publicKey: null, privateKeyEnc: null });
+  }
+
+  async setVapid(value: VapidSettings) {
+    await this.set('vapid', value);
+  }
+}
+
+export interface TelegramSettings {
+  tokenEnc: string | null;
+  botUsername: string | null;
+}
+
+export interface VapidSettings {
+  publicKey: string | null;
+  privateKeyEnc: string | null;
 }

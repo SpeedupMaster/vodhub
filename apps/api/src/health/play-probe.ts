@@ -91,3 +91,18 @@ export async function probeEpisode(fetchImpl: FetchLike, url: string, headers: R
     return { ok: false, latencyMs, speedKBps: null, detail: `m3u8 ${latencyMs}ms · ts ${reason(err, SEGMENT_TIMEOUT_MS)}` };
   }
 }
+
+/** 只确认这一集的 m3u8 能拉到并且有分片（追剧提醒前的“可播放校验”，不下载分片） */
+export async function playlistPlayable(fetchImpl: FetchLike, url: string, headers: Record<string, string> = {}): Promise<boolean> {
+  try {
+    let pl = await fetchPlaylist(fetchImpl, url, headers);
+    if (pl.kind === 'master') {
+      const variant = pl.variants[0];
+      if (!variant) return false;
+      pl = await fetchPlaylist(fetchImpl, variant.uri, headers);
+    }
+    return pl.kind === 'media' && pl.segments.length > 0;
+  } catch {
+    return false;
+  }
+}
