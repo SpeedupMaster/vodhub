@@ -1,0 +1,32 @@
+# 用法：cp .env.example .env，填好 SITE_PASSWORD / COOKIE_SECRET，然后 docker compose up -d
+# M3（健康检测、熔断）会再加入 Redis
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://vodhub:${POSTGRES_PASSWORD:-vodhub}@db:5432/vodhub
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vodhub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vodhub}
+      POSTGRES_DB: vodhub
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vodhub"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

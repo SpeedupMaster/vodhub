@@ -1,0 +1,86 @@
+:root {
+  --bg: #0e0d0c;
+  --surface: #171513;
+  --surface-2: #201d1a;
+  --line: #2c2824;
+  --text: #f2eee8;
+  --text-2: #b5ada3;
+  --text-3: #8f877d;
+  --accent: #f3a73c;
+  --accent-ink: #1a1206;
+  --ok: #4fc08d;
+  --warn: #f3d35c;
+  --bad: #e8705f;
+  --ad: #7c9cff;
+  --radius: 10px;
+  --serif: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  --sans: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); }
+a { color: inherit; text-decoration: none; }
+a:hover { color: var(--accent); }
+button, input, select, textarea { font: inherit; color: inherit; }
+img { display: block; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.container { max-width: 1320px; margin: 0 auto; padding: 0 24px; }
+@media (max-width: 640px) { .container { padding: 0 14px; } }
+.page { padding-top: 28px; padding-bottom: 64px; }
+.title-serif { font-family: var(--serif); font-weight: 700; letter-spacing: 0.02em; }
+.muted { color: var(--text-2); }
+.faint { color: var(--text-3); }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 32px 0 14px; }
+.section-head h2 { margin: 0; font-family: var(--serif); font-size: 22px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.grid-posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 22px 16px; }
+@media (max-width: 640px) { .grid-posters { grid-template-columns: repeat(3, 1fr); gap: 14px 10px; } }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface-2); cursor: pointer; white-space: nowrap;
+}
+.btn:hover { border-color: var(--text-3); color: var(--text); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); color: var(--accent-ink); }
+.btn.ghost { background: transparent; }
+.btn.small { min-height: 32px; padding: 0 10px; font-size: 13px; }
+.btn.danger { color: var(--bad); }
+
+.chip {
+  display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid transparent; color: var(--text-2); background: none; cursor: pointer;
+}
+.chip:hover { color: var(--text); }
+.chip.on { background: var(--surface-2); border-color: var(--line); color: var(--accent); }
+
+.input {
+  width: 100%; min-height: 40px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--surface); outline: none;
+}
+.input:focus { border-color: var(--accent); }
+textarea.input { padding: 8px 12px; min-height: 72px; resize: vertical; }
+label.field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
+label.check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.badge.ok { color: var(--ok); }
+.badge.warn { color: var(--warn); }
+.badge.bad { color: var(--bad); }
+.badge.accent { color: var(--accent); }
+
+.empty { padding: 64px 0; text-align: center; color: var(--text-3); }
+.error-box { padding: 12px 14px; border-radius: 8px; background: #2a1714; color: #f2b3a8; border: 1px solid #4a2620; }
+
+table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table th { text-align: left; font-weight: 500; color: var(--text-3); font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.table td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.table-wrap { overflow-x: auto; }

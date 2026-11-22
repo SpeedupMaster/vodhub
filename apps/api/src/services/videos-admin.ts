@@ -1,0 +1,143 @@
+import { normalizeTitle, stripVersionSuffix, type AdminVideoDetail, type AdminVideoRow, type Paged } from '@vodhub/shared';
+import { and, desc, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
+import { titlePinyin } from '../collector/collector.ts';
+import type { Db } from '../db/client.ts';
+import { categories, episodes, playLines, sources, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
+
+export class VideoAdminError extends Error {}
+
+const rowColumns = {
+  id: videos.id,
+  title: videos.title,
+  year: videos.year,
+  category: categories.name,
+  latestEp: videos.latestEp,
+  updatedAt: videos.updatedAt,
+  sourceCount: sql<number>`(select count(*)::int from ${videoSources} vs where vs.video_id = "videos"."id")`,
+};
+
+/** 重新计算最新集数（合并 / 拆分后） */
+async function recomputeLatest(db: Db, videoId: number) {
+  const [agg] = (await db
+    .select({ latest: sql<number | null>`max(coalesce(${episodes.epNo}, ${episodes.sort} + 1))::int` })
+    .from(episodes)
+    .innerJoin(playLines, eq(playLines.id, episodes.lineId))
+    .innerJoin(videoSources, eq(videoSources.id, playLines.videoSourceId))
+    .where(eq(videoSources.videoId, videoId))) as [{ latest: number | null }];
+  await db.update(videos).set({ latestEp: agg.latest }).where(eq(videos.id, videoId));
+}
+
+/** 后台影片管理：搜索、合并、拆分 */
+export class VideosAdminService {
+  constructor(private db: Db) {}
+
+  async list(q: string, page: number, pageSize: number): Promise<Paged<AdminVideoRow>> {
+    const text = q.trim();
+    const where = text
+      ? /^\d+$/.test(text)
+        ? eq(videos.id, Number(text))
+        : or(ilike(videos.title, `%${text}%`), ilike(videos.titleInitials, `${text.toLowerCase()}%`))
+      : undefined;
+    const [rows, [count]] = await Promise.all([
+      this.db
+        .select(rowColumns)
+        .from(videos)
+        .leftJoin(categories, eq(categories.id, videos.categoryId))
+        .where(where)
+        .orderBy(desc(videos.updatedAt), desc(videos.id))
+        .limit(pageSize)
+        .offset((page - 1) * pageSize),
+      this.db.select({ n: sql<number>`count(*)::int` }).from(videos).where(where),
+    ]);
+    return { items: rows.map((r) => ({ ...r, updatedAt: r.updatedAt.toISOString() })), total: count?.n ?? 0, page, pageSize };
+  }
+
+  async detail(id: number): Promise<AdminVideoDetail | null> {
+    const [v] = await this.db
+      .select({ ...rowColumns, aliases: videos.aliases })
+      .from(videos)
+      .leftJoin(categories, eq(categories.id, videos.categoryId))
+      .where(eq(videos.id, id));
+    if (!v) return null;
+    const rows = await this.db
+      .select({
+        id: videoSources.id,
+        sourceId: sources.id,
+        sourceName: sources.name,
+        remoteVodId: videoSources.remoteVodId,
+        remoteTitle: videoSources.remoteTitle,
+        remarks: videoSources.remarks,
+        lines: sql<number>`(select count(*)::int from ${playLines} pl where pl.video_source_id = "video_sources"."id")`,
+        episodes: sql<number>`(select count(*)::int from ${episodes} e join ${playLines} pl on pl.id = e.line_id where pl.video_source_id = "video_sources"."id")`,
+      })
+      .from(videoSources)
+      .innerJoin(sources, eq(sources.id, videoSources.sourceId))
+      .where(eq(videoSources.videoId, id))
+      .orderBy(desc(sources.weight), videoSources.id);
+    return { video: { ...v, updatedAt: v.updatedAt.toISOString() }, sources: rows };
+  }
+
+  /** 把 fromId 合并进 targetId：片源、观看记录、个人设置都转过去，fromId 的片名记为别名 */
+  async merge(targetId: number, fromId: number) {
+    if (targetId === fromId) throw new VideoAdminError('不能和自己合并');
+    await this.db.transaction(async (txRaw) => {
+      const tx = txRaw as unknown as Db;
+      const found = await tx.select().from(videos).where(inArray(videos.id, [targetId, fromId]));
+      const target = found.find((v) => v.id === targetId);
+      const from = found.find((v) => v.id === fromId);
+      if (!target || !from) throw new VideoAdminError('影片不存在');
+
+      await tx.update(videoSources).set({ videoId: targetId }).where(eq(videoSources.videoId, fromId));
+      // 观看记录：目标影片已有记录的保留目标的，没有的转过去
+      await tx.execute(sql`
+        update ${watchHistory} set video_id = ${targetId}
+        where video_id = ${fromId}
+          and not exists (select 1 from ${watchHistory} w2 where w2.user_key = "watch_history".user_key and w2.video_id = ${targetId})`);
+      await tx.execute(sql`
+        update ${videoPrefs} set video_id = ${targetId}
+        where video_id = ${fromId}
+          and not exists (select 1 from ${videoPrefs} p2 where p2.user_key = "video_prefs".user_key and p2.video_id = ${targetId})`);
+
+      const aliases = [...new Set([...target.aliases, ...from.aliases, from.title].filter((a) => a && a !== target.title))];
+      await tx.update(videos).set({ aliases }).where(eq(videos.id, targetId));
+      await tx.delete(videos).where(eq(videos.id, fromId));
+      await recomputeLatest(tx, targetId);
+    });
+  }
+
+  /** 把一个片源拆出来成为独立影片；之后采集到这个片源也会留在新影片下 */
+  async split(videoSourceId: number): Promise<number> {
+    return this.db.transaction(async (txRaw) => {
+      const tx = txRaw as unknown as Db;
+      const [vs] = await tx.select().from(videoSources).where(eq(videoSources.id, videoSourceId));
+      if (!vs) throw new VideoAdminError('片源不存在');
+      const others = await tx
+        .select({ id: videoSources.id })
+        .from(videoSources)
+        .where(and(eq(videoSources.videoId, vs.videoId), ne(videoSources.id, vs.id)));
+      if (others.length === 0) throw new VideoAdminError('这部影片只有这一个片源，无需拆分');
+      const [cur] = await tx.select().from(videos).where(eq(videos.id, vs.videoId));
+      if (!cur) throw new VideoAdminError('影片不存在');
+
+      const title = stripVersionSuffix(vs.remoteTitle) || vs.remoteTitle;
+      const py = titlePinyin(title);
+      const { id: _id, createdAt: _c, updatedAt: _u, ...meta } = cur;
+      const [created] = await tx
+        .insert(videos)
+        .values({
+          ...meta,
+          title,
+          titleNorm: normalizeTitle(title),
+          titlePinyin: py.full,
+          titleInitials: py.initials,
+          aliases: [],
+          remarks: vs.remarks,
+        })
+        .returning({ id: videos.id });
+      await tx.update(videoSources).set({ videoId: created!.id }).where(eq(videoSources.id, vs.id));
+      await recomputeLatest(tx, created!.id);
+      await recomputeLatest(tx, cur.id);
+      return created!.id;
+    });
+  }
+}

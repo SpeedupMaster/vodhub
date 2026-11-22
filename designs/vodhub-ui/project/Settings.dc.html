@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 通知与推送设置</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6">
+
+  <header style="border-bottom: 1px solid #2E2A26">
+    <div style="max-width: 1360px; margin: 0 auto; padding: 14px 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 28px">
+      <a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; color: #F2EEE8">
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="#0E0D0C" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></span>
+        <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 20px">VodHub</span>
+      </a>
+      <a href="Main.dc.html" style="margin-left: auto; color: #B5ADA3; font-size: 14px">返回首页</a>
+    </div>
+  </header>
+
+  <div style="max-width: 1200px; margin: 0 auto; padding: 32px 32px 64px; display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start">
+    <nav aria-label="设置" style="flex: 1 1 200px; display: flex; flex-direction: column; gap: 4px">
+      <div style="display: flex; align-items: center; gap: 12px; padding: 0 12px 16px">
+        <span style="width: 44px; height: 44px; border-radius: 999px; background: #33291F; color: #F3D9B0; display: flex; align-items: center; justify-content: center; font-weight: 700">L</span>
+        <span style="display: flex; flex-direction: column; line-height: 1.35"><span style="font-weight: 700">[昵称]</span><span style="font-size: 12px; color: #8F877D">家庭成员 · 普通用户</span></span>
+      </div>
+      <a href="Settings.dc.html" aria-current="page" style="height: 44px; padding: 0 14px; border-radius: 10px; background: #1F1B17; color: #F2EEE8; display: flex; align-items: center; font-weight: 700">通知与推送</a>
+      <a href="Settings.dc.html" style="height: 44px; padding: 0 14px; border-radius: 10px; color: #B5ADA3; display: flex; align-items: center">播放偏好</a>
+      <a href="Settings.dc.html" style="height: 44px; padding: 0 14px; border-radius: 10px; color: #B5ADA3; display: flex; align-items: center">内容过滤</a>
+      <a href="Settings.dc.html" style="height: 44px; padding: 0 14px; border-radius: 10px; color: #B5ADA3; display: flex; align-items: center">账号与设备</a>
+      <a href="AdminDashboard.dc.html" style="height: 44px; padding: 0 14px; border-radius: 10px; color: #B5ADA3; display: flex; align-items: center">管理后台 ↗</a>
+    </nav>
+
+    <main style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 36px">
+      <h1 style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 32px">通知与推送</h1>
+
+      <section aria-labelledby="h-ch" style="display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <h2 id="h-ch" style="margin: 0; font-size: 18px; font-weight: 700">推送渠道</h2>
+          <span style="font-size: 14px; color: #8F877D">追剧更新会同时发到所有已启用的渠道；站内信始终保留一份。</span>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 14px">
+          <sc-for list="{{channels}}" as="c" hint-placeholder-count="6">
+            <div style="padding: 18px; border-radius: 14px; background: #171513; border: 1px solid {{c.border}}; display: flex; flex-direction: column; gap: 12px">
+              <div style="display: flex; align-items: center; gap: 12px">
+                <span style="width: 40px; height: 40px; border-radius: 10px; background: #211E1B; color: #F2EEE8; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px">{{c.mark}}</span>
+                <span style="flex: 1; display: flex; flex-direction: column; line-height: 1.35">
+                  <span style="font-weight: 700">{{c.name}}</span>
+                  <span style="font-size: 12px; color: {{c.stateColor}}">{{c.state}}</span>
+                </span>
+              </div>
+              <span style="font-size: 13px; color: #B5ADA3">{{c.desc}}</span>
+              <div style="display: flex; flex-wrap: wrap; gap: 8px">
+                <button style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #4A443D; background: transparent; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">{{c.primary}}</button>
+                <sc-if value="{{c.canTest}}" hint-placeholder-val="{{ true }}">
+                  <button style="height: 36px; padding: 0 14px; border-radius: 8px; border: 0; background: transparent; color: #F3A73C; font: inherit; font-size: 13px; cursor: pointer">发送测试</button>
+                </sc-if>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-rule" style="display: flex; flex-direction: column; gap: 6px">
+        <h2 id="h-rule" style="margin: 0 0 8px; font-size: 18px; font-weight: 700">推送规则</h2>
+
+        <fieldset style="border: 0; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 10px">
+          <legend style="font-size: 14px; color: #B5ADA3; padding: 0; margin-bottom: 10px">推送方式</legend>
+          <label style="display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 12px; border: 1px solid {{accent}}; background: #1C1813; cursor: pointer">
+            <input type="radio" name="mode" checked="checked" style="margin-top: 5px; accent-color: #F3A73C; width: 18px; height: 18px">
+            <span style="display: flex; flex-direction: column"><span style="font-weight: 700">实时推送</span><span style="font-size: 13px; color: #B5ADA3">确认新集可以播放后推送；10 分钟内多个片源的同一更新只推一次。</span></span>
+          </label>
+          <label style="display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 12px; border: 1px solid #2E2A26; cursor: pointer">
+            <input type="radio" name="mode" style="margin-top: 5px; accent-color: #F3A73C; width: 18px; height: 18px">
+            <span style="display: flex; flex-direction: column"><span style="font-weight: 700">每日汇总</span><span style="font-size: 13px; color: #B5ADA3">每天在指定时间推送一条，列出当天所有更新。</span></span>
+          </label>
+        </fieldset>
+
+        <sc-for list="{{rules}}" as="r" hint-placeholder-count="4">
+          <div style="min-height: 60px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border-top: 1px solid #221F1C; padding: 8px 0">
+            <span style="flex: 1 1 260px; display: flex; flex-direction: column; line-height: 1.4">
+              <span>{{r.label}}</span>
+              <span style="font-size: 13px; color: #8F877D">{{r.hint}}</span>
+            </span>
+            <sc-if value="{{r.hasRange}}" hint-placeholder-val="{{ false }}">
+              <span style="display: flex; align-items: center; gap: 8px">
+                <label style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)" for="qs">开始</label>
+                <input id="qs" type="text" value="23:00" style="width: 76px; height: 38px; box-sizing: border-box; text-align: center; border-radius: 8px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font-family: 'JetBrains Mono', monospace">
+                <span style="color: #8F877D">至</span>
+                <label style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)" for="qe">结束</label>
+                <input id="qe" type="text" value="08:00" style="width: 76px; height: 38px; box-sizing: border-box; text-align: center; border-radius: 8px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font-family: 'JetBrains Mono', monospace">
+              </span>
+            </sc-if>
+            <button role="switch" aria-checked="{{r.checked}}" aria-label="{{r.label}}" style="width: 48px; height: 28px; flex: 0 0 48px; border-radius: 999px; border: 0; padding: 3px; background: {{r.track}}; cursor: pointer; display: flex; justify-content: {{r.justify}}">
+              <span style="width: 22px; height: 22px; border-radius: 999px; background: #F2EEE8"></span>
+            </button>
+          </div>
+        </sc-for>
+      </section>
+
+      <div style="display: flex; gap: 12px; justify-content: flex-end; border-top: 1px solid #2E2A26; padding-top: 20px">
+        <button style="height: 46px; padding: 0 22px; border-radius: 999px; border: 1px solid #4A443D; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">取消</button>
+        <button style="height: 46px; padding: 0 26px; border-radius: 999px; border: 0; background: {{accent}}; color: #0E0D0C; font: inherit; font-weight: 700; cursor: pointer">保存设置</button>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1400}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const on = '#4FC08D', off = '#8F877D';
+    const ch = (mark, name, enabled, state, desc, primary, canTest) => ({ mark, name, state, desc, primary, canTest, stateColor: enabled ? on : off, border: enabled ? '#3A352F' : '#2E2A26' });
+    const sw = (label, hint, v, hasRange) => ({ label, hint, hasRange: !!hasRange, checked: v ? 'true' : 'false', track: v ? accent : '#3A352F', justify: v ? 'flex-end' : 'flex-start' });
+    return {
+      accent,
+      channels: [
+        ch('站', '站内信', true, '始终开启', '右上角铃铛与“我的追剧”中查看。', '查看消息', false),
+        ch('WP', '浏览器推送', true, '已在 2 台设备启用', 'iPhone 需先“添加到主屏幕”后才能接收。', '管理设备', true),
+        ch('TG', 'Telegram', true, '已绑定 [TG 用户名]', '向机器人发送绑定码即可完成绑定。', '解除绑定', true),
+        ch('B', 'Bark', false, '未配置', 'iOS 用户可填写 Bark 推送地址。', '填写推送地址', false),
+        ch('@', '邮件', false, '未配置', '适合做每日汇总，不建议实时推送。', '填写邮箱', false),
+        ch('W', 'Webhook', false, '未配置', '企业微信、Server 酱、PushPlus 等通用 Webhook。', '添加 Webhook', false)
+      ],
+      rules: [
+        sw('免打扰时段', '此时段内的更新会在结束后合并成一条推送', true, true),
+        sw('完结提醒', '追的剧完结时提醒一次', true),
+        sw('预约上线提醒', '订阅的关键词被收录时提醒', true),
+        sw('线路异常提醒', '你常用的线路被熔断时提醒（默认关闭）', false)
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

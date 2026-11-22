@@ -1,0 +1,545 @@
+<script setup lang="ts">
+import type { PlayCandidate, PlayInfo, VideoDetail } from '@vodhub/shared';
+import Hls, { ErrorTypes, Events } from 'hls.js';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
+import { api, type HistoryInput } from '../api.ts';
+
+/** 首帧超时：超过这个时间还没加载出画面，就换下一条线路 */
+const FIRST_FRAME_TIMEOUT_MS = 15_000;
+const SAVE_INTERVAL_MS = 15_000;
+const PREFS_KEY = 'vh.player';
+
+interface PlayerPrefs {
+  adFilter: boolean;
+  skip: boolean;
+  autoNext: boolean;
+}
+
+function loadPrefs(): PlayerPrefs {
+  const base: PlayerPrefs = { adFilter: true, skip: true, autoNext: true };
+  try {
+    return { ...base, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') };
+  } catch {
+    return base;
+  }
+}
+
+interface AdInfo {
+  removed: number;
+  seconds: number;
+  skipped: boolean;
+}
+
+/** 解析代理返回的 x-vodhub-ads 响应头，例如 "removed=2; seconds=20.62" */
+function parseAdsHeader(v: string | null | undefined): AdInfo | null {
+  if (!v) return null;
+  const kv = Object.fromEntries(v.split(';').map((p) => p.trim().split('=') as [string, string]));
+  return { removed: Number(kv.removed ?? 0), seconds: Number(kv.seconds ?? 0), skipped: kv.skipped === '1' };
+}
+
+/** hls.js 的 networkDetails 可能是 XMLHttpRequest（默认加载器）或 fetch 的 Response */
+function headerFrom(details: unknown): string | null {
+  const d = details as { getResponseHeader?: (n: string) => string | null; headers?: Headers } | null;
+  if (!d) return null;
+  if (typeof d.getResponseHeader === 'function') return d.getResponseHeader('x-vodhub-ads');
+  return d.headers?.get?.('x-vodhub-ads') ?? null;
+}
+
+const fmt = (sec: number) => {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+};
+
+const route = useRoute();
+const router = useRouter();
+const videoEl = ref<HTMLVideoElement | null>(null);
+const info = ref<PlayInfo | null>(null);
+const detail = ref<VideoDetail | null>(null);
+const error = ref('');
+const candIdx = ref(0);
+const state = ref<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+const failures = ref<{ name: string; reason: string }[]>([]);
+const switchedNotice = ref('');
+const hls = shallowRef<Hls | null>(null);
+const prefs = reactive(loadPrefs());
+const adInfo = ref<AdInfo | null>(null);
+/** 已经因代理失败而改走原始地址的候选（按下标） */
+const rawFallback = ref(new Set<number>());
+const toast = ref('');
+const skipBusy = ref(false);
+
+let firstFrameTimer: ReturnType<typeof setTimeout> | undefined;
+let saveTimer: ReturnType<typeof setInterval> | undefined;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let mediaRecovered = false;
+let loadSeq = 0;
+let introDone = false;
+/** 本次加载要从哪里开始；线路加载失败时 video 还没有进度，靠它接着原来的位置 */
+let pendingStart = 0;
+let outroDone = false;
+
+const videoId = computed(() => Number(route.params.id));
+const current = computed<PlayCandidate | undefined>(() => info.value?.candidates[candIdx.value]);
+const candName = (c: PlayCandidate) => `${c.sourceName} · ${c.lineName}`;
+const usesProxy = (i: number) => {
+  const c = info.value?.candidates[i];
+  return !!c && prefs.adFilter && c.adFiltered && !rawFallback.value.has(i);
+};
+const proxied = computed(() => usesProxy(candIdx.value));
+const episodeLine = computed(() => {
+  const d = detail.value;
+  if (!d) return null;
+  return d.lines.find((l) => l.id === current.value?.lineId) ?? d.lines.reduce((a, b) => (b.episodes.length > a.episodes.length ? b : a), d.lines[0]!);
+});
+const skip = computed(() => info.value?.skip ?? { introSec: null, outroSec: null });
+
+watch(prefs, (p) => localStorage.setItem(PREFS_KEY, JSON.stringify(p)));
+
+function showToast(text: string) {
+  toast.value = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toast.value = ''), 3500);
+}
+
+function clearTimers() {
+  clearTimeout(firstFrameTimer);
+  firstFrameTimer = undefined;
+}
+
+function teardown() {
+  clearTimers();
+  hls.value?.destroy();
+  hls.value = null;
+  const v = videoEl.value;
+  if (v) {
+    v.removeAttribute('src');
+    v.load();
+  }
+}
+
+function snapshot(): HistoryInput | null {
+  const v = videoEl.value;
+  const i = info.value;
+  if (!v || !i || state.value !== 'ready' || v.currentTime < 1) return null;
+  return {
+    videoId: i.video.id,
+    epKey: i.episode.key,
+    epLabel: i.episode.label,
+    lineId: current.value?.lineId ?? null,
+    positionSec: Math.floor(v.currentTime),
+    durationSec: Number.isFinite(v.duration) ? Math.floor(v.duration) : 0,
+  };
+}
+
+function save() {
+  const s = snapshot();
+  if (s) void api.saveHistory(s).catch(() => {});
+}
+
+function saveOnUnload() {
+  const s = snapshot();
+  if (s) api.saveHistoryOnUnload(s);
+}
+
+/**
+ * 当前线路失败：走代理的先退回原始地址再试一次（排除是去广告本身出了问题），
+ * 仍失败就记录原因并切到下一条，从当前进度继续。
+ */
+function fail(reason: string) {
+  const c = current.value;
+  if (!c || state.value === 'failed') return;
+  const at = videoEl.value?.currentTime ?? 0;
+  const resumeAt = at > 1 ? at : pendingStart;
+  if (usesProxy(candIdx.value)) {
+    rawFallback.value = new Set(rawFallback.value).add(candIdx.value);
+    switchedNotice.value = `${candName(c)} 经去广告代理加载失败（${reason}），已改用原始地址重试`;
+    start(candIdx.value, resumeAt);
+    return;
+  }
+  failures.value.push({ name: candName(c), reason });
+  // 往后找还没失败过的线路，到末尾再从头找（手动选了后面的线路时也能回到前面能用的）
+  const all = info.value?.candidates ?? [];
+  const failed = new Set(failures.value.map((f) => f.name));
+  const order = all.map((_, k) => (candIdx.value + 1 + k) % all.length);
+  const next = order.find((k) => !failed.has(candName(all[k]!))) ?? -1;
+  if (next >= 0) {
+    switchedNotice.value = `${candName(c)} 无法播放（${reason}），已自动切换到 ${candName(info.value!.candidates[next]!)}`;
+    start(next, resumeAt);
+  } else {
+    teardown();
+    state.value = 'failed';
+  }
+}
+
+function start(i: number, startAt: number) {
+  const c = info.value?.candidates[i];
+  const v = videoEl.value;
+  if (!c || !v) return;
+  teardown();
+  candIdx.value = i;
+  pendingStart = startAt;
+  state.value = 'loading';
+  adInfo.value = null;
+  mediaRecovered = false;
+  const url = usesProxy(i) ? c.url : c.rawUrl;
+
+  firstFrameTimer = setTimeout(() => fail('加载超时'), FIRST_FRAME_TIMEOUT_MS);
+  const onReady = () => {
+    clearTimers();
+    state.value = 'ready';
+  };
+  v.addEventListener('loadeddata', onReady, { once: true });
+
+  if (Hls.isSupported()) {
+    const h = new Hls({ startPosition: startAt > 0 ? startAt : -1, enableWorker: true });
+    // 代理在响应头里报告去掉了多少广告；master 列表的数字在子列表（LEVEL_LOADED）上
+    const readAds = (_e: unknown, data: { networkDetails?: unknown }) => {
+      const parsed = parseAdsHeader(headerFrom(data.networkDetails));
+      if (parsed) adInfo.value = parsed;
+    };
+    if (url !== c.rawUrl) {
+      h.on(Events.MANIFEST_LOADED, readAds);
+      h.on(Events.LEVEL_LOADED, readAds);
+    }
+    h.on(Events.ERROR, (_e, data) => {
+      if (!data.fatal) return;
+      if (data.type === ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
+        mediaRecovered = true;
+        h.recoverMediaError();
+        return;
+      }
+      fail(data.details);
+    });
+    h.loadSource(url);
+    h.attachMedia(v);
+    hls.value = h;
+  } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
+    // Safari / iOS 原生 HLS：另外请求一次列表来读响应头（服务端有缓存）
+    v.src = url;
+    if (url !== c.rawUrl) {
+      void fetch(url, { credentials: 'same-origin' })
+        .then((r) => (adInfo.value = parseAdsHeader(r.headers.get('x-vodhub-ads'))))
+        .catch(() => {});
+    }
+    v.addEventListener('loadedmetadata', () => startAt > 0 && (v.currentTime = startAt), { once: true });
+    v.addEventListener('error', () => fail('播放器错误'), { once: true });
+  } else {
+    clearTimers();
+    error.value = '当前浏览器不支持 HLS 播放';
+    return;
+  }
+  v.play().catch(() => {
+    // 浏览器可能禁止自动播放，等用户点击
+  });
+}
+
+async function load() {
+  const seq = ++loadSeq;
+  teardown();
+  error.value = '';
+  failures.value = [];
+  switchedNotice.value = '';
+  rawFallback.value = new Set();
+  introDone = false;
+  outroDone = false;
+  state.value = 'idle';
+  const ep = typeof route.query.ep === 'string' ? route.query.ep : undefined;
+  const line = route.query.line ? Number(route.query.line) : undefined;
+  try {
+    const [p, d] = await Promise.all([
+      api.play(videoId.value, ep, line),
+      detail.value?.video.id === videoId.value ? Promise.resolve(detail.value) : api.detail(videoId.value),
+    ]);
+    if (seq !== loadSeq) return;
+    info.value = p;
+    detail.value = d;
+    document.title = `${p.video.title} ${p.episode.label} - VodHub`;
+    if (!p.candidates.length) {
+      state.value = 'failed';
+      return;
+    }
+    start(0, p.resumeSec ?? 0);
+  } catch (e) {
+    if (seq === loadSeq) error.value = (e as Error).message;
+  }
+}
+
+function pick(i: number) {
+  save();
+  failures.value = [];
+  switchedNotice.value = '';
+  start(i, videoEl.value?.currentTime ?? 0);
+}
+
+function retry() {
+  failures.value = [];
+  switchedNotice.value = '';
+  rawFallback.value = new Set();
+  state.value = 'idle';
+  start(0, info.value?.resumeSec ?? 0);
+}
+
+/** 切换去广告：从当前位置用另一种地址重新加载 */
+function toggleAdFilter() {
+  prefs.adFilter = !prefs.adFilter;
+  rawFallback.value = new Set();
+  if (current.value?.adFiltered && state.value !== 'idle') start(candIdx.value, videoEl.value?.currentTime ?? 0);
+}
+
+function goNext() {
+  const i = info.value;
+  save();
+  if (i?.next) void router.replace({ query: { ep: i.next.key, line: current.value?.lineId } });
+}
+
+function onEnded() {
+  // 看完了：进度记为片长；开了自动连播就进入下一集
+  if (prefs.autoNext) goNext();
+  else save();
+}
+
+/** 跳过片头 / 片尾：每集只自动跳一次，用户手动拖回去不会再被跳走 */
+function onTimeUpdate() {
+  const v = videoEl.value;
+  if (!v || state.value !== 'ready' || !prefs.skip) return;
+  const { introSec, outroSec } = skip.value;
+  if (!introDone && introSec && v.currentTime < introSec - 1) {
+    introDone = true;
+    v.currentTime = introSec;
+    showToast(`已跳过片头 ${fmt(introSec)}`);
+    return;
+  }
+  if (v.currentTime > 5) introDone = true;
+  if (!outroDone && outroSec && Number.isFinite(v.duration) && v.duration > outroSec + 30 && v.currentTime >= v.duration - outroSec) {
+    outroDone = true;
+    if (prefs.autoNext && info.value?.next) {
+      showToast('已跳过片尾，进入下一集');
+      goNext();
+    } else {
+      showToast('片尾开始了');
+    }
+  }
+}
+
+async function savePrefs(patch: Partial<PlayInfo['skip']>) {
+  const i = info.value;
+  if (!i) return;
+  const next = { ...skip.value, ...patch };
+  skipBusy.value = true;
+  try {
+    await api.savePrefs(i.video.id, next);
+    i.skip = next;
+    // 刚标记的位置就是当前位置，不要立刻触发自动跳转
+    introDone = true;
+    outroDone = true;
+  } catch (e) {
+    showToast(`保存失败：${(e as Error).message}`);
+  } finally {
+    skipBusy.value = false;
+  }
+}
+
+function markIntro() {
+  const v = videoEl.value;
+  if (v && v.currentTime > 1) void savePrefs({ introSec: Math.floor(v.currentTime) });
+}
+
+function markOutro() {
+  const v = videoEl.value;
+  if (v && Number.isFinite(v.duration)) void savePrefs({ outroSec: Math.max(1, Math.floor(v.duration - v.currentTime)) });
+}
+
+watch(
+  () => [route.params.id, route.query.ep, route.query.line],
+  (_n, old) => {
+    if (old) save();
+    void load();
+  },
+);
+
+onMounted(() => {
+  void load();
+  saveTimer = setInterval(() => {
+    if (videoEl.value && !videoEl.value.paused) save();
+  }, SAVE_INTERVAL_MS);
+  window.addEventListener('pagehide', saveOnUnload);
+});
+
+onBeforeRouteLeave(() => {
+  save();
+});
+
+onBeforeUnmount(() => {
+  clearInterval(saveTimer);
+  clearTimeout(toastTimer);
+  window.removeEventListener('pagehide', saveOnUnload);
+  teardown();
+  document.title = 'VodHub';
+});
+</script>
+
+<template>
+  <div class="play-page">
+    <div class="container">
+      <p v-if="error" class="error-box top">{{ error }}</p>
+      <div class="layout">
+        <div class="stage">
+          <div class="player">
+            <video ref="videoEl" controls playsinline preload="auto" @pause="save" @ended="onEnded" @timeupdate="onTimeUpdate" />
+            <div v-if="state === 'loading'" class="overlay" aria-live="polite">
+              <span class="spinner" aria-hidden="true" />
+              <span v-if="current">正在连接 {{ candName(current) }}{{ proxied ? '（去广告）' : '' }}…</span>
+            </div>
+            <div v-else-if="state === 'failed'" class="overlay failed" role="alert">
+              <strong>所有线路都无法播放</strong>
+              <ul v-if="failures.length" class="fails">
+                <li v-for="f in failures" :key="f.name">{{ f.name }}：{{ f.reason }}</li>
+              </ul>
+              <span v-else class="faint">这一集没有可用的播放地址</span>
+              <button v-if="info?.candidates.length" type="button" class="btn" @click="retry">重试</button>
+            </div>
+            <p v-if="toast" class="toast" role="status">{{ toast }}</p>
+          </div>
+
+          <p v-if="switchedNotice" class="notice" role="status">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h13l-3-3M20 17H7l3 3" /></svg>
+            {{ switchedNotice }}
+          </p>
+
+          <div v-if="info" class="bar">
+            <div class="ttl">
+              <RouterLink :to="`/v/${info.video.id}`" class="title-serif name">{{ info.video.title }}</RouterLink>
+              <span class="muted">{{ info.episode.label }}</span>
+              <span v-if="proxied && adInfo && adInfo.removed > 0" class="ad-badge" title="由服务端在 m3u8 里识别并移除的插播分片">
+                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><path d="M9 12l2 2 4-4" /></svg>
+                已去除 {{ adInfo.removed }} 段广告 · {{ Math.round(adInfo.seconds) }} 秒
+              </span>
+              <span v-else-if="proxied && adInfo?.skipped" class="ad-badge dim" title="疑似广告占比过高，为避免误删正片，这一集没有过滤">广告过多，未过滤</span>
+            </div>
+            <div class="row nav-eps">
+              <RouterLink v-if="info.prev" class="btn small" :to="{ query: { ep: info.prev.key, line: current?.lineId } }">上一集</RouterLink>
+              <RouterLink v-if="info.next" class="btn small" :to="{ query: { ep: info.next.key, line: current?.lineId } }">下一集</RouterLink>
+            </div>
+          </div>
+
+          <div v-if="info && info.candidates.length > 1" class="cands">
+            <span class="faint label">线路</span>
+            <button
+              v-for="(c, i) in info.candidates"
+              :key="c.lineId"
+              type="button"
+              class="chip"
+              :class="{ on: i === candIdx, dead: failures.some((f) => f.name === candName(c)) }"
+              @click="pick(i)"
+            >
+              {{ candName(c) }}
+            </button>
+          </div>
+
+          <section v-if="info" class="tools card" aria-label="播放设置">
+            <div class="toggles">
+              <label class="switch">
+                <input type="checkbox" :checked="prefs.adFilter" @change="toggleAdFilter" />
+                <span>去广告</span>
+              </label>
+              <label class="switch">
+                <input v-model="prefs.skip" type="checkbox" />
+                <span>跳过片头片尾</span>
+              </label>
+              <label class="switch">
+                <input v-model="prefs.autoNext" type="checkbox" />
+                <span>自动播放下一集</span>
+              </label>
+            </div>
+            <div class="skip-row">
+              <span class="faint">本剧片头</span>
+              <strong class="mono">{{ skip.introSec ? fmt(skip.introSec) : '未设置' }}</strong>
+              <span class="faint">片尾</span>
+              <strong class="mono">{{ skip.outroSec ? `最后 ${fmt(skip.outroSec)}` : '未设置' }}</strong>
+              <span class="spacer" />
+              <button type="button" class="btn small" :disabled="skipBusy || state !== 'ready'" @click="markIntro">片头到此结束</button>
+              <button type="button" class="btn small" :disabled="skipBusy || state !== 'ready'" @click="markOutro">片尾从此开始</button>
+              <button
+                v-if="skip.introSec || skip.outroSec"
+                type="button"
+                class="btn small ghost"
+                :disabled="skipBusy"
+                @click="savePrefs({ introSec: null, outroSec: null })"
+              >
+                清除
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <aside v-if="episodeLine && info" class="side card">
+          <div class="side-head">
+            <strong>选集</strong>
+            <span class="faint">{{ episodeLine.sourceName }} · {{ episodeLine.episodes.length }} 集</span>
+          </div>
+          <div class="ep-grid">
+            <RouterLink
+              v-for="ep in episodeLine.episodes"
+              :key="ep.key"
+              class="ep"
+              :class="{ on: ep.key === info.episode.key }"
+              :aria-current="ep.key === info.episode.key ? 'true' : undefined"
+              :to="{ query: { ep: ep.key, line: episodeLine.id } }"
+            >
+              {{ ep.label }}
+            </RouterLink>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.play-page { padding: 20px 0 56px; }
+.top { margin-bottom: 12px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+.player { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; }
+.player video { width: 100%; height: 100%; display: block; background: #000; }
+.overlay { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; background: rgb(0 0 0 / 0.65); text-align: center; padding: 20px; }
+.overlay.failed { background: rgb(14 13 12 / 0.92); }
+.fails { margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--bad); }
+.spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid rgb(255 255 255 / 0.2); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.toast { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 14px; border-radius: 999px; background: rgb(14 13 12 / 0.85); color: var(--text); font-size: 13px; pointer-events: none; }
+.notice { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; background: #2a2414; color: var(--warn); font-size: 13px; }
+.bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.ttl { display: flex; align-items: baseline; gap: 12px; min-width: 0; flex-wrap: wrap; }
+.name { font-size: 22px; }
+.ad-badge { display: inline-flex; align-items: center; gap: 5px; align-self: center; padding: 3px 10px; border-radius: 999px; background: rgb(124 156 255 / 0.14); color: var(--ad); font-size: 12px; }
+.ad-badge.dim { background: var(--surface-2); color: var(--text-2); }
+.cands { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 10px; }
+.cands .label { font-size: 13px; margin-right: 6px; }
+.chip.dead { color: var(--bad); text-decoration: line-through; }
+.tools { margin-top: 14px; padding: 12px 14px; display: grid; gap: 10px; }
+.toggles { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.switch { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; cursor: pointer; }
+.switch input { width: 16px; height: 16px; accent-color: var(--accent); }
+.skip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
+.skip-row .spacer { flex: 1; }
+.side { padding: 14px; max-height: calc(100vh - 120px); overflow: auto; position: sticky; top: 76px; }
+.side-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; font-size: 14px; }
+.ep-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ep { display: flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 4px; border-radius: 6px; background: var(--surface-2); font-size: 13px; text-align: center; }
+.ep.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+@media (max-width: 960px) {
+  .layout { grid-template-columns: 1fr; }
+  .side { position: static; max-height: none; }
+  .ep-grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+}
+@media (max-width: 640px) {
+  .play-page { padding-top: 0; }
+  .play-page > .container { padding: 0; }
+  .player { border-radius: 0; }
+  .bar, .cands, .notice, .side, .tools { margin-left: 14px; margin-right: 14px; }
+}
+</style>

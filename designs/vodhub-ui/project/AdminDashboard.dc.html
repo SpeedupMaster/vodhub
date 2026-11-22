@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 后台仪表盘</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0A09}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0B0A09; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 14px; line-height: 1.55; display: flex; flex-wrap: wrap; align-items: stretch">
+
+  <nav aria-label="后台导航" style="flex: 1 1 220px; max-width: 100%; background: #131110; border-right: 1px solid #221F1C; padding: 20px 14px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box">
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; color: #F2EEE8; padding: 0 10px 18px">
+      <span style="width: 26px; height: 26px; border-radius: 6px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="12" height="12" viewBox="0 0 24 24" fill="#0E0D0C" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></span>
+      <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 18px">VodHub</span>
+      <span style="font-size: 11px; color: #8F877D; border: 1px solid #2E2A26; border-radius: 4px; padding: 0 5px">后台</span>
+    </a>
+    <sc-for list="{{nav}}" as="n" hint-placeholder-count="8">
+      <a href="{{n.href}}" style="height: 40px; padding: 0 12px; border-radius: 8px; display: flex; align-items: center; gap: 10px; color: {{n.fg}}; background: {{n.bg}}; font-weight: {{n.weight}}">
+        <span style="width: 6px; height: 6px; border-radius: 999px; background: {{n.dot}}"></span>{{n.label}}
+        <sc-if value="{{n.hasBadge}}" hint-placeholder-val="{{ false }}"><span style="margin-left: auto; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 999px; background: #3A1E1A; color: #FF9C8C">{{n.badge}}</span></sc-if>
+      </a>
+    </sc-for>
+  </nav>
+
+  <main style="flex: 999 1 640px; min-width: 0; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 24px; box-sizing: border-box">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+      <h1 style="margin: 0; font-size: 24px; font-weight: 700">仪表盘</h1>
+      <span style="color: #8F877D">数据截至 [时间]</span>
+      <span style="flex: 1"></span>
+      <button style="height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid #2E2A26; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">立即增量采集</button>
+      <button style="height: 38px; padding: 0 14px; border-radius: 8px; border: 0; background: {{accent}}; color: #0E0D0C; font: inherit; font-weight: 700; cursor: pointer">全部源健康检测</button>
+    </div>
+
+    <section aria-label="关键指标" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 14px">
+      <sc-for list="{{kpis}}" as="k" hint-placeholder-count="5">
+        <div style="padding: 16px 18px; border-radius: 12px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 4px">
+          <span style="color: #B5ADA3; font-size: 13px">{{k.label}}</span>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 26px; font-weight: 600; color: {{k.color}}">{{k.value}}</span>
+          <span style="color: #8F877D; font-size: 12px">{{k.sub}}</span>
+        </div>
+      </sc-for>
+    </section>
+
+    <section aria-labelledby="h-up" style="padding: 18px 20px; border-radius: 12px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 12px">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px">
+        <h2 id="h-up" style="margin: 0; font-size: 16px; font-weight: 700">采集源 · 近 24 小时可用性</h2>
+        <span style="display: inline-flex; align-items: center; gap: 6px; color: #B5ADA3; font-size: 12px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #4FC08D"></span>正常</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px; color: #B5ADA3; font-size: 12px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #F3D35C"></span>降级</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px; color: #B5ADA3; font-size: 12px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #B0473B"></span>失败</span>
+        <a href="AdminSources.dc.html" style="margin-left: auto">管理采集源 →</a>
+      </div>
+      <div style="overflow-x: auto">
+        <div style="min-width: 760px; display: flex; flex-direction: column; gap: 8px">
+          <sc-for list="{{uptime}}" as="u" hint-placeholder-count="6">
+            <div style="display: flex; align-items: center; gap: 14px">
+              <span style="flex: 0 0 120px; font-weight: 500">{{u.name}}</span>
+              <span style="flex: 1; display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 3px">
+                <sc-for list="{{u.cells}}" as="c" hint-placeholder-count="24">
+                  <span style="height: 22px; border-radius: 3px; background: {{c}}"></span>
+                </sc-for>
+              </span>
+              <span style="flex: 0 0 64px; text-align: right; font-family: 'JetBrains Mono', monospace; color: {{u.color}}">{{u.pct}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </section>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start">
+      <section aria-labelledby="h-job" style="flex: 3 1 520px; min-width: 0; padding: 18px 20px; border-radius: 12px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 10px">
+        <h2 id="h-job" style="margin: 0; font-size: 16px; font-weight: 700">最近采集任务</h2>
+        <div style="overflow-x: auto">
+          <table style="width: 100%; min-width: 560px; border-collapse: collapse">
+            <thead>
+              <tr style="text-align: left; color: #8F877D; font-size: 12px">
+                <th scope="col" style="padding: 8px 8px 8px 0; font-weight: 500">时间</th>
+                <th scope="col" style="padding: 8px; font-weight: 500">采集源</th>
+                <th scope="col" style="padding: 8px; font-weight: 500">类型</th>
+                <th scope="col" style="padding: 8px; font-weight: 500">新增 / 更新</th>
+                <th scope="col" style="padding: 8px; font-weight: 500">耗时</th>
+                <th scope="col" style="padding: 8px 0 8px 8px; font-weight: 500">结果</th>
+              </tr>
+            </thead>
+            <tbody>
+              <sc-for list="{{jobs}}" as="j" hint-placeholder-count="6">
+                <tr style="border-top: 1px solid #221F1C">
+                  <td style="padding: 10px 8px 10px 0; font-family: 'JetBrains Mono', monospace; color: #B5ADA3">{{j.time}}</td>
+                  <td style="padding: 10px 8px">{{j.src}}</td>
+                  <td style="padding: 10px 8px; color: #B5ADA3">{{j.kind}}</td>
+                  <td style="padding: 10px 8px; font-family: 'JetBrains Mono', monospace">{{j.count}}</td>
+                  <td style="padding: 10px 8px; font-family: 'JetBrains Mono', monospace; color: #B5ADA3">{{j.dur}}</td>
+                  <td style="padding: 10px 0 10px 8px; color: {{j.color}}">{{j.result}}</td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-alert" style="flex: 2 1 320px; min-width: 0; padding: 18px 20px; border-radius: 12px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 10px">
+        <h2 id="h-alert" style="margin: 0; font-size: 16px; font-weight: 700">待处理</h2>
+        <sc-for list="{{todos}}" as="t" hint-placeholder-count="4">
+          <a href="{{t.href}}" style="display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid #221F1C; color: #F2EEE8">
+            <span style="flex: 0 0 8px; height: 8px; margin-top: 7px; border-radius: 999px; background: {{t.color}}"></span>
+            <span style="display: flex; flex-direction: column"><span>{{t.text}}</span><span style="font-size: 12px; color: #8F877D">{{t.sub}}</span></span>
+          </a>
+        </sc-for>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1400}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const G = '#4FC08D', Y = '#F3D35C', R = '#B0473B';
+    const strip = (pattern) => pattern.split('').map((ch) => ch === 'g' ? G : ch === 'y' ? Y : R);
+    const navItem = (label, href, active, badge) => ({ label, href, fg: active ? '#F2EEE8' : '#B5ADA3', bg: active ? '#221E1A' : 'transparent', weight: active ? '700' : '400', dot: active ? accent : '#3A352F', hasBadge: !!badge, badge: badge || '' });
+    return {
+      accent,
+      nav: [
+        navItem('仪表盘', 'AdminDashboard.dc.html', true),
+        navItem('采集源与健康', 'AdminSources.dc.html', false, '1'),
+        navItem('采集任务', 'AdminDashboard.dc.html', false),
+        navItem('影片管理', 'AdminVideos.dc.html', false, '7'),
+        navItem('去广告规则', 'AdminAdRules.dc.html', false),
+        navItem('用户与邀请码', 'AdminDashboard.dc.html', false),
+        navItem('通知渠道', 'AdminDashboard.dc.html', false),
+        navItem('系统与备份', 'AdminDashboard.dc.html', false)
+      ],
+      kpis: [
+        { label: '影片总数', value: '[N]', sub: '已合并多源重复', color: '#F2EEE8' },
+        { label: '今日更新', value: '[N]', sub: '新增与新集合计', color: '#F2EEE8' },
+        { label: '可用采集源', value: '5 / 6', sub: '1 个熔断中', color: '#F3D35C' },
+        { label: '24h 播放失败率', value: '[x.x%]', sub: '含自动切换后恢复的情况', color: '#F2EEE8' },
+        { label: '24h 去广告', value: '[N] 段', sub: '指纹库命中占比 [x%]', color: '#B8C6FF' }
+      ],
+      uptime: [
+        { name: '非凡', pct: '100%', color: G, cells: strip('gggggggggggggggggggggggg') },
+        { name: '量子', pct: '98.6%', color: G, cells: strip('ggggggggggyggggggggggggg') },
+        { name: '红牛', pct: '87.5%', color: Y, cells: strip('gggyyggggggyyyggggggyggg') },
+        { name: '索尼', pct: '95.8%', color: G, cells: strip('ggggggggggggggggrggggggg') },
+        { name: '光速', pct: '91.7%', color: G, cells: strip('gggggggyggggggrggggggygg') },
+        { name: '暴风', pct: '58.3%', color: '#E8705F', cells: strip('gggggggggggggyyrrrrrrrrr') }
+      ],
+      jobs: [
+        { time: '21:30', src: '全部（订阅专项）', kind: '订阅', count: '0 / 4', dur: '6.2s', result: '成功', color: G },
+        { time: '21:20', src: '非凡', kind: '增量 h=1', count: '3 / 41', dur: '4.8s', result: '成功', color: G },
+        { time: '21:20', src: '暴风', kind: '增量 h=1', count: '—', dur: '8.0s', result: '超时 · 已熔断', color: '#E8705F' },
+        { time: '21:20', src: '红牛', kind: '增量 h=1', count: '1 / 22', dur: '7.1s', result: '成功（慢）', color: Y },
+        { time: '21:10', src: '量子', kind: '增量 h=1', count: '2 / 37', dur: '3.9s', result: '成功', color: G },
+        { time: '03:00', src: '全部', kind: '修复', count: '0 / 112', dur: '4m 12s', result: '成功', color: G }
+      ],
+      todos: [
+        { text: '暴风 连续 9 次失败，已熔断', sub: '下次半开探测：6 分钟后', color: '#E8705F', href: 'AdminSources.dc.html' },
+        { text: '7 条影片待确认合并', sub: '片名相似但年份或主演不一致', color: Y, href: 'AdminVideos.dc.html' },
+        { text: '红牛 3 个分类未绑定', sub: '未绑定的分类不会被采集', color: Y, href: 'AdminSources.dc.html' },
+        { text: '用户反馈：《逆光少年》第 3 集广告未去除', sub: '量子 · 1080P · 30 分钟前', color: '#7C9CFF', href: 'AdminAdRules.dc.html' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

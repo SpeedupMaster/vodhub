@@ -1,0 +1,25 @@
+{
+  "name": "vodhub",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.17.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @vodhub/api --filter @vodhub/web dev",
+    "dev:api": "pnpm --filter @vodhub/api dev",
+    "dev:web": "pnpm --filter @vodhub/web dev",
+    "mock:cms": "pnpm --filter @vodhub/api mock:cms",
+    "build": "pnpm --filter @vodhub/web build && pnpm --filter @vodhub/api build",
+    "start": "pnpm --filter @vodhub/api start",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "db:generate": "pnpm --filter @vodhub/api db:generate"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.1"
+  }
+}

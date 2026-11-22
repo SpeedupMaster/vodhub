@@ -1,0 +1,153 @@
+import type {
+  AdDebugResult,
+  AdFilterSettings,
+  AdminVideoDetail,
+  AdminVideoRow,
+  AdRulesOverview,
+  Category,
+  CollectRun,
+  HistoryEntry,
+  HomeData,
+  Paged,
+  PlayInfo,
+  SourceCategory,
+  SourceSummary,
+  SkipPrefs,
+  SourceTestResult,
+  VideoCard,
+  VideoDetail,
+} from '@vodhub/shared';
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: 'same-origin',
+  });
+  if (res.status === 401 && !path.startsWith('/api/auth/')) {
+    const back = location.pathname + location.search;
+    location.assign(`/login?next=${encodeURIComponent(back)}`);
+    throw new ApiError(401, '未登录');
+  }
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? `请求失败（${res.status}）`);
+  return data as T;
+}
+
+const qs = (params: Record<string, string | number | undefined | null>) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : '';
+};
+
+export interface ListQuery {
+  category?: string;
+  year?: number;
+  area?: string;
+  status?: 'ongoing' | 'finished';
+  sort?: 'updated' | 'year' | 'created';
+  page?: number;
+  pageSize?: number;
+}
+
+export interface HistoryInput {
+  videoId: number;
+  epKey: string;
+  epLabel: string;
+  lineId: number | null;
+  positionSec: number;
+  durationSec: number;
+}
+
+export interface SourceInput {
+  name: string;
+  apiUrl: string;
+  format: 'json' | 'xml';
+  enabled: boolean;
+  weight: number;
+  requestIntervalMs: number;
+  headers: Record<string, string>;
+  adFilter: boolean;
+}
+
+export interface AdRuleInput {
+  name: string;
+  kind: 'host' | 'path' | 'regex';
+  pattern: string;
+  points: number;
+  sourceId: number | null;
+  enabled: boolean;
+}
+
+export interface AdDebugInput {
+  url?: string;
+  episodeId?: number;
+  sourceId?: number | null;
+  threshold?: number;
+}
+
+export const api = {
+  me: () => request<{ authenticated: boolean; authRequired: boolean }>('GET', '/api/auth/me'),
+  login: (password: string) => request<{ ok: true }>('POST', '/api/auth/login', { password }),
+  logout: () => request<{ ok: true }>('POST', '/api/auth/logout'),
+
+  categories: () => request<Category[]>('GET', '/api/categories'),
+  home: () => request<HomeData>('GET', '/api/home'),
+  videos: (q: ListQuery) => request<Paged<VideoCard>>('GET', `/api/videos${qs({ ...q })}`),
+  filters: (category?: string) => request<{ years: number[]; areas: string[] }>('GET', `/api/filters${qs({ category })}`),
+  search: (q: string, page = 1) => request<Paged<VideoCard>>('GET', `/api/search${qs({ q, page })}`),
+  detail: (id: number) => request<VideoDetail>('GET', `/api/videos/${id}`),
+  play: (id: number, ep?: string, line?: number) => request<PlayInfo>('GET', `/api/play/${id}${qs({ ep, line })}`),
+  savePrefs: (videoId: number, prefs: SkipPrefs) => request<{ ok: true }>('PUT', `/api/videos/${videoId}/prefs`, prefs),
+  history: () => request<(HistoryEntry & { video: VideoCard })[]>('GET', '/api/history'),
+  saveHistory: (h: HistoryInput) => request<{ ok: true }>('PUT', '/api/history', h),
+  deleteHistory: (videoId: number) => request<{ ok: true }>('DELETE', `/api/history/${videoId}`),
+  /** 页面关闭时保存进度：keepalive 请求在页面卸载后仍会发出 */
+  saveHistoryOnUnload(h: HistoryInput) {
+    const body = JSON.stringify(h);
+    try {
+      void fetch('/api/history', { method: 'POST', body, headers: { 'content-type': 'application/json' }, keepalive: true });
+    } catch {
+      navigator.sendBeacon('/api/history', new Blob([body], { type: 'text/plain' }));
+    }
+  },
+
+  admin: {
+    sources: () => request<SourceSummary[]>('GET', '/api/admin/sources'),
+    createSource: (s: SourceInput) => request<{ id: number }>('POST', '/api/admin/sources', s),
+    updateSource: (id: number, s: Partial<SourceInput>) => request<{ ok: true }>('PATCH', `/api/admin/sources/${id}`, s),
+    deleteSource: (id: number) => request<{ ok: true }>('DELETE', `/api/admin/sources/${id}`),
+    testSource: (id: number) => request<SourceTestResult>('POST', `/api/admin/sources/${id}/test`),
+    categories: (id: number) => request<SourceCategory[]>('GET', `/api/admin/sources/${id}/categories`),
+    refreshCategories: (id: number) => request<{ count: number }>('POST', `/api/admin/sources/${id}/categories/refresh`),
+    saveCategories: (id: number, items: { remoteTypeId: number; categoryId: number | null }[]) =>
+      request<{ ok: true }>('PUT', `/api/admin/sources/${id}/categories`, items),
+    collect: (id: number, mode: 'full' | 'incremental', hours?: number) =>
+      request<{ runId: number }>('POST', `/api/admin/sources/${id}/collect`, { mode, hours }),
+    runs: (sourceId?: number) => request<CollectRun[]>('GET', `/api/admin/runs${qs({ sourceId })}`),
+
+    ads: () => request<AdRulesOverview>('GET', '/api/admin/ads'),
+    saveAdSettings: (s: Partial<AdFilterSettings>) => request<AdFilterSettings>('PUT', '/api/admin/ads/settings', s),
+    createAdRule: (r: AdRuleInput) => request<{ id: number }>('POST', '/api/admin/ads/rules', r),
+    updateAdRule: (id: number, r: Partial<AdRuleInput>) => request<{ ok: true }>('PATCH', `/api/admin/ads/rules/${id}`, r),
+    deleteAdRule: (id: number) => request<{ ok: true }>('DELETE', `/api/admin/ads/rules/${id}`),
+    debugAds: (input: AdDebugInput) => request<AdDebugResult>('POST', '/api/admin/ads/debug', input),
+
+    videos: (q: string, page = 1) => request<Paged<AdminVideoRow>>('GET', `/api/admin/videos${qs({ q, page })}`),
+    video: (id: number) => request<AdminVideoDetail>('GET', `/api/admin/videos/${id}`),
+    mergeVideo: (targetId: number, fromId: number) => request<{ ok: true }>('POST', `/api/admin/videos/${targetId}/merge`, { fromId }),
+    splitSource: (videoSourceId: number) => request<{ videoId: number }>('POST', `/api/admin/video-sources/${videoSourceId}/split`),
+  },
+};

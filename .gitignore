@@ -1,0 +1,12 @@
+node_modules/
+dist/
+data/
+.env
+*.log
+.DS_Store
+# design canvas: server-local files
+designs/**/.artifact-server.json
+designs/**/.artifact-server.log
+designs/**/.sharing.json
+designs/**/history/
+designs/**/exports/

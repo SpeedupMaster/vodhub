@@ -1,0 +1,148 @@
+<script setup lang="ts">
+import type { VideoDetail } from '@vodhub/shared';
+import { computed, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { api } from '../api.ts';
+
+const route = useRoute();
+const detail = ref<VideoDetail | null>(null);
+const error = ref('');
+const lineIdx = ref(0);
+const brokenPoster = ref(false);
+const desc = ref(false);
+
+const id = computed(() => Number(route.params.id));
+watch(
+  id,
+  async (v) => {
+    detail.value = null;
+    error.value = '';
+    brokenPoster.value = false;
+    try {
+      const d = await api.detail(v);
+      detail.value = d;
+      const last = d.history?.lineId ? d.lines.findIndex((l) => l.id === d.history!.lineId) : -1;
+      lineIdx.value = last >= 0 ? last : 0;
+    } catch (e) {
+      error.value = (e as Error).message;
+    }
+  },
+  { immediate: true },
+);
+
+const line = computed(() => detail.value?.lines[lineIdx.value]);
+const plainDesc = computed(() => {
+  const raw = detail.value?.video.description ?? '';
+  return new DOMParser().parseFromString(raw, 'text/html').body.textContent?.trim() ?? '';
+});
+const status = computed(() => {
+  const v = detail.value?.video;
+  if (!v) return '';
+  if (v.isFinished) return v.totalEps ? `已完结 · 共${v.totalEps}集` : '已完结';
+  return v.latestEp ? `连载中 · 更新至第${v.latestEp}集` : (v.remarks ?? '');
+});
+const playTo = computed(() => {
+  const d = detail.value;
+  if (!d) return '';
+  if (d.history) return `/play/${d.video.id}?ep=${d.history.epKey}`;
+  const first = line.value?.episodes[0];
+  return first ? `/play/${d.video.id}?ep=${first.key}&line=${line.value!.id}` : '';
+});
+</script>
+
+<template>
+  <div class="container page">
+    <p v-if="error" class="error-box">{{ error }}</p>
+    <template v-else-if="detail">
+      <section class="hero">
+        <div class="poster">
+          <img v-if="detail.video.poster && !brokenPoster" :src="detail.video.poster" :alt="detail.video.title" referrerpolicy="no-referrer" @error="brokenPoster = true" />
+          <div v-else class="ph title-serif" aria-hidden="true">{{ detail.video.title.slice(0, 2) }}</div>
+        </div>
+        <div class="info">
+          <h1 class="title-serif">{{ detail.video.title }}</h1>
+          <div class="row tags">
+            <span v-if="detail.video.category" class="badge">{{ detail.video.category.name }}</span>
+            <span v-if="detail.video.year" class="badge mono">{{ detail.video.year }}</span>
+            <span v-if="detail.video.area" class="badge">{{ detail.video.area }}</span>
+            <span v-if="detail.video.lang" class="badge">{{ detail.video.lang }}</span>
+            <span v-if="status" class="badge accent">{{ status }}</span>
+          </div>
+          <dl class="meta">
+            <template v-if="detail.video.director"><dt>导演</dt><dd>{{ detail.video.director }}</dd></template>
+            <template v-if="detail.video.actors"><dt>主演</dt><dd>{{ detail.video.actors }}</dd></template>
+            <template v-if="detail.video.aliases.length"><dt>又名</dt><dd>{{ detail.video.aliases.join(' / ') }}</dd></template>
+          </dl>
+          <p v-if="plainDesc" class="desc muted" :class="{ open: desc }">{{ plainDesc }}</p>
+          <button v-if="plainDesc.length > 120" type="button" class="btn ghost small" @click="desc = !desc">{{ desc ? '收起' : '展开简介' }}</button>
+          <div class="row actions">
+            <RouterLink v-if="playTo" :to="playTo" class="btn primary">
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
+              {{ detail.history ? `继续看 ${detail.history.epLabel}` : '立即播放' }}
+            </RouterLink>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="detail.lines.length" class="eps">
+        <div class="section-head">
+          <h2>选集</h2>
+          <span class="faint">{{ detail.lines.length }} 条线路</span>
+        </div>
+        <div class="row lines" role="tablist" aria-label="播放线路">
+          <button
+            v-for="(l, i) in detail.lines"
+            :key="l.id"
+            type="button"
+            role="tab"
+            class="chip"
+            :aria-selected="i === lineIdx"
+            :class="{ on: i === lineIdx }"
+            @click="lineIdx = i"
+          >
+            {{ l.sourceName }} · {{ l.name }} <span class="mono faint">&nbsp;{{ l.episodes.length }}</span>
+          </button>
+        </div>
+        <div v-if="line" class="ep-grid">
+          <RouterLink
+            v-for="ep in line.episodes"
+            :key="ep.key"
+            class="ep"
+            :class="{ seen: detail.history?.epKey === ep.key }"
+            :to="`/play/${detail.video.id}?ep=${ep.key}&line=${line.id}`"
+          >
+            {{ ep.label }}
+          </RouterLink>
+        </div>
+      </section>
+      <p v-else class="empty">暂无可播放的线路（采集源可能都已停用）</p>
+    </template>
+    <p v-else class="empty">加载中…</p>
+  </div>
+</template>
+
+<style scoped>
+.hero { display: grid; grid-template-columns: 240px 1fr; gap: 32px; }
+.poster { aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: var(--surface-2); }
+.poster img { width: 100%; height: 100%; object-fit: cover; }
+.ph { display: grid; place-items: center; height: 100%; font-size: 48px; color: var(--text-3); }
+.info { display: grid; align-content: start; gap: 14px; min-width: 0; }
+h1 { margin: 0; font-size: 36px; line-height: 1.25; }
+.tags { gap: 6px; }
+.meta { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
+.meta dt { color: var(--text-3); }
+.meta dd { margin: 0; }
+.desc { margin: 0; max-width: 760px; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.desc.open { display: block; }
+.actions { margin-top: 6px; }
+.lines { gap: 6px; margin-bottom: 14px; }
+.ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.ep { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; text-align: center; }
+.ep:hover { border-color: var(--accent); }
+.ep.seen { border-color: var(--accent); color: var(--accent); }
+@media (max-width: 720px) {
+  .hero { grid-template-columns: 120px 1fr; gap: 16px; }
+  h1 { font-size: 24px; }
+  .desc { grid-column: 1 / -1; }
+}
+</style>

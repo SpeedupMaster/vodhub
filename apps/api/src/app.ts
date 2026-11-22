@@ -1,0 +1,354 @@
+import cookie from '@fastify/cookie';
+import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyReply, type FastifyServerOptions } from 'fastify';
+import { z, ZodError } from 'zod';
+import { registerAuth } from './auth.ts';
+import type { FetchLike } from './collector/applecms.ts';
+import { Collector, SourceBusyError } from './collector/collector.ts';
+import type { Db } from './db/client.ts';
+import { HlsProxy, ProxyError } from './hls/proxy.ts';
+import { AdminService } from './services/admin.ts';
+import { AdsAdminService } from './services/ads-admin.ts';
+import { CatalogService } from './services/catalog.ts';
+import { SettingsService } from './services/settings.ts';
+import { VideoAdminError, VideosAdminService } from './services/videos-admin.ts';
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    collector: Collector;
+  }
+}
+
+export interface AppDeps {
+  db: Db;
+  /** 不传则用 app.log 创建（测试可注入带假 fetch 的 Collector） */
+  collector?: Collector;
+  sitePassword: string;
+  cookieSecret: string;
+  cookieSecure: boolean;
+  webDist?: string | null;
+  logger?: FastifyServerOptions['logger'];
+  /** m3u8 代理用的 fetch（测试注入） */
+  hlsFetch?: FetchLike;
+}
+
+const id = z.coerce.number().int().positive();
+const page = z.coerce.number().int().min(1).max(10000).default(1);
+
+/** 采集源字段（不带默认值，PATCH 只更新传入的字段） */
+const sourceFields = z.object({
+  name: z.string().trim().min(1).max(40),
+  apiUrl: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => /^https?:\/\//i.test(u), '只支持 http / https 地址'),
+  format: z.enum(['json', 'xml']),
+  enabled: z.boolean(),
+  weight: z.number().int().min(0).max(1000),
+  requestIntervalMs: z.number().int().min(0).max(60000),
+  headers: z.record(z.string(), z.string()),
+  adFilter: z.boolean(),
+});
+const sourceInput = sourceFields.extend({
+  format: sourceFields.shape.format.default('json'),
+  enabled: sourceFields.shape.enabled.default(true),
+  weight: sourceFields.shape.weight.default(50),
+  requestIntervalMs: sourceFields.shape.requestIntervalMs.default(500),
+  headers: sourceFields.shape.headers.default({}),
+  adFilter: sourceFields.shape.adFilter.default(true),
+});
+
+const adRuleFields = z.object({
+  name: z.string().trim().min(1).max(40),
+  kind: z.enum(['host', 'path', 'regex']),
+  pattern: z.string().trim().min(1).max(300),
+  points: z.number().int().min(0).max(1000),
+  sourceId: z.number().int().positive().nullable(),
+  enabled: z.boolean(),
+});
+const validRegex = (r: { kind?: string; pattern?: string }) => {
+  if (r.kind !== 'regex' || !r.pattern) return true;
+  try {
+    new RegExp(r.pattern);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const regexIssue = { message: '正则表达式无效', path: ['pattern'] };
+const adRuleInput = adRuleFields
+  .extend({
+    points: adRuleFields.shape.points.default(100),
+    sourceId: adRuleFields.shape.sourceId.default(null),
+    enabled: adRuleFields.shape.enabled.default(true),
+  })
+  .refine(validRegex, regexIssue);
+const adRulePatch = adRuleFields.partial().refine(validRegex, regexIssue);
+const seconds = z.number().min(0).max(6 * 3600).nullable();
+
+const historyInput = z.object({
+  videoId: id,
+  epKey: z.string().regex(/^[ns]\d+$/),
+  epLabel: z.string().max(100),
+  lineId: z.number().int().positive().nullable(),
+  positionSec: z.number().min(0),
+  durationSec: z.number().min(0),
+});
+
+export async function buildApp(deps: AppDeps) {
+  const app = Fastify({ logger: deps.logger ?? false, trustProxy: true });
+  const collector = deps.collector ?? new Collector(deps.db, app.log);
+  app.decorate('collector', collector);
+  const settings = new SettingsService(deps.db);
+  const proxy = new HlsProxy(deps.db, settings, deps.cookieSecret, deps.hlsFetch);
+  const catalog = new CatalogService(deps.db, settings, proxy);
+  const admin = new AdminService(deps.db, collector);
+  const adsAdmin = new AdsAdminService(deps.db, settings, proxy);
+  const videosAdmin = new VideosAdminService(deps.db);
+
+  await app.register(cookie, { secret: deps.cookieSecret });
+  registerAuth(app, deps.sitePassword, deps.cookieSecure);
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof ZodError) {
+      // 自定义校验（如“正则表达式无效”）的提示是写给用户看的，直接返回
+      const custom = err.issues.find((i) => i.code === 'custom');
+      return reply.code(400).send({ error: custom?.message ?? '参数错误', issues: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`) });
+    }
+    if (err instanceof SourceBusyError) return reply.code(409).send({ error: err.message });
+    if (err instanceof ProxyError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof VideoAdminError) return reply.code(400).send({ error: err.message });
+    const status = (err as { statusCode?: number }).statusCode ?? 500;
+    if (status >= 500) req.log.error(err);
+    return reply.code(status).send({ error: status >= 500 ? '服务器内部错误' : (err as Error).message });
+  });
+
+  // ---------- 前台 ----------
+  app.get('/api/categories', () => catalog.categories());
+
+  app.get('/api/home', (req) => catalog.home(req.userKey));
+
+  app.get('/api/videos', (req) => {
+    const q = z
+      .object({
+        category: z.string().max(20).optional(),
+        year: z.coerce.number().int().min(1900).max(2100).optional(),
+        area: z.string().max(20).optional(),
+        status: z.enum(['ongoing', 'finished']).optional(),
+        sort: z.enum(['updated', 'year', 'created']).default('updated'),
+        page,
+        pageSize: z.coerce.number().int().min(1).max(60).default(24),
+      })
+      .parse(req.query);
+    return catalog.list(q);
+  });
+
+  app.get('/api/filters', (req) => {
+    const q = z.object({ category: z.string().max(20).optional() }).parse(req.query);
+    return catalog.filters(q.category);
+  });
+
+  app.get('/api/search', (req) => {
+    const q = z.object({ q: z.string().max(50).default(''), page, pageSize: z.coerce.number().int().min(1).max(60).default(24) }).parse(req.query);
+    return catalog.search(q.q, q.page, q.pageSize);
+  });
+
+  app.get('/api/videos/:id', async (req, reply) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    const detail = await catalog.detail(videoId, req.userKey);
+    return detail ?? reply.code(404).send({ error: '影片不存在' });
+  });
+
+  app.get('/api/play/:id', async (req, reply) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    const q = z.object({ ep: z.string().regex(/^[ns]\d+$/).optional(), line: id.optional() }).parse(req.query);
+    const info = await catalog.play(videoId, q.ep, q.line, req.userKey);
+    return info ?? reply.code(404).send({ error: '没有可播放的线路' });
+  });
+
+  app.put('/api/videos/:id/prefs', async (req) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    const body = z.object({ introSec: seconds, outroSec: seconds }).parse(req.body);
+    await catalog.savePrefs(req.userKey, videoId, body);
+    return { ok: true };
+  });
+
+  // ---------- m3u8 代理（去广告） ----------
+  const sendPlaylist = (reply: FastifyReply, p: { body: string; adsHeader: string | null }) => {
+    reply.header('content-type', 'application/vnd.apple.mpegurl').header('cache-control', 'private, max-age=300');
+    if (p.adsHeader) reply.header('x-vodhub-ads', p.adsHeader);
+    return reply.send(p.body);
+  };
+  const noad = z.object({ noad: z.enum(['0', '1']).optional() });
+
+  app.get('/api/hls/ep/:id/index.m3u8', async (req, reply) => {
+    const { id: episodeId } = z.object({ id }).parse(req.params);
+    const q = noad.parse(req.query);
+    return sendPlaylist(reply, await proxy.episode(episodeId, q.noad === '1'));
+  });
+
+  app.get('/api/hls/sub.m3u8', async (req, reply) => {
+    const q = noad.extend({ e: id, u: z.string().min(1).max(4000), s: z.string().min(1).max(64) }).parse(req.query);
+    return sendPlaylist(reply, await proxy.nested(q.e, q.u, q.s, q.noad === '1'));
+  });
+
+  app.get('/api/history', (req) => {
+    const q = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }).parse(req.query);
+    return catalog.history(req.userKey, q.limit);
+  });
+
+  // PUT 用于正常保存；POST 用于页面关闭时 sendBeacon
+  const saveHistory = async (req: { body: unknown; userKey: string }) => {
+    const body = historyInput.parse(typeof req.body === 'string' ? JSON.parse(req.body) : req.body);
+    await catalog.saveHistory(req.userKey, body);
+    return { ok: true };
+  };
+  app.put('/api/history', saveHistory);
+  app.post('/api/history', saveHistory);
+  app.addContentTypeParser('text/plain', { parseAs: 'string' }, (_req, body, done) => done(null, body));
+
+  app.delete('/api/history/:id', async (req) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    await catalog.deleteHistory(req.userKey, videoId);
+    return { ok: true };
+  });
+
+  // ---------- 后台 ----------
+  app.get('/api/admin/sources', () => admin.listSources());
+
+  app.post('/api/admin/sources', async (req, reply) => {
+    const sourceId = await admin.createSource(sourceInput.parse(req.body));
+    return reply.code(201).send({ id: sourceId });
+  });
+
+  app.patch('/api/admin/sources/:id', async (req, reply) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    const ok = await admin.updateSource(sourceId, sourceFields.partial().parse(req.body));
+    proxy.invalidate(); // 去广告开关、请求头可能变了
+    return ok ? { ok } : reply.code(404).send({ error: '采集源不存在' });
+  });
+
+  app.delete('/api/admin/sources/:id', async (req) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    await admin.deleteSource(sourceId);
+    return { ok: true };
+  });
+
+  app.post('/api/admin/sources/:id/test', (req) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    return admin.testSource(sourceId);
+  });
+
+  app.get('/api/admin/sources/:id/categories', (req) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    return admin.sourceCategories(sourceId);
+  });
+
+  app.post('/api/admin/sources/:id/categories/refresh', async (req) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    const count = await collector.refreshCategories(sourceId);
+    return { count };
+  });
+
+  app.put('/api/admin/sources/:id/categories', async (req) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    const items = z.array(z.object({ remoteTypeId: z.number().int(), categoryId: z.number().int().positive().nullable() })).max(500).parse(req.body);
+    await admin.setSourceCategories(sourceId, items);
+    return { ok: true };
+  });
+
+  app.post('/api/admin/sources/:id/collect', async (req, reply) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    const body = z
+      .object({ mode: z.enum(['full', 'incremental']).default('incremental'), hours: z.number().int().min(1).max(24 * 30).default(24) })
+      .parse(req.body ?? {});
+    const runId = await collector.start(sourceId, body.mode, { hours: body.hours });
+    return reply.code(202).send({ runId });
+  });
+
+  // 去广告规则
+  app.get('/api/admin/ads', () => adsAdmin.overview());
+  app.put('/api/admin/ads/settings', (req) => {
+    const body = z
+      .object({ enabled: z.boolean(), threshold: z.number().int().min(10).max(200), maxRemoveRatio: z.number().min(0.01).max(0.5) })
+      .partial()
+      .parse(req.body);
+    return adsAdmin.updateSettings(body);
+  });
+  app.post('/api/admin/ads/rules', async (req, reply) => {
+    const ruleId = await adsAdmin.createRule(adRuleInput.parse(req.body));
+    return reply.code(201).send({ id: ruleId });
+  });
+  app.patch('/api/admin/ads/rules/:id', async (req, reply) => {
+    const { id: ruleId } = z.object({ id }).parse(req.params);
+    const ok = await adsAdmin.updateRule(ruleId, adRulePatch.parse(req.body));
+    return ok ? { ok } : reply.code(404).send({ error: '规则不存在' });
+  });
+  app.delete('/api/admin/ads/rules/:id', async (req) => {
+    const { id: ruleId } = z.object({ id }).parse(req.params);
+    await adsAdmin.deleteRule(ruleId);
+    return { ok: true };
+  });
+  app.post('/api/admin/ads/debug', (req) => {
+    const body = z
+      .object({
+        url: z.string().trim().url().optional(),
+        episodeId: z.number().int().positive().optional(),
+        sourceId: z.number().int().positive().nullable().optional(),
+        threshold: z.number().int().min(10).max(200).optional(),
+      })
+      .refine((b) => b.url || b.episodeId, '请提供 m3u8 地址或剧集 ID')
+      .parse(req.body);
+    return proxy.debug(body);
+  });
+
+  // 影片管理：合并 / 拆分
+  app.get('/api/admin/videos', (req) => {
+    const q = z.object({ q: z.string().max(50).default(''), page, pageSize: z.coerce.number().int().min(1).max(100).default(30) }).parse(req.query);
+    return videosAdmin.list(q.q, q.page, q.pageSize);
+  });
+  app.get('/api/admin/videos/:id', async (req, reply) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    return (await videosAdmin.detail(videoId)) ?? reply.code(404).send({ error: '影片不存在' });
+  });
+  app.post('/api/admin/videos/:id/merge', async (req) => {
+    const { id: targetId } = z.object({ id }).parse(req.params);
+    const { fromId } = z.object({ fromId: z.number().int().positive() }).parse(req.body);
+    await videosAdmin.merge(targetId, fromId);
+    return { ok: true };
+  });
+  app.post('/api/admin/video-sources/:id/split', async (req) => {
+    const { id: vsId } = z.object({ id }).parse(req.params);
+    return { videoId: await videosAdmin.split(vsId) };
+  });
+
+  app.get('/api/admin/runs', (req) => {
+    const q = z.object({ limit: z.coerce.number().int().min(1).max(200).default(30), sourceId: id.optional() }).parse(req.query);
+    return admin.runs(q.limit, q.sourceId);
+  });
+
+  app.get('/api/health', { logLevel: 'warn' }, () => ({ ok: true }));
+
+  // ---------- 前端静态文件（生产环境，SPA 回退到 index.html） ----------
+  if (deps.webDist) {
+    await app.register(fastifyStatic, {
+      root: deps.webDist,
+      wildcard: false,
+      // 带 hash 的资源长期缓存；index.html 每次都重新验证，保证发版后能拿到新资源
+      setHeaders: (res, filePath) => {
+        res.header('cache-control', /[\\/]assets[\\/]/.test(filePath) ? 'public, max-age=31536000, immutable' : 'no-cache');
+      },
+    });
+    app.setNotFoundHandler((req, reply) => {
+      const path = req.url.split('?')[0]!;
+      // 只有前端路由（无扩展名）才回退到 index.html；缺失的 js/css 返回 404，避免浏览器把 HTML 当脚本执行
+      if (req.method === 'GET' && !path.startsWith('/api/') && !/\.[a-z0-9]+$/i.test(path)) {
+        return reply.header('cache-control', 'no-cache').sendFile('index.html');
+      }
+      return reply.code(404).send({ error: path.startsWith('/api/') ? '接口不存在' : '文件不存在' });
+    });
+  }
+
+  return app;
+}

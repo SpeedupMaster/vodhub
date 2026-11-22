@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 影片详情</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6">
+
+  <header style="border-bottom: 1px solid #2E2A26">
+    <div style="max-width: 1360px; margin: 0 auto; padding: 14px 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 28px">
+      <a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; color: #F2EEE8">
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="#0E0D0C" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></span>
+        <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 20px">VodHub</span>
+      </a>
+      <nav aria-label="面包屑" style="display: flex; gap: 8px; font-size: 14px; color: #8F877D">
+        <a href="Browse.dc.html" style="color: #B5ADA3">电视剧</a><span>/</span><span style="color: #F2EEE8">雾港来信</span>
+      </nav>
+      <div style="flex: 1 1 200px; display: flex; justify-content: flex-end; gap: 12px; align-items: center">
+        <a href="Search.dc.html" aria-label="搜索" style="width: 44px; height: 44px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: #F2EEE8; border: 1px solid #2E2A26"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></a>
+        <a href="Settings.dc.html" aria-label="个人中心" style="width: 36px; height: 36px; border-radius: 999px; background: #33291F; color: #F3D9B0; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px">L</a>
+      </div>
+    </div>
+  </header>
+
+  <section style="background: #1A1410; border-bottom: 1px solid #2E2A26">
+    <div style="max-width: 1360px; margin: 0 auto; padding: 40px 32px; display: flex; flex-wrap: wrap; gap: 40px">
+      <div style="flex: 0 0 240px; aspect-ratio: 2 / 3; border-radius: 12px; background: #3B2A20; border: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: center; color: #8F877D; font-size: 12px; letter-spacing: 2px">海报 · POSTER</div>
+      <div style="flex: 1 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+          <span style="font-size: 12px; padding: 2px 8px; border-radius: 4px; background: #2A2219; color: #F3D9B0">连载中</span>
+          <span style="font-size: 12px; padding: 2px 8px; border-radius: 4px; background: #211E1B; color: #B5ADA3">每周一至周三 20:00 更新</span>
+        </div>
+        <h1 style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 48px; line-height: 1.15">雾港来信</h1>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px 14px; color: #B5ADA3; font-size: 14px">
+          <span>2026</span><span>内地</span><span>国语</span><span>悬疑 / 年代 / 剧情</span><span>更新至 18 集 / 共 36 集</span>
+          <span style="display: inline-flex; align-items: center; gap: 6px; color: #F3D9B0"><span style="font-family: 'JetBrains Mono', monospace; font-weight: 600">8.4</span>TMDB</span>
+        </div>
+        <p style="margin: 0; max-width: 760px; color: #D8D1C7">[剧情简介：来自 TMDB 补全或采集源的 vod_content，去除 HTML 标签后展示，超过四行时折叠，点击“展开”查看全部。]</p>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 14px; color: #B5ADA3">
+          <span>导演：[导演]</span><span>主演：[主演 A] / [主演 B] / [主演 C]</span>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; padding-top: 6px">
+          <a href="Player.dc.html" style="height: 50px; padding: 0 28px; border-radius: 999px; background: {{accent}}; color: #0E0D0C; font-weight: 700; display: inline-flex; align-items: center; gap: 8px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>继续第 12 集 · 23:14
+          </a>
+          <button aria-pressed="true" style="height: 50px; padding: 0 22px; border-radius: 999px; border: 1px solid {{accent}}; background: transparent; color: {{accent}}; font: inherit; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 8px">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>追剧中 · 更新提醒已开
+          </button>
+          <button style="height: 50px; padding: 0 20px; border-radius: 999px; border: 1px solid #4A443D; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">收藏</button>
+          <button style="height: 50px; padding: 0 20px; border-radius: 999px; border: 1px solid #4A443D; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">片头片尾：已设置</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main style="max-width: 1360px; margin: 0 auto; padding: 36px 32px 64px; display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start">
+    <div style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 36px">
+
+      <section aria-labelledby="h-lines" style="display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+          <h2 id="h-lines" style="margin: 0; font-family: 'Noto Serif SC', serif; font-size: 24px; font-weight: 600">播放线路</h2>
+          <span style="font-size: 13px; color: #8F877D">按健康度排序 · 播放失败时按此顺序自动切换</span>
+          <button style="margin-left: auto; height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2E2A26; background: transparent; color: #F2EEE8; font: inherit; font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>重新测速
+          </button>
+        </div>
+        <div style="border: 1px solid #2E2A26; border-radius: 14px; overflow-x: auto">
+          <table style="width: 100%; min-width: 720px; border-collapse: collapse; font-size: 14px">
+            <thead>
+              <tr style="text-align: left; color: #8F877D; font-size: 13px">
+                <th scope="col" style="padding: 12px 18px; font-weight: 500">线路</th>
+                <th scope="col" style="padding: 12px 10px; font-weight: 500">状态</th>
+                <th scope="col" style="padding: 12px 10px; font-weight: 500">首包延迟</th>
+                <th scope="col" style="padding: 12px 10px; font-weight: 500">下载速度</th>
+                <th scope="col" style="padding: 12px 10px; font-weight: 500">集数</th>
+                <th scope="col" style="padding: 12px 10px; font-weight: 500">去广告</th>
+                <th scope="col" style="padding: 12px 18px; font-weight: 500"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">操作</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <sc-for list="{{lines}}" as="l" hint-placeholder-count="5">
+                <tr style="border-top: 1px solid #2E2A26; background: {{l.bg}}">
+                  <td style="padding: 14px 18px">
+                    <div style="display: flex; flex-direction: column">
+                      <span style="font-weight: 700">{{l.name}}</span>
+                      <span style="font-size: 12px; color: #8F877D">{{l.source}}</span>
+                    </div>
+                  </td>
+                  <td style="padding: 14px 10px"><span style="display: inline-flex; align-items: center; gap: 6px; color: {{l.color}}"><span style="width: 8px; height: 8px; border-radius: 999px; background: {{l.color}}"></span>{{l.state}}</span></td>
+                  <td style="padding: 14px 10px; font-family: 'JetBrains Mono', monospace">{{l.latency}}</td>
+                  <td style="padding: 14px 10px; font-family: 'JetBrains Mono', monospace">{{l.speed}}</td>
+                  <td style="padding: 14px 10px; font-family: 'JetBrains Mono', monospace">{{l.eps}}</td>
+                  <td style="padding: 14px 10px; color: #B5ADA3">{{l.ad}}</td>
+                  <td style="padding: 14px 18px; text-align: right"><a href="Player.dc.html" style="font-weight: 700">{{l.action}}</a></td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-eps" style="display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+          <h2 id="h-eps" style="margin: 0; font-family: 'Noto Serif SC', serif; font-size: 24px; font-weight: 600">选集</h2>
+          <span style="font-size: 13px; color: #8F877D">当前线路：非凡 · 高清</span>
+          <div style="margin-left: auto; display: flex; gap: 4px; background: #171513; border: 1px solid #2E2A26; border-radius: 10px; padding: 4px">
+            <button aria-pressed="true" style="height: 34px; padding: 0 14px; border: 0; border-radius: 7px; background: #2E2A26; color: #F2EEE8; font: inherit; font-size: 14px; cursor: pointer">1–30</button>
+            <button aria-pressed="false" style="height: 34px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px; cursor: pointer">31–36</button>
+            <button aria-label="倒序" style="height: 34px; width: 40px; border: 0; border-radius: 7px; background: transparent; color: #B5ADA3; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/></svg></button>
+          </div>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 10px">
+          <sc-for list="{{eps}}" as="e" hint-placeholder-count="30">
+            <a href="Player.dc.html" aria-label="{{e.aria}}" style="height: 48px; border-radius: 8px; display: flex; align-items: center; justify-content: center; position: relative; font-family: 'JetBrains Mono', monospace; font-size: 15px; background: {{e.bg}}; color: {{e.fg}}; border: 1px solid {{e.border}}">
+              {{e.no}}
+              <sc-if value="{{e.isNew}}" hint-placeholder-val="{{ false }}"><span style="position: absolute; top: -7px; right: -5px; font-family: 'Noto Sans SC', sans-serif; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: {{accent}}; color: #0E0D0C">新</span></sc-if>
+              <sc-if value="{{e.watched}}" hint-placeholder-val="{{ false }}"><span style="position: absolute; left: 8px; right: 8px; bottom: 5px; height: 2px; border-radius: 1px; background: #6B635A"></span></sc-if>
+            </a>
+          </sc-for>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: #8F877D">
+          <span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; border-radius: 4px; background: #F2EEE8"></span>正在看</span>
+          <span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 14px; height: 2px; background: #6B635A"></span>已看完</span>
+          <span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; border-radius: 4px; border: 1px dashed #4A443D"></span>待更新</span>
+        </div>
+      </section>
+    </div>
+
+    <aside style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 28px">
+      <section aria-labelledby="h-sched" style="padding: 20px; border-radius: 14px; background: #171513; border: 1px solid #2E2A26; display: flex; flex-direction: column; gap: 12px">
+        <h2 id="h-sched" style="margin: 0; font-size: 16px; font-weight: 700">更新提醒</h2>
+        <div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #B5ADA3">下次预计</span><span>周一 20:00 · 第 19–20 集</span></div>
+        <div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #B5ADA3">推送到</span><span>Telegram、站内信</span></div>
+        <div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #B5ADA3">上次通知</span><span>第 18 集 · 2 小时前</span></div>
+        <a href="Settings.dc.html" style="font-size: 14px">修改推送方式 →</a>
+      </section>
+      <section aria-labelledby="h-rel" style="display: flex; flex-direction: column; gap: 14px">
+        <h2 id="h-rel" style="margin: 0; font-size: 16px; font-weight: 700">相关推荐</h2>
+        <sc-for list="{{related}}" as="r" hint-placeholder-count="4">
+          <a href="Detail.dc.html" style="display: flex; gap: 12px; color: #F2EEE8">
+            <span style="flex: 0 0 56px; height: 84px; border-radius: 6px; background: {{r.tint}}"></span>
+            <span style="display: flex; flex-direction: column; justify-content: center; gap: 2px">
+              <span style="font-weight: 500">{{r.title}}</span>
+              <span style="font-size: 13px; color: #8F877D">{{r.meta}}</span>
+            </span>
+          </a>
+        </sc-for>
+      </section>
+    </aside>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const ok = '#4FC08D', warn = '#F3D35C', bad = '#E8705F';
+    const eps = [];
+    for (let i = 1; i <= 30; i++) {
+      const current = i === 12, aired = i <= 18;
+      eps.push({
+        no: String(i).padStart(2, '0'),
+        aria: '第 ' + i + ' 集' + (current ? '，正在看' : '') + (aired ? '' : '，待更新'),
+        isNew: i === 17 || i === 18,
+        watched: i < 12,
+        bg: current ? '#F2EEE8' : (aired ? '#1A1816' : 'transparent'),
+        fg: current ? '#0E0D0C' : (aired ? (i < 12 ? '#8F877D' : '#F2EEE8') : '#6B635A'),
+        border: aired ? (current ? '#F2EEE8' : '#2E2A26') : '#3A352F'
+      });
+    }
+    return {
+      accent,
+      eps,
+      lines: [
+        { name: '非凡 · 高清', source: 'ffzy · m3u8', state: '健康', color: ok, latency: '182 ms', speed: '6.8 MB/s', eps: '18/18', ad: '已过滤 2 段', action: '当前线路', bg: '#1C1915' },
+        { name: '量子 · 1080P', source: 'lzzy · m3u8', state: '健康', color: ok, latency: '240 ms', speed: '4.1 MB/s', eps: '18/18', ad: '无广告', action: '切换', bg: 'transparent' },
+        { name: '红牛', source: 'hnzy · m3u8', state: '降级', color: warn, latency: '910 ms', speed: '820 KB/s', eps: '17/18', ad: '已过滤 1 段', action: '切换', bg: 'transparent' },
+        { name: '暴风', source: 'bfzy · m3u8', state: '不可用', color: bad, latency: '超时', speed: '—', eps: '18/18', ad: '—', action: '熔断中', bg: 'transparent' }
+      ],
+      related: [
+        { title: '长夜灯塔', meta: '2026 · 悬疑', tint: '#1F3340' },
+        { title: '旧城夜话', meta: '2025 · 年代', tint: '#402626' },
+        { title: '迟到的证人', meta: '2024 · 犯罪', tint: '#28283A' },
+        { title: '迷雾剧场', meta: '2026 · 悬疑', tint: '#2B3A2A' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

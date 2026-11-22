@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 后台 采集源与健康</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0A09}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0B0A09; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 14px; line-height: 1.55; display: flex; flex-wrap: wrap; align-items: stretch">
+
+  <nav aria-label="后台导航" style="flex: 1 1 220px; max-width: 100%; background: #131110; border-right: 1px solid #221F1C; padding: 20px 14px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box">
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; color: #F2EEE8; padding: 0 10px 18px">
+      <span style="width: 26px; height: 26px; border-radius: 6px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="12" height="12" viewBox="0 0 24 24" fill="#0E0D0C" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></span>
+      <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 18px">VodHub</span>
+      <span style="font-size: 11px; color: #8F877D; border: 1px solid #2E2A26; border-radius: 4px; padding: 0 5px">后台</span>
+    </a>
+    <sc-for list="{{nav}}" as="n" hint-placeholder-count="8">
+      <a href="{{n.href}}" style="height: 40px; padding: 0 12px; border-radius: 8px; display: flex; align-items: center; gap: 10px; color: {{n.fg}}; background: {{n.bg}}; font-weight: {{n.weight}}">
+        <span style="width: 6px; height: 6px; border-radius: 999px; background: {{n.dot}}"></span>{{n.label}}
+      </a>
+    </sc-for>
+  </nav>
+
+  <main style="flex: 999 1 640px; min-width: 0; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 20px; box-sizing: border-box">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+      <h1 style="margin: 0; font-size: 24px; font-weight: 700">采集源与健康</h1>
+      <span style="color: #8F877D">6 个源 · 健康分 = 可用率 40% + 速度 25% + 响应 15% + 新鲜度 10% + 用户失败率 10%</span>
+      <span style="flex: 1"></span>
+      <button style="height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid #2E2A26; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">导入源列表</button>
+      <button style="height: 38px; padding: 0 14px; border-radius: 8px; border: 0; background: {{accent}}; color: #0E0D0C; font: inherit; font-weight: 700; cursor: pointer">+ 添加采集源</button>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start">
+      <section aria-label="采集源列表" style="flex: 999 1 600px; min-width: 0; border-radius: 12px; background: #131110; border: 1px solid #221F1C; overflow-x: auto">
+        <table style="width: 100%; min-width: 760px; border-collapse: collapse">
+          <thead>
+            <tr style="text-align: left; color: #8F877D; font-size: 12px">
+              <th scope="col" style="padding: 12px 16px; font-weight: 500">名称</th>
+              <th scope="col" style="padding: 12px 8px; font-weight: 500">状态</th>
+              <th scope="col" style="padding: 12px 8px; font-weight: 500">健康分</th>
+              <th scope="col" style="padding: 12px 8px; font-weight: 500">接口延迟</th>
+              <th scope="col" style="padding: 12px 8px; font-weight: 500">分类绑定</th>
+              <th scope="col" style="padding: 12px 8px; font-weight: 500">权重</th>
+              <th scope="col" style="padding: 12px 16px 12px 8px; font-weight: 500">启用</th>
+            </tr>
+          </thead>
+          <tbody>
+            <sc-for list="{{sources}}" as="s" hint-placeholder-count="6">
+              <tr style="border-top: 1px solid #221F1C; background: {{s.rowBg}}">
+                <td style="padding: 12px 16px">
+                  <div style="display: flex; flex-direction: column">
+                    <a href="AdminSources.dc.html" style="color: #F2EEE8; font-weight: 700">{{s.name}}</a>
+                    <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8F877D">{{s.host}}</span>
+                  </div>
+                </td>
+                <td style="padding: 12px 8px"><span style="display: inline-flex; align-items: center; gap: 6px; color: {{s.color}}; white-space: nowrap"><span style="width: 8px; height: 8px; border-radius: 999px; background: {{s.color}}"></span>{{s.state}}</span></td>
+                <td style="padding: 12px 8px">
+                  <div style="display: flex; align-items: center; gap: 8px">
+                    <span style="width: 70px; height: 6px; border-radius: 3px; background: #2E2A26; position: relative"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{s.scorePct}}; border-radius: 3px; background: {{s.color}}"></span></span>
+                    <span style="font-family: 'JetBrains Mono', monospace">{{s.score}}</span>
+                  </div>
+                </td>
+                <td style="padding: 12px 8px; font-family: 'JetBrains Mono', monospace; color: #B5ADA3">{{s.latency}}</td>
+                <td style="padding: 12px 8px; color: {{s.mapColor}}">{{s.mapped}}</td>
+                <td style="padding: 12px 8px; font-family: 'JetBrains Mono', monospace">{{s.weight}}</td>
+                <td style="padding: 12px 16px 12px 8px">
+                  <button role="switch" aria-checked="{{s.on}}" aria-label="启用 {{s.name}}" style="width: 42px; height: 24px; border-radius: 999px; border: 0; padding: 3px; background: {{s.track}}; display: flex; justify-content: {{s.justify}}; cursor: pointer"><span style="width: 18px; height: 18px; border-radius: 999px; background: #F2EEE8"></span></button>
+                </td>
+              </tr>
+            </sc-for>
+          </tbody>
+        </table>
+      </section>
+
+      <aside aria-labelledby="h-bf" style="flex: 1 1 360px; min-width: 0; border-radius: 12px; background: #131110; border: 1px solid #3A2420; padding: 20px; display: flex; flex-direction: column; gap: 18px">
+        <div style="display: flex; align-items: flex-start; gap: 12px">
+          <div style="flex: 1; display: flex; flex-direction: column">
+            <h2 id="h-bf" style="margin: 0; font-size: 18px; font-weight: 700">暴风</h2>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #8F877D">https://[api-host]/api.php/provide/vod</span>
+          </div>
+          <button style="height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #2E2A26; background: transparent; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">编辑</button>
+        </div>
+
+        <div style="padding: 14px; border-radius: 10px; background: #1E1412; display: flex; flex-direction: column; gap: 8px">
+          <span style="font-weight: 700; color: #FF9C8C">熔断中（open）</span>
+          <span style="color: #D8D1C7; font-size: 13px">连续 9 次失败 · 冷却时长 40 分钟（第 3 次熔断，冷却加倍）· 6 分钟后进入半开探测</span>
+          <div style="display: flex; gap: 8px">
+            <button style="height: 34px; padding: 0 12px; border-radius: 8px; border: 0; background: #F2EEE8; color: #0E0D0C; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer">立即探测</button>
+            <button style="height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #4A443D; background: transparent; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">手动恢复</button>
+          </div>
+        </div>
+
+        <section aria-labelledby="h-layers" style="display: flex; flex-direction: column; gap: 8px">
+          <h3 id="h-layers" style="margin: 0; font-size: 14px; font-weight: 700">三层检测</h3>
+          <sc-for list="{{layers}}" as="l" hint-placeholder-count="3">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; background: #1A1816">
+              <span style="width: 8px; height: 8px; border-radius: 999px; background: {{l.color}}"></span>
+              <span style="flex: 0 0 64px; font-weight: 500">{{l.name}}</span>
+              <span style="flex: 1; color: #B5ADA3; font-size: 13px">{{l.detail}}</span>
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #8F877D">{{l.every}}</span>
+            </div>
+          </sc-for>
+        </section>
+
+        <section aria-labelledby="h-log" style="display: flex; flex-direction: column; gap: 6px">
+          <h3 id="h-log" style="margin: 0; font-size: 14px; font-weight: 700">最近检测记录</h3>
+          <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; background: #0B0A09; border: 1px solid #221F1C; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; overflow-x: auto">
+            <sc-for list="{{log}}" as="g" hint-placeholder-count="5">
+              <span style="white-space: nowrap; color: {{g.color}}">{{g.text}}</span>
+            </sc-for>
+          </div>
+        </section>
+
+        <section aria-labelledby="h-cfg" style="display: flex; flex-direction: column; gap: 10px">
+          <h3 id="h-cfg" style="margin: 0; font-size: 14px; font-weight: 700">采集配置</h3>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+            <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F877D">增量频率
+              <select style="height: 38px; border-radius: 8px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font: inherit; padding: 0 8px"><option>每 10 分钟</option></select>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F877D">限速
+              <input type="text" value="2 次/秒" style="height: 38px; box-sizing: border-box; border-radius: 8px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font: inherit; padding: 0 10px">
+            </label>
+          </div>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F877D">备用域名（每行一个，主域名失败时依次尝试）
+            <textarea rows="2" style="border-radius: 8px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 8px 10px; resize: vertical">https://[backup-host-1]
+https://[backup-host-2]</textarea>
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F877D">请求头（Referer / UA）
+            <input type="text" value="Referer: [按需填写]" style="height: 38px; box-sizing: border-box; border-radius: 8px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 0 10px">
+          </label>
+          <a href="AdminSources.dc.html" style="font-size: 13px">分类绑定（11 / 15）→</a>
+        </section>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const G = '#4FC08D', Y = '#F3D35C', R = '#E8705F';
+    const navItem = (label, href, active) => ({ label, href, fg: active ? '#F2EEE8' : '#B5ADA3', bg: active ? '#221E1A' : 'transparent', weight: active ? '700' : '400', dot: active ? accent : '#3A352F' });
+    const src = (name, host, state, color, score, latency, mapped, full, weight, on, sel) => ({
+      name, host, state, color, score, latency, mapped, weight,
+      scorePct: score + '%', mapColor: full ? '#B5ADA3' : Y,
+      on: on ? 'true' : 'false', track: on ? accent : '#3A352F', justify: on ? 'flex-end' : 'flex-start',
+      rowBg: sel ? '#1C1613' : 'transparent'
+    });
+    return {
+      accent,
+      nav: [
+        navItem('仪表盘', 'AdminDashboard.dc.html', false),
+        navItem('采集源与健康', 'AdminSources.dc.html', true),
+        navItem('采集任务', 'AdminDashboard.dc.html', false),
+        navItem('影片管理', 'AdminVideos.dc.html', false),
+        navItem('去广告规则', 'AdminAdRules.dc.html', false),
+        navItem('用户与邀请码', 'AdminDashboard.dc.html', false),
+        navItem('通知渠道', 'AdminDashboard.dc.html', false),
+        navItem('系统与备份', 'AdminDashboard.dc.html', false)
+      ],
+      sources: [
+        src('非凡', 'ffzy · JSON', '健康', G, 94, '182 ms', '15 / 15', true, 100, true),
+        src('量子', 'lzzy · JSON', '健康', G, 88, '240 ms', '14 / 14', true, 90, true),
+        src('索尼', 'snzy · JSON', '健康', G, 81, '310 ms', '12 / 12', true, 70, true),
+        src('光速', 'gszy · XML', '健康', G, 76, '420 ms', '10 / 10', true, 60, true),
+        src('红牛', 'hnzy · JSON', '降级', Y, 58, '910 ms', '9 / 12', false, 50, true),
+        src('暴风', 'bfzy · JSON', '熔断', R, 21, '超时', '11 / 15', false, 40, true, true)
+      ],
+      layers: [
+        { name: '接口层', detail: 'ac=list 超时（>8s），主域名与备用域名均失败', color: R, every: '5 min' },
+        { name: '播放层', detail: '抽样 3 集：m3u8 可达 0/3', color: R, every: '30 min' },
+        { name: '用户层', detail: '10 分钟内 4 次播放失败上报', color: R, every: '实时' }
+      ],
+      log: [
+        { text: '21:30:02  API   timeout 8000ms  /api.php/provide/vod?ac=list', color: '#FF9C8C' },
+        { text: '21:30:10  API   backup-1 ECONNRESET', color: '#FF9C8C' },
+        { text: '21:25:01  API   timeout 8000ms', color: '#FF9C8C' },
+        { text: '21:03:44  PLAY  ep#1882 m3u8 403 Forbidden', color: '#FF9C8C' },
+        { text: '20:58:12  API   200  1412ms  list=20', color: '#F3D35C' },
+        { text: '20:30:05  PLAY  3/3 ok  avg 2.1MB/s', color: '#8FD9B4' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

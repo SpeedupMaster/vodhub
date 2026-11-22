@@ -1,0 +1,320 @@
+import { normalizeTitle, parsePlayData, stripVersionSuffix } from '@vodhub/shared';
+import { and, eq, sql } from 'drizzle-orm';
+import { pinyin } from 'pinyin-pro';
+import type { Db } from '../db/client.ts';
+import { categories, collectRuns, episodes, playLines, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
+import { AppleCmsClient, type CmsVod, type FetchLike } from './applecms.ts';
+import { guessCategory } from './category-guess.ts';
+
+export type CollectMode = 'full' | 'incremental';
+type ItemResult = 'added' | 'updated' | 'unchanged' | 'skipped';
+
+export interface CollectOptions {
+  /** 增量采集回溯的小时数 */
+  hours?: number;
+  /** 最多采集多少页（调试 / 测试用） */
+  maxPages?: number;
+}
+
+export interface Logger {
+  info(obj: unknown, msg?: string): void;
+  warn(obj: unknown, msg?: string): void;
+  error(obj: unknown, msg?: string): void;
+}
+
+export class SourceBusyError extends Error {
+  constructor() {
+    super('该采集源正在采集中');
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export function titlePinyin(title: string) {
+  const plain = stripVersionSuffix(title).replace(/[\s\p{P}\p{S}]/gu, '');
+  const full = pinyin(plain, { toneType: 'none', type: 'array', nonZh: 'consecutive' }).join('').toLowerCase();
+  const initials = pinyin(plain, { pattern: 'first', toneType: 'none', type: 'array', nonZh: 'consecutive' }).join('').toLowerCase();
+  return { full, initials };
+}
+
+function inferFinished(vod: CmsVod): boolean {
+  if (vod.isEnd != null) return vod.isEnd;
+  return /完结|全\s*\d+\s*[集话期]|已完|大结局/.test(vod.remarks ?? '');
+}
+
+export class Collector {
+  private readonly running = new Set<number>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly log: Logger,
+    private readonly fetchImpl?: FetchLike,
+  ) {}
+
+  isRunning(sourceId: number) {
+    return this.running.has(sourceId);
+  }
+
+  clientFor(source: typeof sources.$inferSelect) {
+    return new AppleCmsClient({ apiUrl: source.apiUrl, format: source.format, headers: source.headers, fetch: this.fetchImpl });
+  }
+
+  private async getSource(sourceId: number) {
+    const [source] = await this.db.select().from(sources).where(eq(sources.id, sourceId));
+    if (!source) throw new Error(`采集源 ${sourceId} 不存在`);
+    return source;
+  }
+
+  /** 拉取资源站分类；已有的绑定保持不变，新出现的分类按名称猜一个默认绑定 */
+  async refreshCategories(sourceId: number) {
+    const source = await this.getSource(sourceId);
+    const remote = await this.clientFor(source).categories();
+    const locals = await this.db.select().from(categories);
+    const bySlug = new Map(locals.map((c) => [c.slug, c.id]));
+    for (const c of remote) {
+      const guess = guessCategory(c.name);
+      await this.db
+        .insert(sourceCategories)
+        .values({
+          sourceId,
+          remoteTypeId: c.id,
+          remoteName: c.name,
+          remoteParentId: c.parentId,
+          categoryId: guess ? (bySlug.get(guess) ?? null) : null,
+        })
+        .onConflictDoUpdate({
+          target: [sourceCategories.sourceId, sourceCategories.remoteTypeId],
+          set: { remoteName: c.name, remoteParentId: c.parentId },
+        });
+    }
+    return remote.length;
+  }
+
+  /** 开始采集，返回 runId；采集在后台进行 */
+  start(sourceId: number, mode: CollectMode, opts: CollectOptions = {}): Promise<number> {
+    if (this.running.has(sourceId)) return Promise.reject(new SourceBusyError());
+    this.running.add(sourceId);
+    return this.db
+      .insert(collectRuns)
+      .values({ sourceId, mode })
+      .returning({ id: collectRuns.id })
+      .then(([row]) => {
+        const runId = row!.id;
+        void this.execute(runId, sourceId, mode, opts).finally(() => this.running.delete(sourceId));
+        return runId;
+      })
+      .catch((err) => {
+        this.running.delete(sourceId);
+        throw err;
+      });
+  }
+
+  /** 采集并等待完成（定时任务和测试用） */
+  async run(sourceId: number, mode: CollectMode, opts: CollectOptions = {}) {
+    if (this.running.has(sourceId)) throw new SourceBusyError();
+    this.running.add(sourceId);
+    try {
+      const [row] = await this.db.insert(collectRuns).values({ sourceId, mode }).returning({ id: collectRuns.id });
+      await this.execute(row!.id, sourceId, mode, opts);
+      const [run] = await this.db.select().from(collectRuns).where(eq(collectRuns.id, row!.id));
+      return run!;
+    } finally {
+      this.running.delete(sourceId);
+    }
+  }
+
+  private async execute(runId: number, sourceId: number, mode: CollectMode, opts: CollectOptions) {
+    const stats = { pages: 0, added: 0, updated: 0, unchanged: 0, skipped: 0 };
+    const flush = (extra: Partial<typeof collectRuns.$inferInsert> = {}) =>
+      this.db.update(collectRuns).set({ ...stats, ...extra }).where(eq(collectRuns.id, runId));
+
+    try {
+      let source = await this.getSource(sourceId);
+      const [{ n }] = (await this.db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(sourceCategories)
+        .where(eq(sourceCategories.sourceId, sourceId))) as [{ n: number }];
+      if (n === 0) await this.refreshCategories(sourceId);
+
+      const mapping = new Map<number, number>();
+      for (const row of await this.db.select().from(sourceCategories).where(eq(sourceCategories.sourceId, sourceId))) {
+        if (row.categoryId != null) mapping.set(row.remoteTypeId, row.categoryId);
+      }
+      if (mapping.size === 0) throw new Error('该源没有任何分类绑定到本站分类，请先在后台绑定分类');
+
+      const client = this.clientFor(source);
+      const hours = mode === 'incremental' ? (opts.hours ?? 24) : undefined;
+      let pg = mode === 'full' ? (source.fullCursorPage ?? 1) : 1;
+
+      for (;;) {
+        const page = await client.page({ pg, hours });
+        stats.pages++;
+        for (const vod of page.list) {
+          const categoryId = mapping.get(vod.remoteTypeId);
+          if (categoryId == null) {
+            stats.skipped++;
+            continue;
+          }
+          try {
+            stats[await this.upsertVod(source, vod, categoryId)]++;
+          } catch (err) {
+            stats.skipped++;
+            this.log.warn({ err, sourceId, remoteId: vod.remoteId }, '单条影片入库失败，已跳过');
+          }
+        }
+        const done = pg >= page.pageCount || page.list.length === 0 || (opts.maxPages != null && stats.pages >= opts.maxPages);
+        if (mode === 'full') {
+          await this.db.update(sources).set({ fullCursorPage: done ? null : pg + 1 }).where(eq(sources.id, sourceId));
+        }
+        await flush();
+        if (done) break;
+        pg++;
+        await sleep(source.requestIntervalMs);
+      }
+
+      await this.db.update(sources).set({ lastCollectedAt: new Date() }).where(eq(sources.id, sourceId));
+      await flush({ status: 'ok', finishedAt: new Date() });
+      this.log.info({ sourceId, mode, ...stats }, '采集完成');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await flush({ status: 'error', error: message, finishedAt: new Date() });
+      this.log.error({ sourceId, mode, err: message }, '采集失败');
+    }
+  }
+
+  /** 把一条资源站影片写入库：找到或创建“同一部剧”，替换该源的线路和选集 */
+  async upsertVod(source: typeof sources.$inferSelect, vod: CmsVod, categoryId: number): Promise<ItemResult> {
+    const lines = parsePlayData(vod.playFrom, vod.playUrl).filter((l) => l.isHls);
+    if (lines.length === 0) return 'skipped';
+
+    return this.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(videoSources)
+        .where(and(eq(videoSources.sourceId, source.id), eq(videoSources.remoteVodId, vod.remoteId)));
+
+      if (existing && vod.updatedAt && existing.remoteUpdatedAt && existing.remoteUpdatedAt.getTime() === vod.updatedAt.getTime()) {
+        return 'unchanged';
+      }
+
+      let videoId: number;
+      let createdVideo = false;
+      let videoSourceId: number;
+      const vsValues = {
+        remoteTitle: vod.title,
+        remoteTypeId: vod.remoteTypeId,
+        remoteUpdatedAt: vod.updatedAt,
+        remarks: vod.remarks,
+        syncedAt: new Date(),
+      };
+
+      if (existing) {
+        videoId = existing.videoId;
+        videoSourceId = existing.id;
+        await tx.update(videoSources).set(vsValues).where(eq(videoSources.id, existing.id));
+      } else {
+        const match = await this.findSameVideo(tx as unknown as Db, vod, categoryId);
+        if (match) {
+          videoId = match;
+        } else {
+          const py = titlePinyin(vod.title);
+          const [row] = await tx
+            .insert(videos)
+            .values({
+              title: stripVersionSuffix(vod.title),
+              titleNorm: normalizeTitle(vod.title),
+              titlePinyin: py.full,
+              titleInitials: py.initials,
+              aliases: vod.aliases,
+              year: vod.year,
+              area: vod.area,
+              lang: vod.lang,
+              categoryId,
+              genres: vod.genres,
+              director: vod.director,
+              actors: vod.actors,
+              description: vod.description,
+              poster: vod.poster,
+              doubanId: vod.doubanId,
+            })
+            .returning({ id: videos.id });
+          videoId = row!.id;
+          createdVideo = true;
+        }
+        const [vs] = await tx
+          .insert(videoSources)
+          .values({ videoId, sourceId: source.id, remoteVodId: vod.remoteId, ...vsValues })
+          .returning({ id: videoSources.id });
+        videoSourceId = vs!.id;
+      }
+
+      // 用最新数据替换这个源的线路和选集
+      await tx.delete(playLines).where(eq(playLines.videoSourceId, videoSourceId));
+      for (const [i, line] of lines.entries()) {
+        const [pl] = await tx
+          .insert(playLines)
+          .values({ videoSourceId, name: line.name, sort: i })
+          .onConflictDoNothing()
+          .returning({ id: playLines.id });
+        if (!pl) continue; // 同名线路重复，保留第一条
+        await tx.insert(episodes).values(line.episodes.map((e) => ({ lineId: pl.id, sort: e.sort, label: e.label, epNo: e.epNo, url: e.url })));
+      }
+
+      await this.refreshAggregate(tx as unknown as Db, videoId, vod);
+      return createdVideo ? 'added' : 'updated';
+    });
+  }
+
+  /**
+   * 判断是不是已经有的同一部剧：同分类、规范化片名相同，且年份相同 / 相差 1 年 / 有一方缺年份。
+   * 更复杂的模糊匹配（相似度、导演主演交集、待确认队列）在 M2 的“影片合并”里做。
+   */
+  private async findSameVideo(db: Db, vod: CmsVod, categoryId: number): Promise<number | null> {
+    const norm = normalizeTitle(vod.title);
+    if (!norm) return null;
+    const rows = await db
+      .select({ id: videos.id, year: videos.year })
+      .from(videos)
+      .where(and(eq(videos.titleNorm, norm), eq(videos.categoryId, categoryId)));
+    if (rows.length === 0) return null;
+    const exact = rows.find((r) => r.year != null && r.year === vod.year);
+    if (exact) return exact.id;
+    const near = rows.find((r) => r.year == null || vod.year == null || Math.abs(r.year - vod.year) <= 1);
+    return near?.id ?? null;
+  }
+
+  /** 重新计算这部剧的最新集数等汇总字段；最新集数变大时刷新 updatedAt（“有更新”） */
+  private async refreshAggregate(db: Db, videoId: number, vod: CmsVod) {
+    const [agg] = (await db
+      .select({ latest: sql<number | null>`max(coalesce(${episodes.epNo}, ${episodes.sort} + 1))::int` })
+      .from(episodes)
+      .innerJoin(playLines, eq(playLines.id, episodes.lineId))
+      .innerJoin(videoSources, eq(videoSources.id, playLines.videoSourceId))
+      .where(eq(videoSources.videoId, videoId))) as [{ latest: number | null }];
+    const [cur] = await db.select().from(videos).where(eq(videos.id, videoId));
+    if (!cur) return;
+
+    const latest = agg.latest ?? null;
+    const grew = latest != null && (cur.latestEp == null || latest > cur.latestEp);
+    await db
+      .update(videos)
+      .set({
+        latestEp: latest,
+        remarks: vod.remarks ?? cur.remarks,
+        isFinished: inferFinished(vod) || cur.isFinished,
+        totalEps: vod.totalEps ?? cur.totalEps,
+        // 只补空缺，不覆盖已有元数据（M5 会接入 TMDB 统一补全）
+        poster: cur.poster ?? vod.poster,
+        description: cur.description ?? vod.description,
+        director: cur.director ?? vod.director,
+        actors: cur.actors ?? vod.actors,
+        year: cur.year ?? vod.year,
+        area: cur.area ?? vod.area,
+        lang: cur.lang ?? vod.lang,
+        genres: cur.genres ?? vod.genres,
+        doubanId: cur.doubanId ?? vod.doubanId,
+        ...(grew ? { updatedAt: new Date() } : {}),
+      })
+      .where(eq(videos.id, videoId));
+  }
+}

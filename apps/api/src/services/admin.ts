@@ -1,0 +1,148 @@
+import { parsePlayData, type CollectRun, type SourceCategory, type SourceSummary, type SourceTestResult } from '@vodhub/shared';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import type { Collector } from '../collector/collector.ts';
+import type { Db } from '../db/client.ts';
+import { collectRuns, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
+
+export interface SourceInput {
+  name: string;
+  apiUrl: string;
+  format: 'json' | 'xml';
+  enabled: boolean;
+  weight: number;
+  requestIntervalMs: number;
+  headers: Record<string, string>;
+  adFilter: boolean;
+}
+
+export class AdminService {
+  constructor(
+    private readonly db: Db,
+    private readonly collector: Collector,
+  ) {}
+
+  async listSources(): Promise<SourceSummary[]> {
+    const rows = await this.db
+      .select({
+        s: sources,
+        categoriesTotal: sql<number>`(select count(*)::int from ${sourceCategories} sc where sc.source_id = "sources"."id")`,
+        categoriesMapped: sql<number>`(select count(*)::int from ${sourceCategories} sc where sc.source_id = "sources"."id" and sc.category_id is not null)`,
+        videoCount: sql<number>`(select count(*)::int from ${videoSources} vs where vs.source_id = "sources"."id")`,
+      })
+      .from(sources)
+      .orderBy(desc(sources.weight), sources.id);
+    return rows.map(({ s, ...counts }) => ({
+      id: s.id,
+      name: s.name,
+      apiUrl: s.apiUrl,
+      format: s.format,
+      enabled: s.enabled,
+      weight: s.weight,
+      requestIntervalMs: s.requestIntervalMs,
+      headers: s.headers,
+      adFilter: s.adFilter,
+      lastCollectedAt: s.lastCollectedAt?.toISOString() ?? null,
+      ...counts,
+      running: this.collector.isRunning(s.id),
+    }));
+  }
+
+  async createSource(input: SourceInput) {
+    const [row] = await this.db.insert(sources).values(input).returning({ id: sources.id });
+    return row!.id;
+  }
+
+  async updateSource(id: number, input: Partial<SourceInput>) {
+    const res = await this.db.update(sources).set(input).where(eq(sources.id, id)).returning({ id: sources.id });
+    return res.length > 0;
+  }
+
+  /** 删除源，并清理因此再没有任何片源的影片 */
+  async deleteSource(id: number) {
+    if (this.collector.isRunning(id)) throw new Error('该源正在采集中，请稍后再删除');
+    const affected = await this.db.selectDistinct({ videoId: videoSources.videoId }).from(videoSources).where(eq(videoSources.sourceId, id));
+    await this.db.delete(sources).where(eq(sources.id, id));
+    if (affected.length > 0) {
+      await this.db.delete(videos).where(
+        and(
+          inArray(
+            videos.id,
+            affected.map((a) => a.videoId),
+          ),
+          sql`not exists (select 1 from ${videoSources} vs where vs.video_id = ${videos.id})`,
+        ),
+      );
+    }
+  }
+
+  async testSource(id: number): Promise<SourceTestResult> {
+    const [source] = await this.db.select().from(sources).where(eq(sources.id, id));
+    if (!source) throw new Error('采集源不存在');
+    const client = this.collector.clientFor(source);
+    const started = Date.now();
+    try {
+      const [cats, page] = await Promise.all([client.categories(), client.page({ pg: 1 })]);
+      return {
+        ok: true,
+        latencyMs: Date.now() - started,
+        categories: cats.length,
+        total: page.total,
+        pageCount: page.pageCount,
+        sample: page.list.slice(0, 5).map((v) => {
+          const lines = parsePlayData(v.playFrom, v.playUrl);
+          return { title: v.title, lines: lines.length, hlsLines: lines.filter((l) => l.isHls).length };
+        }),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        categories: 0,
+        total: 0,
+        pageCount: 0,
+        sample: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async sourceCategories(id: number): Promise<SourceCategory[]> {
+    return this.db
+      .select({
+        remoteTypeId: sourceCategories.remoteTypeId,
+        remoteName: sourceCategories.remoteName,
+        remoteParentId: sourceCategories.remoteParentId,
+        categoryId: sourceCategories.categoryId,
+      })
+      .from(sourceCategories)
+      .where(eq(sourceCategories.sourceId, id))
+      .orderBy(sourceCategories.remoteTypeId);
+  }
+
+  async setSourceCategories(id: number, items: { remoteTypeId: number; categoryId: number | null }[]) {
+    await this.db.transaction(async (tx) => {
+      for (const it of items) {
+        await tx
+          .update(sourceCategories)
+          .set({ categoryId: it.categoryId })
+          .where(and(eq(sourceCategories.sourceId, id), eq(sourceCategories.remoteTypeId, it.remoteTypeId)));
+      }
+    });
+  }
+
+  async runs(limit: number, sourceId?: number): Promise<CollectRun[]> {
+    const rows = await this.db
+      .select({ r: collectRuns, sourceName: sources.name })
+      .from(collectRuns)
+      .innerJoin(sources, eq(sources.id, collectRuns.sourceId))
+      .where(sourceId ? eq(collectRuns.sourceId, sourceId) : undefined)
+      .orderBy(desc(collectRuns.startedAt), desc(collectRuns.id))
+      .limit(limit);
+    return rows.map(({ r, sourceName }) => ({
+      ...r,
+      sourceName,
+      startedAt: r.startedAt.toISOString(),
+      finishedAt: r.finishedAt?.toISOString() ?? null,
+    }));
+  }
+}

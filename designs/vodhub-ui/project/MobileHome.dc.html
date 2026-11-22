@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 手机首页</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', system-ui, sans-serif; font-size: 15px; line-height: 1.55; display: flex; flex-direction: column">
+
+  <header style="position: sticky; top: 0; z-index: 3; background: rgba(14,13,12,0.94); padding: 12px 16px; display: flex; align-items: center; gap: 12px">
+    <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 20px">VodHub</span>
+    <a href="Search.dc.html" style="flex: 1; height: 40px; border-radius: 999px; background: #1A1816; border: 1px solid #2E2A26; color: #8F877D; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 14px">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>搜索片名 / 拼音
+    </a>
+    <a href="MobileFollowing.dc.html" aria-label="通知，3 条未读" style="position: relative; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: #F2EEE8">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+      <span style="position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border-radius: 999px; background: {{accent}}"></span>
+    </a>
+  </header>
+
+  <main style="flex: 1; padding: 8px 16px 24px; display: flex; flex-direction: column; gap: 26px">
+    <a href="MobilePlayer.dc.html" style="display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: #171513; border: 1px solid #2E2A26; color: #F2EEE8">
+      <div style="aspect-ratio: 16 / 9; background: #2A2019; position: relative">
+        <span style="position: absolute; left: 12px; top: 10px; font-size: 12px; font-weight: 700; color: {{accent}}; letter-spacing: 1px">继续观看</span>
+        <span style="position: absolute; right: 12px; bottom: 12px; width: 48px; height: 48px; border-radius: 999px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="#0E0D0C" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></span>
+        <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,0.5)"><div style="width: 51%; height: 100%; background: {{accent}}"></div></div>
+      </div>
+      <div style="padding: 12px 14px; display: flex; flex-direction: column">
+        <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 20px">雾港来信</span>
+        <span style="font-size: 13px; color: #B5ADA3">第 12 集 · 23:14 / 45:02 · 新增 2 集</span>
+      </div>
+    </a>
+
+    <section aria-labelledby="mh-upd" style="display: flex; flex-direction: column; gap: 12px">
+      <div style="display: flex; justify-content: space-between; align-items: baseline">
+        <h2 id="mh-upd" style="margin: 0; font-family: 'Noto Serif SC', serif; font-size: 19px; font-weight: 600">追剧有更新</h2>
+        <a href="MobileFollowing.dc.html" style="font-size: 13px">全部</a>
+      </div>
+      <div style="display: flex; gap: 12px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 4px">
+        <sc-for list="{{updates}}" as="u" hint-placeholder-count="4">
+          <a href="MobilePlayer.dc.html" style="flex: 0 0 116px; display: flex; flex-direction: column; gap: 6px; color: #F2EEE8">
+            <span style="aspect-ratio: 2 / 3; border-radius: 8px; background: {{u.tint}}; position: relative">
+              <span style="position: absolute; top: 6px; left: 6px; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 4px; background: {{accent}}; color: #0E0D0C">新 {{u.fresh}} 集</span>
+            </span>
+            <span style="font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{u.title}}</span>
+          </a>
+        </sc-for>
+      </div>
+    </section>
+
+    <section aria-labelledby="mh-new" style="display: flex; flex-direction: column; gap: 12px">
+      <h2 id="mh-new" style="margin: 0; font-family: 'Noto Serif SC', serif; font-size: 19px; font-weight: 600">最近更新</h2>
+      <div style="display: flex; gap: 8px; overflow-x: auto">
+        <button aria-pressed="true" style="flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 999px; border: 0; background: #F2EEE8; color: #0E0D0C; font: inherit; font-size: 14px; font-weight: 700">电视剧</button>
+        <button aria-pressed="false" style="flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid #2E2A26; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px">电影</button>
+        <button aria-pressed="false" style="flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid #2E2A26; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px">综艺</button>
+        <button aria-pressed="false" style="flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid #2E2A26; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px">动漫</button>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px">
+        <sc-for list="{{latest}}" as="l" hint-placeholder-count="9">
+          <a href="Detail.dc.html" style="display: flex; flex-direction: column; gap: 6px; color: #F2EEE8">
+            <span style="aspect-ratio: 2 / 3; border-radius: 8px; background: {{l.tint}}; position: relative">
+              <span style="position: absolute; right: 5px; bottom: 5px; font-size: 11px; padding: 0 5px; border-radius: 4px; background: rgba(14,13,12,0.85)">{{l.badge}}</span>
+            </span>
+            <span style="font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{l.title}}</span>
+          </a>
+        </sc-for>
+      </div>
+    </section>
+  </main>
+
+  <nav aria-label="底部导航" style="position: sticky; bottom: 0; background: rgba(19,17,16,0.97); border-top: 1px solid #2E2A26; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 4px 0 10px">
+    <a href="MobileHome.dc.html" aria-current="page" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: {{accent}}; font-size: 11px; font-weight: 700">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>首页</a>
+    <a href="Browse.dc.html" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #B5ADA3; font-size: 11px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>分类</a>
+    <a href="MobileFollowing.dc.html" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #B5ADA3; font-size: 11px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>追剧</a>
+    <a href="Settings.dc.html" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #B5ADA3; font-size: 11px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>我的</a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const tints = ['#3B2A20', '#1F3340', '#33243D', '#2B3A2A', '#402626', '#23303F', '#3D3420', '#28283A'];
+    return {
+      accent: this.props.accent ?? '#F3A73C',
+      updates: [['山海旧事', 3], ['深蓝回声', 2], ['长夜灯塔', 1], ['白昼航线', 1]].map((u, i) => ({ title: u[0], fresh: u[1], tint: tints[(i + 3) % 8] })),
+      latest: ['雾港来信', '长夜灯塔', '第七站台', '山海旧事', '深蓝回声', '逆光少年', '旧城夜话', '归途有灯', '半山听雨'].map((t, i) => ({ title: t, tint: tints[i % 8], badge: i % 3 === 2 ? '完结' : '更新' + (8 + i) })),
+    };
+  }
+}
+</script>
+</body>
+</html>

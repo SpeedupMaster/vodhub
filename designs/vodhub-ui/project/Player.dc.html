@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 播放页</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#080707}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #080707; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6">
+
+  <header style="border-bottom: 1px solid #1F1C19">
+    <div style="max-width: 1400px; margin: 0 auto; padding: 12px 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 18px">
+      <a href="Detail.dc.html" aria-label="返回详情" style="width: 44px; height: 44px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: #F2EEE8; border: 1px solid #2E2A26"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></a>
+      <div style="display: flex; flex-direction: column; line-height: 1.3">
+        <h1 style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 22px">雾港来信</h1>
+        <span style="font-size: 13px; color: #B5ADA3">第 12 集 · {{currentLineName}}</span>
+      </div>
+      <a href="Main.dc.html" style="margin-left: auto; display: flex; align-items: center; gap: 8px; color: #B5ADA3; font-size: 14px">
+        <span style="width: 22px; height: 22px; border-radius: 5px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="11" height="11" viewBox="0 0 24 24" fill="#0E0D0C" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></span>VodHub
+      </a>
+    </div>
+  </header>
+
+  <main style="max-width: 1400px; margin: 0 auto; padding: 24px 28px 56px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+
+    <div style="flex: 999 1 720px; min-width: 0; display: flex; flex-direction: column; gap: 18px">
+      <section aria-label="播放器" style="position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; border: 1px solid #1F1C19">
+        <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #4A443D; font-size: 13px; letter-spacing: 3px">视频画面 · VIDEO</div>
+
+        <sc-if value="{{showToast}}" hint-placeholder-val="{{ true }}">
+          <div role="status" style="position: absolute; top: 18px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 36px); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 10px 10px 16px; border-radius: 12px; background: rgba(23,21,19,0.94); border: 1px solid #3A352F; font-size: 14px">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{accent}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            <span><b>暴风</b> 首帧加载超时（10 秒），已自动切换到 <b>{{currentLineName}}</b>，从 23:14 续播</span>
+            <span style="display: flex; gap: 6px">
+              <button onClick="{{lockLine}}" style="height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #4A443D; background: transparent; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">锁定此线路</button>
+              <button onClick="{{dismissToast}}" aria-label="关闭提示" style="width: 34px; height: 34px; border-radius: 8px; border: 0; background: transparent; color: #B5ADA3; cursor: pointer; font-size: 18px">×</button>
+            </span>
+          </div>
+        </sc-if>
+
+        <div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 20px 14px; background: linear-gradient(transparent, rgba(0,0,0,0.85)); display: flex; flex-direction: column; gap: 10px">
+          <div style="position: relative; height: 18px; display: flex; align-items: center">
+            <div style="position: absolute; left: 0; right: 0; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.18)"></div>
+            <div style="position: absolute; left: 0; width: 64%; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.32)"></div>
+            <div style="position: absolute; left: 0; width: 51%; height: 4px; border-radius: 2px; background: {{accent}}"></div>
+            <div style="position: absolute; left: 3.3%; width: 2px; height: 10px; background: #F2EEE8" title="片头结束 01:30"></div>
+            <div style="position: absolute; left: 95.5%; width: 2px; height: 10px; background: #F2EEE8" title="片尾开始 43:00"></div>
+            <sc-if value="{{adOn}}" hint-placeholder-val="{{ true }}">
+              <div style="position: absolute; left: 30%; width: 6px; height: 10px; border-radius: 2px; background: #7C9CFF" title="此处已移除广告 18 秒"></div>
+              <div style="position: absolute; left: 72%; width: 6px; height: 10px; border-radius: 2px; background: #7C9CFF" title="此处已移除广告 16 秒"></div>
+            </sc-if>
+            <div style="position: absolute; left: calc(51% - 7px); width: 14px; height: 14px; border-radius: 999px; background: #F2EEE8"></div>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px">
+            <button aria-label="暂停" style="width: 44px; height: 44px; border: 0; background: transparent; color: #F2EEE8; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg></button>
+            <a href="Player.dc.html" aria-label="下一集" style="width: 44px; height: 44px; color: #F2EEE8; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 4l11 8-11 8z"/><rect x="17" y="4" width="2.5" height="16" rx="1"/></svg></a>
+            <button aria-label="音量" style="width: 44px; height: 44px; border: 0; background: transparent; color: #F2EEE8; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg></button>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #D8D1C7">23:14 / 45:02</span>
+            <span style="flex: 1"></span>
+            <sc-if value="{{adOn}}" hint-placeholder-val="{{ true }}">
+              <span style="font-size: 12px; color: #B8C6FF; padding: 2px 8px; border-radius: 4px; background: rgba(124,156,255,0.16)">已去除 2 段广告 · 34 秒</span>
+            </sc-if>
+            <button style="height: 44px; padding: 0 10px; border: 0; background: transparent; color: #F2EEE8; font: inherit; font-size: 14px; cursor: pointer">1.0×</button>
+            <button style="height: 44px; padding: 0 10px; border: 0; background: transparent; color: #F2EEE8; font: inherit; font-size: 14px; cursor: pointer">1080P</button>
+            <button aria-label="画中画" style="width: 44px; height: 44px; border: 0; background: transparent; color: #F2EEE8; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor"/></svg></button>
+            <button aria-label="投屏" style="width: 44px; height: 44px; border: 0; background: transparent; color: #F2EEE8; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M2 12a8 8 0 0 1 8 8M2 16a4 4 0 0 1 4 4"/><circle cx="2.5" cy="19.5" r="0.5" fill="currentColor"/></svg></button>
+            <button aria-label="全屏" style="width: 44px; height: 44px; border: 0; background: transparent; color: #F2EEE8; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          </div>
+        </div>
+      </section>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+        <a href="Player.dc.html" style="height: 44px; padding: 0 18px; border-radius: 999px; background: #1A1816; border: 1px solid #2E2A26; color: #F2EEE8; display: inline-flex; align-items: center; font-size: 14px">‹ 第 11 集</a>
+        <a href="Player.dc.html" style="height: 44px; padding: 0 18px; border-radius: 999px; background: #1A1816; border: 1px solid #2E2A26; color: #F2EEE8; display: inline-flex; align-items: center; font-size: 14px">第 13 集 ›</a>
+        <span style="flex: 1"></span>
+        <button style="height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid #2E2A26; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px; cursor: pointer">播放有问题？反馈</button>
+      </div>
+
+      <section aria-labelledby="h-pe" style="display: flex; flex-direction: column; gap: 12px">
+        <h2 id="h-pe" style="margin: 0; font-size: 16px; font-weight: 700">选集 <span style="font-weight: 400; color: #8F877D; font-size: 13px">更新至 18 集 / 共 36 集</span></h2>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 8px">
+          <sc-for list="{{eps}}" as="e" hint-placeholder-count="18">
+            <a href="Player.dc.html" aria-label="第 {{e.n}} 集" style="height: 44px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-family: 'JetBrains Mono', monospace; font-size: 14px; background: {{e.bg}}; color: {{e.fg}}">{{e.label}}</a>
+          </sc-for>
+        </div>
+      </section>
+    </div>
+
+    <aside style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 18px">
+      <section aria-labelledby="h-pl" style="padding: 18px; border-radius: 14px; background: #131110; border: 1px solid #1F1C19; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; justify-content: space-between">
+          <h2 id="h-pl" style="margin: 0; font-size: 16px; font-weight: 700">线路</h2>
+          <span style="font-size: 12px; color: #8F877D">{{lockHint}}</span>
+        </div>
+        <sc-for list="{{lines}}" as="l" hint-placeholder-count="4">
+          <button onClick="{{l.pick}}" aria-pressed="{{l.pressed}}" disabled="{{l.disabled}}" style="min-height: 56px; padding: 8px 14px; border-radius: 10px; border: 1px solid {{l.border}}; background: {{l.bg}}; color: #F2EEE8; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 12px; opacity: {{l.opacity}}">
+            <span style="width: 8px; height: 8px; border-radius: 999px; background: {{l.color}}; flex: 0 0 8px"></span>
+            <span style="flex: 1; display: flex; flex-direction: column; line-height: 1.35">
+              <span style="font-weight: 700; font-size: 14px">{{l.name}}</span>
+              <span style="font-size: 12px; color: #8F877D">{{l.sub}}</span>
+            </span>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B5ADA3">{{l.speed}}</span>
+          </button>
+        </sc-for>
+      </section>
+
+      <section aria-labelledby="h-ps" style="padding: 18px; border-radius: 14px; background: #131110; border: 1px solid #1F1C19; display: flex; flex-direction: column; gap: 4px">
+        <h2 id="h-ps" style="margin: 0 0 6px; font-size: 16px; font-weight: 700">播放设置</h2>
+        <sc-for list="{{toggles}}" as="t" hint-placeholder-count="4">
+          <div style="min-height: 52px; display: flex; align-items: center; gap: 12px">
+            <span style="flex: 1; display: flex; flex-direction: column; line-height: 1.35">
+              <span style="font-size: 14px">{{t.label}}</span>
+              <span style="font-size: 12px; color: #8F877D">{{t.hint}}</span>
+            </span>
+            <button role="switch" aria-checked="{{t.checked}}" aria-label="{{t.label}}" onClick="{{t.flip}}" style="width: 48px; height: 28px; flex: 0 0 48px; border-radius: 999px; border: 0; padding: 3px; background: {{t.track}}; cursor: pointer; display: flex; justify-content: {{t.justify}}">
+              <span style="width: 22px; height: 22px; border-radius: 999px; background: #F2EEE8"></span>
+            </button>
+          </div>
+        </sc-for>
+        <div style="display: flex; gap: 10px; padding-top: 8px">
+          <label style="flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F877D">片头时长
+            <input type="text" value="01:30" style="height: 40px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font-family: 'JetBrains Mono', monospace; font-size: 14px">
+          </label>
+          <label style="flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F877D">片尾开始于
+            <input type="text" value="43:00" style="height: 40px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font-family: 'JetBrains Mono', monospace; font-size: 14px">
+          </label>
+        </div>
+      </section>
+    </aside>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { line: 'ff', toast: true, ad: true, auto: true, next: true, skip: true, locked: false };
+  }
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const s = this.state;
+    const defs = [
+      { id: 'ff', name: '非凡 · 高清', sub: '健康 · 已过滤广告', speed: '6.8 MB/s', color: '#4FC08D' },
+      { id: 'lz', name: '量子 · 1080P', sub: '健康', speed: '4.1 MB/s', color: '#4FC08D' },
+      { id: 'hn', name: '红牛', sub: '降级 · 偶发卡顿', speed: '820 KB/s', color: '#F3D35C' },
+      { id: 'bf', name: '暴风', sub: '不可用 · 熔断中，6 分钟后重试', speed: '超时', color: '#E8705F', down: true }
+    ];
+    const cur = defs.find((d) => d.id === s.line) || defs[0];
+    const lines = defs.map((d) => {
+      const on = d.id === s.line;
+      return {
+        ...d,
+        pressed: on ? 'true' : 'false',
+        disabled: !!d.down,
+        opacity: d.down ? '0.55' : '1',
+        border: on ? accent : '#2E2A26',
+        bg: on ? '#211C16' : 'transparent',
+        pick: () => this.setState({ line: d.id, locked: true, toast: false })
+      };
+    });
+    const tg = (key, label, hint) => ({
+      label, hint,
+      checked: s[key] ? 'true' : 'false',
+      track: s[key] ? accent : '#3A352F',
+      justify: s[key] ? 'flex-end' : 'flex-start',
+      flip: () => this.setState({ [key]: !s[key] })
+    });
+    const eps = [];
+    for (let i = 1; i <= 18; i++) {
+      eps.push({ n: i, label: String(i).padStart(2, '0'), bg: i === 12 ? '#F2EEE8' : '#1A1816', fg: i === 12 ? '#0E0D0C' : (i < 12 ? '#8F877D' : '#F2EEE8') });
+    }
+    return {
+      accent,
+      currentLineName: cur.name,
+      showToast: s.toast,
+      adOn: s.ad,
+      lockHint: s.locked ? '已手动锁定 · 不自动切换' : '自动选择最优',
+      lines,
+      eps,
+      toggles: [
+        tg('ad', '去除切片广告', '服务端过滤 m3u8 中的插播片段'),
+        tg('auto', '线路失效自动切换', '首帧超时 10 秒或卡顿 8 秒时切换'),
+        tg('next', '自动播放下一集', '片尾开始时倒计时 5 秒'),
+        tg('skip', '跳过片头片尾', '本剧所有集通用')
+      ],
+      lockLine: () => this.setState({ toast: false, locked: true }),
+      dismissToast: () => this.setState({ toast: false })
+    };
+  }
+}
+</script>
+</body>
+</html>

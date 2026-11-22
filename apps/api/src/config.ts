@@ -1,0 +1,62 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+/** 向上找 .env（开发时在仓库根目录），找到就加载，不覆盖已有环境变量 */
+function loadDotEnv() {
+  let dir = here;
+  for (let i = 0; i < 5; i++) {
+    const file = resolve(dir, '.env');
+    if (existsSync(file)) {
+      process.loadEnvFile(file);
+      return;
+    }
+    dir = resolve(dir, '..');
+  }
+}
+
+export interface AppConfig {
+  isProd: boolean;
+  host: string;
+  port: number;
+  /** postgres://… 用 Postgres；pglite:<目录> 用内嵌 PGlite；memory: 用内存库（测试） */
+  databaseUrl: string;
+  /** 站点访问密码；为空时只允许在开发环境运行（不鉴权） */
+  sitePassword: string;
+  cookieSecret: string;
+  /** 只通过 HTTPS 发送登录 Cookie；默认生产环境开启，局域网 http 访问时设 COOKIE_SECURE=false */
+  cookieSecure: boolean;
+  runScheduler: boolean;
+  collectIntervalMin: number;
+  webDist: string | null;
+}
+
+export function loadConfig(): AppConfig {
+  loadDotEnv();
+  const env = process.env;
+  const isProd = env.NODE_ENV === 'production';
+
+  const sitePassword = env.SITE_PASSWORD ?? '';
+  if (isProd && !sitePassword) throw new Error('生产环境必须设置 SITE_PASSWORD');
+  const cookieSecret = env.COOKIE_SECRET ?? '';
+  if (isProd && cookieSecret.length < 32) throw new Error('生产环境必须设置至少 32 位的 COOKIE_SECRET');
+
+  const webDistCandidates = [env.WEB_DIST, resolve(here, '../../web/dist'), resolve(here, '../web')].filter(Boolean) as string[];
+
+  return {
+    isProd,
+    // 没有密码时只监听本机，避免局域网里的人无需登录就能访问
+    host: env.HOST ?? (sitePassword ? '0.0.0.0' : '127.0.0.1'),
+    port: Number(env.PORT ?? 8787),
+    databaseUrl: env.DATABASE_URL || `pglite:${resolve(here, '../../../data/pglite')}`,
+    sitePassword,
+    cookieSecret: cookieSecret || randomBytes(32).toString('hex'),
+    cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : isProd,
+    runScheduler: env.RUN_SCHEDULER !== 'false',
+    collectIntervalMin: Math.max(5, Number(env.COLLECT_INTERVAL_MIN ?? 20)),
+    webDist: webDistCandidates.find((d) => existsSync(resolve(d, 'index.html'))) ?? null,
+  };
+}

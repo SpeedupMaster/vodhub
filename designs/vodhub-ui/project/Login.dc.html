@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 登录</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6; display: flex; flex-wrap: wrap">
+
+  <section aria-hidden="true" style="flex: 1 1 520px; min-height: 360px; background: #1A1410; position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; padding: 48px">
+    <div style="position: absolute; left: -10%; top: 50%; width: 140%; height: 220px; transform: translateY(-50%) rotate(-8deg); background: rgba(243,167,60,0.07); border-top: 1px solid rgba(243,167,60,0.18); border-bottom: 1px solid rgba(243,167,60,0.18)"></div>
+    <div style="position: relative; display: flex; align-items: center; gap: 12px">
+      <span style="width: 36px; height: 36px; border-radius: 8px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="#0E0D0C"><path d="M7 4l13 8-13 8z"/></svg></span>
+      <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 26px">VodHub</span>
+    </div>
+    <div style="position: relative; display: flex; flex-direction: column; gap: 12px; max-width: 460px">
+      <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 44px; line-height: 1.2">关灯，开场。</span>
+      <span style="color: #B5ADA3">一个只属于家里人的放映厅。追的剧一更新就告诉你，线路坏了自己换，插播广告自动剪掉。</span>
+    </div>
+  </section>
+
+  <main style="flex: 1 1 420px; display: flex; align-items: center; justify-content: center; padding: 48px 32px">
+    <div style="width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 24px">
+      <div role="tablist" aria-label="登录方式" style="display: flex; gap: 4px; background: #171513; border: 1px solid #2E2A26; border-radius: 10px; padding: 4px">
+        <button role="tab" aria-selected="true" style="flex: 1; height: 40px; border: 0; border-radius: 7px; background: #2E2A26; color: #F2EEE8; font: inherit; font-weight: 700; cursor: pointer">登录</button>
+        <button role="tab" aria-selected="false" style="flex: 1; height: 40px; border: 0; border-radius: 7px; background: transparent; color: #B5ADA3; font: inherit; cursor: pointer">邀请码注册</button>
+      </div>
+
+      <form style="display: flex; flex-direction: column; gap: 16px">
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #B5ADA3">用户名
+          <input type="text" autocomplete="username" style="height: 48px; box-sizing: border-box; padding: 0 14px; border-radius: 10px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font: inherit; font-size: 15px">
+        </label>
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #B5ADA3">密码
+          <input type="password" autocomplete="current-password" style="height: 48px; box-sizing: border-box; padding: 0 14px; border-radius: 10px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font: inherit; font-size: 15px">
+        </label>
+        <label style="display: flex; align-items: center; gap: 10px; font-size: 14px; color: #B5ADA3; cursor: pointer">
+          <input type="checkbox" checked="checked" style="width: 18px; height: 18px; accent-color: #F3A73C">在这台设备上保持登录 30 天
+        </label>
+        <a href="Main.dc.html" style="height: 50px; border-radius: 10px; background: {{accent}}; color: #0E0D0C; font-weight: 700; display: flex; align-items: center; justify-content: center">登录</a>
+      </form>
+
+      <div style="padding: 16px; border-radius: 12px; background: #171513; border: 1px solid #2E2A26; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #B5ADA3">
+        <span style="color: #F2EEE8; font-weight: 700">邀请码注册说明</span>
+        <span>本站不开放公开注册。向管理员索取邀请码后，在“邀请码注册”中填写邀请码、用户名和密码即可。每个邀请码只能使用一次。</span>
+      </div>
+      <span style="font-size: 12px; color: #8F877D; text-align: center">连续输错 5 次将锁定 15 分钟</span>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { accent: this.props.accent ?? '#F3A73C' };
+  }
+}
+</script>
+</body>
+</html>

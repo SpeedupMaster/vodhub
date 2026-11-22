@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 后台 影片合并</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0A09}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0B0A09; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 14px; line-height: 1.55; display: flex; flex-wrap: wrap; align-items: stretch">
+
+  <nav aria-label="后台导航" style="flex: 1 1 220px; max-width: 100%; background: #131110; border-right: 1px solid #221F1C; padding: 20px 14px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box">
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; color: #F2EEE8; padding: 0 10px 18px">
+      <span style="width: 26px; height: 26px; border-radius: 6px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="12" height="12" viewBox="0 0 24 24" fill="#0E0D0C" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></span>
+      <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 18px">VodHub</span>
+      <span style="font-size: 11px; color: #8F877D; border: 1px solid #2E2A26; border-radius: 4px; padding: 0 5px">后台</span>
+    </a>
+    <sc-for list="{{nav}}" as="n" hint-placeholder-count="8">
+      <a href="{{n.href}}" style="height: 40px; padding: 0 12px; border-radius: 8px; display: flex; align-items: center; gap: 10px; color: {{n.fg}}; background: {{n.bg}}; font-weight: {{n.weight}}">
+        <span style="width: 6px; height: 6px; border-radius: 999px; background: {{n.dot}}"></span>{{n.label}}
+      </a>
+    </sc-for>
+  </nav>
+
+  <main style="flex: 999 1 640px; min-width: 0; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 20px; box-sizing: border-box">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px">
+      <h1 style="margin: 0; font-size: 24px; font-weight: 700">影片管理</h1>
+      <div role="tablist" aria-label="影片管理视图" style="display: flex; gap: 4px; background: #131110; border: 1px solid #221F1C; border-radius: 8px; padding: 3px">
+        <button role="tab" aria-selected="false" style="height: 32px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">全部影片</button>
+        <button role="tab" aria-selected="true" style="height: 32px; padding: 0 14px; border: 0; border-radius: 6px; background: #2E2A26; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">待确认合并 7</button>
+        <button role="tab" aria-selected="false" style="height: 32px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">已屏蔽</button>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start">
+      <section aria-label="待确认列表" style="flex: 1 1 280px; min-width: 0; border-radius: 12px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column">
+        <sc-for list="{{queue}}" as="q" hint-placeholder-count="7">
+          <a href="AdminVideos.dc.html" style="display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; border-top: 1px solid #221F1C; background: {{q.bg}}; color: #F2EEE8">
+            <span style="display: flex; justify-content: space-between; gap: 8px"><span style="font-weight: 700">{{q.title}}</span><span style="font-family: 'JetBrains Mono', monospace; color: {{q.color}}">{{q.sim}}</span></span>
+            <span style="font-size: 12px; color: #8F877D">{{q.why}}</span>
+          </a>
+        </sc-for>
+      </section>
+
+      <section aria-labelledby="h-cmp" style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+        <div style="padding: 20px; border-radius: 12px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+            <h2 id="h-cmp" style="margin: 0; font-size: 16px; font-weight: 700">是同一部吗？</h2>
+            <span style="font-size: 13px; color: #B5ADA3">综合相似度 <b style="font-family: 'JetBrains Mono', monospace; color: #F3D35C">0.86</b> · 低于自动合并线 0.90</span>
+          </div>
+          <div style="overflow-x: auto">
+            <table style="width: 100%; min-width: 600px; border-collapse: collapse">
+              <thead>
+                <tr style="text-align: left; color: #8F877D; font-size: 12px">
+                  <th scope="col" style="padding: 8px 8px 8px 0; font-weight: 500; width: 90px">字段</th>
+                  <th scope="col" style="padding: 8px; font-weight: 500">已有影片 #1024</th>
+                  <th scope="col" style="padding: 8px; font-weight: 500">新采集条目 · 红牛 vod_id 88231</th>
+                  <th scope="col" style="padding: 8px 0 8px 8px; font-weight: 500; width: 70px">比对</th>
+                </tr>
+              </thead>
+              <tbody>
+                <sc-for list="{{fields}}" as="f" hint-placeholder-count="8">
+                  <tr style="border-top: 1px solid #221F1C">
+                    <th scope="row" style="padding: 10px 8px 10px 0; text-align: left; font-weight: 400; color: #8F877D">{{f.k}}</th>
+                    <td style="padding: 10px 8px">{{f.a}}</td>
+                    <td style="padding: 10px 8px">{{f.b}}</td>
+                    <td style="padding: 10px 0 10px 8px; color: {{f.color}}; font-weight: 700">{{f.m}}</td>
+                  </tr>
+                </sc-for>
+              </tbody>
+            </table>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 10px">
+            <button style="height: 42px; padding: 0 20px; border-radius: 8px; border: 0; background: {{accent}}; color: #0E0D0C; font: inherit; font-weight: 700; cursor: pointer">合并到 #1024</button>
+            <button style="height: 42px; padding: 0 18px; border-radius: 8px; border: 1px solid #4A443D; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">作为新影片</button>
+            <button style="height: 42px; padding: 0 18px; border-radius: 8px; border: 1px solid #4A443D; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">记住：这两个片名视为别名</button>
+            <button style="height: 42px; padding: 0 14px; border-radius: 8px; border: 0; background: transparent; color: #8F877D; font: inherit; cursor: pointer">跳过</button>
+          </div>
+        </div>
+
+        <div style="padding: 20px; border-radius: 12px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+            <h2 style="margin: 0; font-size: 16px; font-weight: 700">#1024 雾港来信 · 已关联片源</h2>
+            <span style="font-size: 13px; color: #8F877D">拆分可把误合并的片源移出为独立影片</span>
+          </div>
+          <sc-for list="{{tree}}" as="t" hint-placeholder-count="4">
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 14px; border-radius: 8px; background: #1A1816">
+              <span style="width: 8px; height: 8px; border-radius: 999px; background: {{t.color}}"></span>
+              <span style="flex: 0 0 120px; font-weight: 700">{{t.src}}</span>
+              <span style="flex: 1 1 200px; color: #B5ADA3">{{t.lines}}</span>
+              <span style="font-family: 'JetBrains Mono', monospace; color: #B5ADA3">{{t.eps}}</span>
+              <button style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #2E2A26; background: transparent; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">拆分</button>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const G = '#8FD9B4', Y = '#F3D35C', R = '#FF9C8C';
+    const navItem = (label, href, active) => ({ label, href, fg: active ? '#F2EEE8' : '#B5ADA3', bg: active ? '#221E1A' : 'transparent', weight: active ? '700' : '400', dot: active ? accent : '#3A352F' });
+    const q = (title, sim, why, sel) => ({ title, sim, why, color: Number(sim) >= 0.8 ? Y : '#B5ADA3', bg: sel ? '#1C1613' : 'transparent' });
+    const f = (k, a, b, m) => ({ k, a, b, m, color: m === '一致' ? G : (m === '不同' ? R : Y) });
+    return {
+      accent,
+      nav: [
+        navItem('仪表盘', 'AdminDashboard.dc.html', false),
+        navItem('采集源与健康', 'AdminSources.dc.html', false),
+        navItem('采集任务', 'AdminDashboard.dc.html', false),
+        navItem('影片管理', 'AdminVideos.dc.html', true),
+        navItem('去广告规则', 'AdminAdRules.dc.html', false),
+        navItem('用户与邀请码', 'AdminDashboard.dc.html', false),
+        navItem('通知渠道', 'AdminDashboard.dc.html', false),
+        navItem('系统与备份', 'AdminDashboard.dc.html', false)
+      ],
+      queue: [
+        q('雾港来信 ↔ 雾港来信[TV版]', '0.86', '片名去后缀后一致，集数不同', true),
+        q('晚潮 ↔ 晚潮 2024', '0.82', '年份相差 2 年', false),
+        q('归途有灯 ↔ 归途有灯 国语', '0.91', '主演无交集（源数据缺失）', false),
+        q('星屑之城 ↔ 星屑之城 第二季', '0.78', '疑似不同季', false),
+        q('北纬三十度 ↔ 北緯三十度', '0.88', '繁简不同，导演一致', false),
+        q('青衫故人 ↔ 青衫', '0.71', '片名部分匹配', false),
+        q('空城纪事 ↔ 空城记事', '0.80', '一字之差', false)
+      ],
+      fields: [
+        f('片名', '雾港来信', '雾港来信[TV版]', '近似'),
+        f('规范化', 'wugang laixin', 'wugang laixin', '一致'),
+        f('年份', '2026', '2026', '一致'),
+        f('地区', '内地', '大陆', '一致'),
+        f('导演', '[导演]', '[导演]', '一致'),
+        f('主演', '[主演 A] / [主演 B]', '[主演 A]', '一致'),
+        f('集数', '更新至 18 / 共 36', '更新至 18 / 共 40', '不同'),
+        f('豆瓣 ID', '—', '—', '缺失')
+      ],
+      tree: [
+        { src: '非凡', lines: '高清（m3u8）', eps: '18 集', color: '#4FC08D' },
+        { src: '量子', lines: '1080P（m3u8）', eps: '18 集', color: '#4FC08D' },
+        { src: '暴风', lines: '默认（m3u8）', eps: '18 集', color: '#E8705F' },
+        { src: '红牛', lines: '默认（m3u8）· 已丢弃 1 条网页解析线路', eps: '17 集', color: '#F3D35C' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 后台 去广告规则与调试</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0A09}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0B0A09; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 14px; line-height: 1.55; display: flex; flex-wrap: wrap; align-items: stretch">
+
+  <nav aria-label="后台导航" style="flex: 1 1 220px; max-width: 100%; background: #131110; border-right: 1px solid #221F1C; padding: 20px 14px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box">
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; color: #F2EEE8; padding: 0 10px 18px">
+      <span style="width: 26px; height: 26px; border-radius: 6px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="12" height="12" viewBox="0 0 24 24" fill="#0E0D0C" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></span>
+      <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 18px">VodHub</span>
+      <span style="font-size: 11px; color: #8F877D; border: 1px solid #2E2A26; border-radius: 4px; padding: 0 5px">后台</span>
+    </a>
+    <sc-for list="{{nav}}" as="n" hint-placeholder-count="8">
+      <a href="{{n.href}}" style="height: 40px; padding: 0 12px; border-radius: 8px; display: flex; align-items: center; gap: 10px; color: {{n.fg}}; background: {{n.bg}}; font-weight: {{n.weight}}">
+        <span style="width: 6px; height: 6px; border-radius: 999px; background: {{n.dot}}"></span>{{n.label}}
+      </a>
+    </sc-for>
+  </nav>
+
+  <main style="flex: 999 1 640px; min-width: 0; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 22px; box-sizing: border-box">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+      <h1 style="margin: 0; font-size: 24px; font-weight: 700">去广告规则与调试</h1>
+      <span style="color: #8F877D">按 DISCONTINUITY 切段，逐段打分，总分达到阈值即移除；首尾段只有指纹或自定义规则命中才会移除</span>
+    </div>
+
+    <section aria-labelledby="h-dbg" style="padding: 20px; border-radius: 12px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 16px">
+      <h2 id="h-dbg" style="margin: 0; font-size: 16px; font-weight: 700">调试器</h2>
+      <form style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+        <label style="flex: 1 1 420px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F877D">m3u8 地址或剧集 ID
+          <input type="text" value="https://[cdn-host]/20261101/AbCd/index.m3u8" style="height: 42px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font-family: 'JetBrains Mono', monospace; font-size: 13px">
+        </label>
+        <label style="flex: 0 1 180px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F877D">按此源的规则
+          <select style="height: 42px; border-radius: 8px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font: inherit; padding: 0 8px"><option>量子</option></select>
+        </label>
+        <button type="button" style="height: 42px; padding: 0 20px; border-radius: 8px; border: 0; background: {{accent}}; color: #0E0D0C; font: inherit; font-weight: 700; cursor: pointer">分析</button>
+      </form>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; padding: 12px 14px; border-radius: 10px; background: #1A1816">
+        <span>原始 <b style="font-family: 'JetBrains Mono', monospace">45:36</b></span>
+        <span>过滤后 <b style="font-family: 'JetBrains Mono', monospace">{{afterDur}}</b></span>
+        <span>移除 <b style="color: #FF9C8C">{{removedCount}} 段 · {{removedSec}} 秒</b></span>
+        <span style="color: #8F877D">正片主目录 <span style="font-family: 'JetBrains Mono', monospace; color: #D8D1C7">/20261101/AbCd/1000kb/hls/</span></span>
+        <span style="flex: 1"></span>
+        <span style="display: flex; align-items: center; gap: 8px">阈值
+          <button onClick="{{dec}}" aria-label="降低阈值" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid #2E2A26; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">−</button>
+          <span style="font-family: 'JetBrains Mono', monospace; min-width: 28px; text-align: center; font-weight: 600">{{threshold}}</span>
+          <button onClick="{{inc}}" aria-label="提高阈值" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid #2E2A26; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">+</button>
+        </span>
+      </div>
+
+      <div aria-label="时间轴" style="display: flex; height: 34px; border-radius: 6px; overflow: hidden; gap: 2px">
+        <sc-for list="{{groups}}" as="g" hint-placeholder-count="6">
+          <span title="{{g.title}}" style="flex: {{g.flex}} 1 0; min-width: 8px; background: {{g.bar}}; display: flex; align-items: center; justify-content: center; font-size: 11px; color: {{g.barText}}">{{g.short}}</span>
+        </sc-for>
+      </div>
+
+      <div role="tablist" aria-label="视图" style="display: flex; gap: 4px; background: #0B0A09; border: 1px solid #221F1C; border-radius: 8px; padding: 3px; align-self: flex-start">
+        <button role="tab" aria-selected="{{tabSegSel}}" onClick="{{showSeg}}" style="height: 32px; padding: 0 14px; border: 0; border-radius: 6px; background: {{tabSegBg}}; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">分段打分</button>
+        <button role="tab" aria-selected="{{tabRawSel}}" onClick="{{showRaw}}" style="height: 32px; padding: 0 14px; border: 0; border-radius: 6px; background: {{tabRawBg}}; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">m3u8 对比</button>
+      </div>
+
+      <sc-if value="{{isSeg}}" hint-placeholder-val="{{ true }}">
+        <div style="overflow-x: auto">
+          <table style="width: 100%; min-width: 860px; border-collapse: collapse">
+            <thead>
+              <tr style="text-align: left; color: #8F877D; font-size: 12px">
+                <th scope="col" style="padding: 8px 8px 8px 0; font-weight: 500">段</th>
+                <th scope="col" style="padding: 8px; font-weight: 500">时长 / 分片</th>
+                <th scope="col" style="padding: 8px; font-weight: 500">路径前缀</th>
+                <th scope="col" style="padding: 8px; font-weight: 500">命中规则</th>
+                <th scope="col" style="padding: 8px; font-weight: 500">得分</th>
+                <th scope="col" style="padding: 8px 0 8px 8px; font-weight: 500">判定</th>
+              </tr>
+            </thead>
+            <tbody>
+              <sc-for list="{{groups}}" as="g" hint-placeholder-count="6">
+                <tr style="border-top: 1px solid #221F1C">
+                  <td style="padding: 10px 8px 10px 0; font-family: 'JetBrains Mono', monospace">#{{g.idx}}</td>
+                  <td style="padding: 10px 8px; font-family: 'JetBrains Mono', monospace">{{g.dur}} · {{g.n}}</td>
+                  <td style="padding: 10px 8px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: {{g.pathColor}}">{{g.path}}</td>
+                  <td style="padding: 10px 8px">
+                    <span style="display: flex; flex-wrap: wrap; gap: 4px">
+                      <sc-for list="{{g.hits}}" as="h" hint-placeholder-count="2">
+                        <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 0 6px; border-radius: 4px; background: #221E1A; color: #D8D1C7">{{h}}</span>
+                      </sc-for>
+                    </span>
+                  </td>
+                  <td style="padding: 10px 8px; font-family: 'JetBrains Mono', monospace; font-weight: 600">{{g.score}}</td>
+                  <td style="padding: 10px 0 10px 8px; color: {{g.verdictColor}}; font-weight: 700">{{g.verdict}}</td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isRaw}}" hint-placeholder-val="{{ false }}">
+        <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.7; background: #0B0A09; border: 1px solid #221F1C; border-radius: 8px; padding: 12px 14px; overflow-x: auto; display: flex; flex-direction: column">
+          <sc-for list="{{raw}}" as="r" hint-placeholder-count="14">
+            <span style="white-space: pre; color: {{r.color}}; background: {{r.bg}}; text-decoration: {{r.deco}}">{{r.text}}</span>
+          </sc-for>
+        </div>
+      </sc-if>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 10px">
+        <button style="height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid #2E2A26; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">把 #2、#5 加入指纹库</button>
+        <button style="height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid #2E2A26; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">存为回归测试样本</button>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-rules" style="border-radius: 12px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px">
+        <h2 id="h-rules" style="margin: 0; font-size: 16px; font-weight: 700">规则</h2>
+        <span style="color: #8F877D; font-size: 13px">内置 R1–R6 · 自定义 2 条 · 指纹库 [N] 条</span>
+        <button style="margin-left: auto; height: 36px; padding: 0 14px; border-radius: 8px; border: 0; background: #2A2219; color: #F3D9B0; font: inherit; font-weight: 700; cursor: pointer">+ 自定义规则</button>
+      </div>
+      <div style="overflow-x: auto">
+        <table style="width: 100%; min-width: 760px; border-collapse: collapse">
+          <thead>
+            <tr style="text-align: left; color: #8F877D; font-size: 12px">
+              <th scope="col" style="padding: 8px 20px; font-weight: 500">规则</th>
+              <th scope="col" style="padding: 8px; font-weight: 500">条件</th>
+              <th scope="col" style="padding: 8px; font-weight: 500">分值</th>
+              <th scope="col" style="padding: 8px; font-weight: 500">范围</th>
+              <th scope="col" style="padding: 8px; font-weight: 500">7 天命中</th>
+              <th scope="col" style="padding: 8px 20px 8px 8px; font-weight: 500">启用</th>
+            </tr>
+          </thead>
+          <tbody>
+            <sc-for list="{{rules}}" as="r" hint-placeholder-count="8">
+              <tr style="border-top: 1px solid #221F1C">
+                <td style="padding: 10px 20px; font-weight: 700; white-space: nowrap">{{r.id}} <span style="font-weight: 400; color: #B5ADA3">{{r.name}}</span></td>
+                <td style="padding: 10px 8px; color: #D8D1C7">{{r.cond}}</td>
+                <td style="padding: 10px 8px; font-family: 'JetBrains Mono', monospace">{{r.pts}}</td>
+                <td style="padding: 10px 8px; color: #B5ADA3">{{r.scope}}</td>
+                <td style="padding: 10px 8px; font-family: 'JetBrains Mono', monospace; color: #B5ADA3">{{r.hits}}</td>
+                <td style="padding: 10px 20px 10px 8px"><button role="switch" aria-checked="true" aria-label="启用 {{r.id}}" style="width: 42px; height: 24px; border-radius: 999px; border: 0; padding: 3px; background: {{accent}}; display: flex; justify-content: flex-end; cursor: pointer"><span style="width: 18px; height: 18px; border-radius: 999px; background: #F2EEE8"></span></button></td>
+              </tr>
+            </sc-for>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1600}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { threshold: 60, view: 'seg' };
+  }
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const s = this.state;
+    const navItem = (label, href, active) => ({ label, href, fg: active ? '#F2EEE8' : '#B5ADA3', bg: active ? '#221E1A' : 'transparent', weight: active ? '700' : '400', dot: active ? accent : '#3A352F' });
+    const defs = [
+      { idx: 1, sec: 90, n: 23, path: '/20261101/AbCd/1000kb/hls/', main: true, hits: ['—'], score: 0, edge: true, short: '片头' },
+      { idx: 2, sec: 18, n: 6, path: 'https://[ad-host]/ad/v3/', main: false, hits: ['R1', 'R2', 'R3', 'R4', 'R5'], score: 130, edge: false, short: '18s' },
+      { idx: 3, sec: 1260, n: 315, path: '/20261101/AbCd/1000kb/hls/', main: true, hits: ['—'], score: 0, edge: false, short: '正片' },
+      { idx: 4, sec: 42, n: 7, path: '/20261101/AbCd/1000kb/hls/', main: true, hits: ['R3', 'R5'], score: 30, edge: false, short: '42s' },
+      { idx: 5, sec: 16, n: 4, path: '/ts/cm/', main: false, hits: ['R1', 'R3', 'R4', 'R6 指纹'], score: 190, edge: false, short: '16s' },
+      { idx: 6, sec: 1310, n: 328, path: '/20261101/AbCd/1000kb/hls/', main: true, hits: ['—'], score: 0, edge: true, short: '正片 + 片尾' }
+    ];
+    const fmt = (sec) => { const m = Math.floor(sec / 60), r = sec % 60; return m + ':' + String(r).padStart(2, '0'); };
+    let removedSec = 0, removedCount = 0;
+    const groups = defs.map((d) => {
+      const remove = d.edge ? d.score >= 100 : d.score >= s.threshold;
+      if (remove) { removedSec += d.sec; removedCount += 1; }
+      return {
+        ...d,
+        dur: d.sec >= 60 ? fmt(d.sec) : d.sec + 's',
+        title: '#' + d.idx + ' · ' + (remove ? '移除' : '保留') + ' · 得分 ' + d.score,
+        flex: String(Math.max(d.sec, 40)),
+        bar: remove ? '#B0473B' : (d.main ? '#2E3A33' : '#3A352F'),
+        barText: remove ? '#FFE3DE' : '#B5ADA3',
+        pathColor: d.main ? '#B5ADA3' : '#FF9C8C',
+        verdict: remove ? '移除' : (d.edge && d.score > 0 ? '保留（边缘保护）' : '保留'),
+        verdictColor: remove ? '#FF9C8C' : '#8FD9B4'
+      };
+    });
+    const total = 2736;
+    const del = '#FF9C8C', delBg = 'rgba(176,71,59,0.16)';
+    const L = (text, removed) => ({ text, color: removed ? del : '#B5ADA3', bg: removed ? delBg : 'transparent', deco: removed ? 'line-through' : 'none' });
+    const r2 = groups[1].verdict === '移除', r5 = groups[4].verdict === '移除';
+    return {
+      accent,
+      nav: [
+        navItem('仪表盘', 'AdminDashboard.dc.html', false),
+        navItem('采集源与健康', 'AdminSources.dc.html', false),
+        navItem('采集任务', 'AdminDashboard.dc.html', false),
+        navItem('影片管理', 'AdminVideos.dc.html', false),
+        navItem('去广告规则', 'AdminAdRules.dc.html', true),
+        navItem('用户与邀请码', 'AdminDashboard.dc.html', false),
+        navItem('通知渠道', 'AdminDashboard.dc.html', false),
+        navItem('系统与备份', 'AdminDashboard.dc.html', false)
+      ],
+      threshold: s.threshold,
+      inc: () => this.setState({ threshold: Math.min(150, s.threshold + 10) }),
+      dec: () => this.setState({ threshold: Math.max(10, s.threshold - 10) }),
+      groups,
+      removedCount,
+      removedSec,
+      afterDur: fmt(total - removedSec),
+      isSeg: s.view === 'seg',
+      isRaw: s.view === 'raw',
+      tabSegSel: s.view === 'seg' ? 'true' : 'false',
+      tabRawSel: s.view === 'raw' ? 'true' : 'false',
+      tabSegBg: s.view === 'seg' ? '#2E2A26' : 'transparent',
+      tabRawBg: s.view === 'raw' ? '#2E2A26' : 'transparent',
+      showSeg: () => this.setState({ view: 'seg' }),
+      showRaw: () => this.setState({ view: 'raw' }),
+      raw: [
+        L('#EXTINF:4.000,', false),
+        L('/20261101/AbCd/1000kb/hls/xyz0023.ts', false),
+        L('#EXT-X-DISCONTINUITY', r2),
+        L('#EXTINF:3.000,', r2),
+        L('https://[ad-host]/ad/v3/a01.ts', r2),
+        L('#EXTINF:3.000,', r2),
+        L('https://[ad-host]/ad/v3/a02.ts', r2),
+        L('#EXT-X-DISCONTINUITY', r2),
+        L('#EXTINF:4.000,', false),
+        L('/20261101/AbCd/1000kb/hls/xyz0024.ts', false),
+        L('…', false),
+        L('#EXT-X-DISCONTINUITY', r5),
+        L('#EXTINF:4.000,', r5),
+        L('/ts/cm/7f3a.ts', r5),
+        L('#EXT-X-DISCONTINUITY', r5),
+        L('#EXTINF:4.000,', false),
+        L('/20261101/AbCd/1000kb/hls/xyz0346.ts', false)
+      ],
+      rules: [
+        { id: 'R1', name: '路径前缀聚类', cond: '整段目录 ≠ 占比 >80% 的正片目录', pts: '+40', scope: '全局', hits: '[N]' },
+        { id: 'R2', name: '域名不同', cond: '整段 host ≠ 正片 host', pts: '+30', scope: '全局', hits: '[N]' },
+        { id: 'R3', name: '短段', cond: '非首尾段，总时长 3–60 秒', pts: '+20', scope: '全局', hits: '[N]' },
+        { id: 'R4', name: '序号连续', cond: '前后正片分片序号连续', pts: '+30', scope: '全局', hits: '[N]' },
+        { id: 'R5', name: '时长异常', cond: 'EXTINF 与正片众数不同', pts: '+10', scope: '全局', hits: '[N]' },
+        { id: 'R6', name: '指纹库', cond: '同一分片出现在 ≥5 部不同影片', pts: '+100', scope: '全局', hits: '[N]' },
+        { id: 'C1', name: '自定义', cond: 'host 匹配 [ad-host]', pts: '+100', scope: '量子', hits: '[N]' },
+        { id: 'C2', name: '自定义', cond: '路径匹配 ^/ts/cm/', pts: '+100', scope: '红牛、量子', hits: '[N]' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

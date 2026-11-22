@@ -1,0 +1,319 @@
+import {
+  episodeKey,
+  escapeLike,
+  normalizeTitle,
+  type Category,
+  type HistoryEntry,
+  type HomeData,
+  type LineInfo,
+  type Paged,
+  type PlayInfo,
+  type SkipPrefs,
+  type VideoCard,
+  type VideoDetail,
+} from '@vodhub/shared';
+import { and, asc, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
+import type { Db } from '../db/client.ts';
+import { categories, episodes, playLines, sources, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
+import type { HlsProxy } from '../hls/proxy.ts';
+import type { SettingsService } from './settings.ts';
+
+const cardColumns = {
+  id: videos.id,
+  title: videos.title,
+  poster: videos.poster,
+  year: videos.year,
+  area: videos.area,
+  remarks: videos.remarks,
+  isFinished: videos.isFinished,
+  latestEp: videos.latestEp,
+  totalEps: videos.totalEps,
+  categoryId: videos.categoryId,
+  updatedAt: videos.updatedAt,
+};
+
+type CardRow = Omit<VideoCard, 'updatedAt'> & { updatedAt: Date };
+
+const toCard = (r: CardRow): VideoCard => ({ ...r, updatedAt: r.updatedAt.toISOString() });
+
+const toHistory = (h: typeof watchHistory.$inferSelect): HistoryEntry => ({
+  videoId: h.videoId,
+  epKey: h.epKey,
+  epLabel: h.epLabel,
+  lineId: h.lineId,
+  positionSec: h.positionSec,
+  durationSec: h.durationSec,
+  updatedAt: h.updatedAt.toISOString(),
+});
+
+/** 只展示至少有一个启用中采集源的影片 */
+const hasEnabledSource = sql`exists (select 1 from ${videoSources} vs join ${sources} s on s.id = vs.source_id where vs.video_id = ${videos.id} and s.enabled)`;
+
+export class CatalogService {
+  constructor(
+    private readonly db: Db,
+    private readonly settings: SettingsService,
+    private readonly proxy: HlsProxy,
+  ) {}
+
+  async categories(): Promise<Category[]> {
+    return this.db.select({ id: categories.id, slug: categories.slug, name: categories.name }).from(categories).orderBy(asc(categories.sort));
+  }
+
+  async list(q: {
+    category?: string;
+    year?: number;
+    area?: string;
+    status?: 'ongoing' | 'finished';
+    sort?: 'updated' | 'year' | 'created';
+    page: number;
+    pageSize: number;
+  }): Promise<Paged<VideoCard>> {
+    const where: SQL[] = [hasEnabledSource];
+    if (q.category) {
+      const [cat] = await this.db.select().from(categories).where(eq(categories.slug, q.category));
+      if (!cat) return { items: [], total: 0, page: q.page, pageSize: q.pageSize };
+      where.push(eq(videos.categoryId, cat.id));
+    }
+    if (q.year) where.push(eq(videos.year, q.year));
+    if (q.area) where.push(ilike(videos.area, `%${escapeLike(q.area)}%`));
+    if (q.status) where.push(eq(videos.isFinished, q.status === 'finished'));
+
+    const order =
+      q.sort === 'year'
+        ? [sql`${videos.year} desc nulls last`, desc(videos.updatedAt)]
+        : q.sort === 'created'
+          ? [desc(videos.createdAt)]
+          : [desc(videos.updatedAt)];
+
+    const cond = and(...where);
+    const [items, [count]] = await Promise.all([
+      this.db
+        .select(cardColumns)
+        .from(videos)
+        .where(cond)
+        .orderBy(...order)
+        .limit(q.pageSize)
+        .offset((q.page - 1) * q.pageSize),
+      this.db.select({ n: sql<number>`count(*)::int` }).from(videos).where(cond),
+    ]);
+    return { items: (items as CardRow[]).map(toCard), total: count?.n ?? 0, page: q.page, pageSize: q.pageSize };
+  }
+
+  /** 筛选项：该分类下出现过的年份和最常见的地区 */
+  async filters(categorySlug?: string) {
+    const where: SQL[] = [hasEnabledSource];
+    if (categorySlug) where.push(sql`${videos.categoryId} = (select id from ${categories} where slug = ${categorySlug})`);
+    const cond = and(...where);
+    const [years, areas] = await Promise.all([
+      this.db
+        .selectDistinct({ year: videos.year })
+        .from(videos)
+        .where(and(cond, isNotNull(videos.year)))
+        .orderBy(desc(videos.year))
+        .limit(30),
+      this.db
+        .select({ area: videos.area, n: sql<number>`count(*)::int` })
+        .from(videos)
+        .where(and(cond, isNotNull(videos.area)))
+        .groupBy(videos.area)
+        .orderBy(desc(sql`count(*)`))
+        .limit(12),
+    ]);
+    return { years: years.map((y) => y.year!).filter(Boolean), areas: areas.map((a) => a.area!).filter(Boolean) };
+  }
+
+  /** 搜索：片名（规范化）、全拼、首字母前缀、别名、演员 */
+  async search(raw: string, page: number, pageSize: number): Promise<Paged<VideoCard>> {
+    const q = raw.trim();
+    if (!q) return { items: [], total: 0, page, pageSize };
+    const norm = normalizeTitle(q);
+    const latin = q.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const conds: SQL[] = [ilike(videos.actors, `%${escapeLike(q)}%`), sql`array_to_string(${videos.aliases}, ' ') ilike ${`%${escapeLike(q)}%`}`];
+    if (norm) conds.push(ilike(videos.titleNorm, `%${escapeLike(norm)}%`));
+    if (latin.length >= 2) {
+      conds.push(ilike(videos.titleInitials, `${escapeLike(latin)}%`));
+      conds.push(ilike(videos.titlePinyin, `%${escapeLike(latin)}%`));
+    }
+    const cond = and(hasEnabledSource, or(...conds));
+    const rank = sql`case
+      when ${videos.titleNorm} = ${norm} then 0
+      when ${videos.titleNorm} like ${`${escapeLike(norm)}%`} then 1
+      when ${videos.titleInitials} = ${latin} then 1
+      else 2 end`;
+    const [items, [count]] = await Promise.all([
+      this.db
+        .select(cardColumns)
+        .from(videos)
+        .where(cond)
+        .orderBy(rank, desc(videos.updatedAt))
+        .limit(pageSize)
+        .offset((page - 1) * pageSize),
+      this.db.select({ n: sql<number>`count(*)::int` }).from(videos).where(cond),
+    ]);
+    return { items: (items as CardRow[]).map(toCard), total: count?.n ?? 0, page, pageSize };
+  }
+
+  /** 这部剧所有启用中源的线路（按源权重排序）及选集 */
+  private async lines(videoId: number) {
+    const rows = await this.db
+      .select({
+        lineId: playLines.id,
+        lineName: playLines.name,
+        sourceId: sources.id,
+        sourceName: sources.name,
+        weight: sources.weight,
+        adFilter: sources.adFilter,
+        lineSort: playLines.sort,
+      })
+      .from(playLines)
+      .innerJoin(videoSources, eq(videoSources.id, playLines.videoSourceId))
+      .innerJoin(sources, eq(sources.id, videoSources.sourceId))
+      .where(and(eq(videoSources.videoId, videoId), eq(sources.enabled, true)))
+      .orderBy(desc(sources.weight), asc(sources.id), asc(playLines.sort));
+    if (rows.length === 0) return [];
+    const eps = await this.db
+      .select()
+      .from(episodes)
+      .where(inArray(episodes.lineId, rows.map((r) => r.lineId)))
+      .orderBy(asc(episodes.lineId), asc(episodes.sort));
+    const byLine = new Map<number, (typeof eps)[number][]>();
+    for (const e of eps) {
+      const list = byLine.get(e.lineId) ?? [];
+      list.push(e);
+      byLine.set(e.lineId, list);
+    }
+    return rows.map((r) => ({ ...r, episodes: byLine.get(r.lineId) ?? [] }));
+  }
+
+  async detail(videoId: number, userKey: string): Promise<VideoDetail | null> {
+    const [v] = await this.db.select().from(videos).where(eq(videos.id, videoId));
+    if (!v) return null;
+    const [cat] = v.categoryId ? await this.db.select().from(categories).where(eq(categories.id, v.categoryId)) : [];
+    const lines = await this.lines(videoId);
+    const [h] = await this.db
+      .select()
+      .from(watchHistory)
+      .where(and(eq(watchHistory.userKey, userKey), eq(watchHistory.videoId, videoId)));
+    const lineInfos: LineInfo[] = lines.map((l) => ({
+      id: l.lineId,
+      name: l.lineName,
+      sourceId: l.sourceId,
+      sourceName: l.sourceName,
+      episodes: l.episodes.map((e) => ({ key: episodeKey(e), label: e.label })),
+    }));
+    return {
+      video: {
+        ...toCard(v),
+        aliases: v.aliases,
+        lang: v.lang,
+        genres: v.genres,
+        director: v.director,
+        actors: v.actors,
+        description: v.description,
+        category: cat ? { id: cat.id, slug: cat.slug, name: cat.name } : null,
+      },
+      lines: lineInfos,
+      history: h ? toHistory(h) : null,
+    };
+  }
+
+  /**
+   * 播放候选：在每条线路里找“同一集”（按集号，其次按顺序），
+   * 顺序 = 指定线路 → 上次播放的线路 → 源权重。前端按顺序尝试，失败自动切下一个。
+   */
+  async play(videoId: number, epKey: string | undefined, lineId: number | undefined, userKey: string): Promise<PlayInfo | null> {
+    const [v] = await this.db.select({ id: videos.id, title: videos.title }).from(videos).where(eq(videos.id, videoId));
+    if (!v) return null;
+    const lines = await this.lines(videoId);
+    if (lines.length === 0) return null;
+    const [h] = await this.db
+      .select()
+      .from(watchHistory)
+      .where(and(eq(watchHistory.userKey, userKey), eq(watchHistory.videoId, videoId)));
+
+    const [prefs] = await this.db
+      .select()
+      .from(videoPrefs)
+      .where(and(eq(videoPrefs.userKey, userKey), eq(videoPrefs.videoId, videoId)));
+    const adOn = (await this.settings.adFilter()).enabled;
+
+    const key = epKey ?? h?.epKey ?? episodeKey(lines[0]!.episodes[0] ?? { epNo: null, sort: 0 });
+    const preferred = [lineId, h?.lineId].filter((x): x is number => x != null);
+    const ordered = [...lines].sort((a, b) => {
+      const pa = preferred.indexOf(a.lineId);
+      const pb = preferred.indexOf(b.lineId);
+      return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb);
+    });
+
+    const candidates = ordered
+      .map((l) => ({ l, ep: l.episodes.find((e) => episodeKey(e) === key) }))
+      .filter((x) => x.ep)
+      .map(({ l, ep }) => ({
+        lineId: l.lineId,
+        lineName: l.lineName,
+        sourceName: l.sourceName,
+        episodeId: ep!.id,
+        url: adOn && l.adFilter ? this.proxy.episodeUrl(ep!.id) : ep!.url,
+        rawUrl: ep!.url,
+        adFiltered: adOn && l.adFilter,
+        label: ep!.label,
+      }));
+    if (candidates.length === 0) return null;
+
+    // 上一集 / 下一集按“集数最多的线路”计算，避免某条线路缺集时导航断掉
+    const nav = [...lines].sort((a, b) => b.episodes.length - a.episodes.length)[0]!;
+    const idx = nav.episodes.findIndex((e) => episodeKey(e) === key);
+    const ref = (e: (typeof nav.episodes)[number] | undefined) => (e ? { key: episodeKey(e), label: e.label } : null);
+
+    return {
+      video: v,
+      episode: { key, label: candidates[0]!.label },
+      candidates: candidates.map(({ label: _label, ...c }) => c),
+      prev: idx > 0 ? ref(nav.episodes[idx - 1]) : null,
+      next: idx >= 0 ? ref(nav.episodes[idx + 1]) : null,
+      skip: { introSec: prefs?.introSec ?? null, outroSec: prefs?.outroSec ?? null },
+      resumeSec: h && h.epKey === key && h.positionSec > 5 && h.positionSec < h.durationSec - 30 ? h.positionSec : null,
+    };
+  }
+
+  async saveHistory(userKey: string, body: Omit<HistoryEntry, 'updatedAt'>) {
+    const values = { userKey, ...body, updatedAt: new Date() };
+    await this.db
+      .insert(watchHistory)
+      .values(values)
+      .onConflictDoUpdate({ target: [watchHistory.userKey, watchHistory.videoId], set: values });
+  }
+
+  async history(userKey: string, limit: number) {
+    const rows = await this.db
+      .select({ h: watchHistory, v: cardColumns })
+      .from(watchHistory)
+      .innerJoin(videos, eq(videos.id, watchHistory.videoId))
+      .where(eq(watchHistory.userKey, userKey))
+      .orderBy(desc(watchHistory.updatedAt))
+      .limit(limit);
+    return rows.map((r) => ({ ...toHistory(r.h), video: toCard(r.v as CardRow) }));
+  }
+
+  async deleteHistory(userKey: string, videoId: number) {
+    await this.db.delete(watchHistory).where(and(eq(watchHistory.userKey, userKey), eq(watchHistory.videoId, videoId)));
+  }
+
+  async home(userKey: string): Promise<HomeData> {
+    const cats = await this.categories();
+    const [continueWatching, ...latest] = await Promise.all([
+      this.history(userKey, 8),
+      ...cats.map((c) => this.list({ category: c.slug, page: 1, pageSize: 12 }).then((p) => ({ category: c, items: p.items }))),
+    ]);
+    return { continueWatching, latest };
+  }
+
+  /** 跳过片头片尾：传 null 表示清除 */
+  async savePrefs(userKey: string, videoId: number, prefs: SkipPrefs) {
+    await this.db
+      .insert(videoPrefs)
+      .values({ userKey, videoId, ...prefs })
+      .onConflictDoUpdate({ target: [videoPrefs.userKey, videoPrefs.videoId], set: { ...prefs, updatedAt: new Date() } });
+  }
+}

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 搜索结果</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+mark{background:transparent;color:#F3A73C;font-weight:700}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6">
+
+  <header style="border-bottom: 1px solid #2E2A26">
+    <div style="max-width: 1360px; margin: 0 auto; padding: 14px 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 28px">
+      <a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; color: #F2EEE8">
+        <span style="width: 28px; height: 28px; border-radius: 6px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="#0E0D0C" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></span>
+        <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 20px">VodHub</span>
+      </a>
+      <form action="Search.dc.html" style="flex: 1 1 420px; max-width: 640px; display: flex; align-items: center; gap: 10px; background: #1A1816; border: 1px solid {{accent}}; border-radius: 999px; padding: 0 8px 0 18px; height: 48px">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B5ADA3" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <label for="q2" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜索影片</label>
+        <input id="q2" type="search" value="wgl" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: #F2EEE8; font: inherit; font-size: 16px">
+        <button type="submit" style="height: 36px; padding: 0 18px; border-radius: 999px; border: 0; background: {{accent}}; color: #0E0D0C; font: inherit; font-weight: 700; cursor: pointer">搜索</button>
+      </form>
+      <a href="Settings.dc.html" aria-label="个人中心" style="margin-left: auto; width: 36px; height: 36px; border-radius: 999px; background: #33291F; color: #F3D9B0; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px">L</a>
+    </div>
+  </header>
+
+  <main style="max-width: 1360px; margin: 0 auto; padding: 28px 32px 64px; display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start">
+
+    <section aria-label="搜索结果" style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+      <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px">
+        <h1 style="margin: 0; font-size: 20px; font-weight: 700">“wgl” 的结果</h1>
+        <span style="color: #8F877D; font-size: 14px">按拼音首字母匹配到 3 部 · 已合并 11 个片源条目</span>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px">
+        <button aria-pressed="true" style="height: 34px; padding: 0 14px; border-radius: 999px; border: 0; background: #F2EEE8; color: #0E0D0C; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer">全部 3</button>
+        <button aria-pressed="false" style="height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid #2E2A26; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px; cursor: pointer">电视剧 2</button>
+        <button aria-pressed="false" style="height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid #2E2A26; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px; cursor: pointer">电影 1</button>
+      </div>
+
+      <sc-for list="{{results}}" as="r" hint-placeholder-count="3">
+        <article style="display: flex; flex-wrap: wrap; gap: 22px; padding: 20px; border-radius: 14px; background: #171513; border: 1px solid #2E2A26">
+          <a href="Detail.dc.html" aria-label="{{r.title}} 详情" style="flex: 0 0 120px; aspect-ratio: 2 / 3; border-radius: 8px; background: {{r.tint}}; border: 1px solid rgba(255,255,255,0.06)"></a>
+          <div style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+            <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px">
+              <h2 style="margin: 0; font-family: 'Noto Serif SC', serif; font-size: 24px; font-weight: 900"><a href="Detail.dc.html" style="color: #F2EEE8">{{r.title}}</a></h2>
+              <span style="font-size: 13px; color: #B5ADA3">{{r.pinyin}}</span>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; color: #B5ADA3">
+              <span>{{r.meta}}</span>
+            </div>
+            <p style="margin: 0; color: #B5ADA3; font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">{{r.desc}}</p>
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px">
+              <span style="color: #8F877D">片源</span>
+              <sc-for list="{{r.sources}}" as="s" hint-placeholder-count="3">
+                <span style="display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; background: #211E1B; color: #F2EEE8">
+                  <span style="width: 7px; height: 7px; border-radius: 999px; background: {{s.color}}"></span>{{s.name}}
+                </span>
+              </sc-for>
+            </div>
+          </div>
+          <div style="flex: 0 0 auto; display: flex; flex-direction: column; gap: 10px; justify-content: center">
+            <a href="Player.dc.html" style="height: 44px; padding: 0 22px; border-radius: 999px; background: {{accent}}; color: #0E0D0C; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>立即播放
+            </a>
+            <button style="height: 44px; padding: 0 22px; border-radius: 999px; border: 1px solid #4A443D; background: transparent; color: #F2EEE8; font: inherit; cursor: pointer">{{r.follow}}</button>
+          </div>
+        </article>
+      </sc-for>
+    </section>
+
+    <aside style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 24px">
+      <section aria-labelledby="h-sub" style="padding: 22px; border-radius: 14px; border: 1px dashed #4A443D; display: flex; flex-direction: column; gap: 12px">
+        <h2 id="h-sub" style="margin: 0; font-size: 17px; font-weight: 700">没找到想看的？</h2>
+        <p style="margin: 0; color: #B5ADA3; font-size: 14px">订阅这个关键词，任一采集源收录到匹配的片名时，第一时间通知你。</p>
+        <label for="kw" style="font-size: 13px; color: #8F877D">订阅关键词</label>
+        <input id="kw" type="text" value="wgl" style="height: 44px; box-sizing: border-box; padding: 0 14px; border-radius: 10px; border: 1px solid #2E2A26; background: #1A1816; color: #F2EEE8; font: inherit">
+        <button style="height: 44px; border-radius: 10px; border: 0; background: #2A2219; color: #F3D9B0; font: inherit; font-weight: 700; cursor: pointer">预约上线提醒</button>
+      </section>
+
+      <section aria-labelledby="h-his" style="display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; justify-content: space-between; align-items: center">
+          <h2 id="h-his" style="margin: 0; font-size: 16px; font-weight: 700">搜索历史</h2>
+          <button style="height: 32px; border: 0; background: transparent; color: #8F877D; font: inherit; font-size: 13px; cursor: pointer">清空</button>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+          <sc-for list="{{history}}" as="h" hint-placeholder-count="6">
+            <a href="Search.dc.html" style="height: 32px; padding: 0 12px; border-radius: 999px; background: #1A1816; border: 1px solid #2E2A26; color: #B5ADA3; font-size: 13px; display: inline-flex; align-items: center">{{h}}</a>
+          </sc-for>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-tip" style="display: flex; flex-direction: column; gap: 8px; color: #8F877D; font-size: 13px">
+        <h2 id="h-tip" style="margin: 0; font-size: 14px; font-weight: 700; color: #B5ADA3">搜索技巧</h2>
+        <span>支持中文片名、全拼、首字母、繁体、别名与演员名。</span>
+        <span>片名后加年份可精确区分重名，如“晚潮 2024”。</span>
+      </section>
+    </aside>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const ok = '#4FC08D', warn = '#F3D35C', bad = '#E2574C';
+    return {
+      accent: this.props.accent ?? '#F3A73C',
+      history: ['雾港来信', 'sdhs', '第七站台', '北纬三十度', '晚潮 2024', '逆光少年'],
+      results: [
+        { title: '雾港来信', pinyin: 'Wù Gǎng Lái Xìn', tint: '#3B2A20', meta: '2026 · 内地 · 电视剧 · 悬疑 / 年代 · 更新至 18 集 / 共 36 集', desc: '[剧情简介：由采集源或 TMDB 提供，最多显示两行，超出省略。]', follow: '追剧中 ✓',
+          sources: [{ name: '非凡 · 高清', color: ok }, { name: '量子 · 1080P', color: ok }, { name: '红牛', color: warn }, { name: '暴风', color: bad }] },
+        { title: '雾港来信 第二季', pinyin: 'Wù Gǎng Lái Xìn', tint: '#23303F', meta: '2027 · 内地 · 电视剧 · 待播', desc: '[剧情简介]', follow: '+ 追剧',
+          sources: [{ name: '非凡 · 预告', color: ok }] },
+        { title: '无光岭', pinyin: 'Wú Guāng Lǐng', tint: '#2B3A2A', meta: '2025 · 内地 · 电影 · 犯罪 · 118 分钟', desc: '[剧情简介]', follow: '+ 收藏',
+          sources: [{ name: '量子 · 1080P', color: ok }, { name: '红牛', color: ok }] }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

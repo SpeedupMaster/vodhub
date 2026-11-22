@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 手机追剧</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', system-ui, sans-serif; font-size: 15px; line-height: 1.55; display: flex; flex-direction: column">
+
+  <header style="position: sticky; top: 0; z-index: 3; background: rgba(14,13,12,0.95); padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 12px">
+    <h1 style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 26px">追剧</h1>
+    <div role="tablist" aria-label="追剧分组" style="display: flex; gap: 6px; overflow-x: auto">
+      <button role="tab" aria-selected="true" style="flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 999px; border: 0; background: #F2EEE8; color: #0E0D0C; font: inherit; font-size: 14px; font-weight: 700">有新集 3</button>
+      <button role="tab" aria-selected="false" style="flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid #2E2A26; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px">全部 9</button>
+      <button role="tab" aria-selected="false" style="flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid #2E2A26; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px">通知</button>
+      <button role="tab" aria-selected="false" style="flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid #2E2A26; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px">记录</button>
+    </div>
+  </header>
+
+  <main style="flex: 1; padding: 6px 16px 24px; display: flex; flex-direction: column; gap: 12px">
+    <sc-for list="{{items}}" as="it" hint-placeholder-count="5">
+      <a href="MobilePlayer.dc.html" style="display: flex; gap: 12px; padding: 12px; border-radius: 12px; background: #171513; border: 1px solid #2E2A26; color: #F2EEE8">
+        <span style="flex: 0 0 60px; height: 90px; border-radius: 6px; background: {{it.tint}}; position: relative">
+          <sc-if value="{{it.hasFresh}}" hint-placeholder-val="{{ true }}"><span style="position: absolute; top: -6px; right: -6px; min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: {{accent}}; color: #0E0D0C; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">+{{it.fresh}}</span></sc-if>
+        </span>
+        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; justify-content: center">
+          <span style="font-weight: 700; font-size: 16px">{{it.title}}</span>
+          <span style="font-size: 13px; color: #B5ADA3">{{it.meta}}</span>
+          <span style="display: flex; align-items: center; gap: 8px">
+            <span style="flex: 1; height: 3px; border-radius: 2px; background: #2E2A26; position: relative">
+              <span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{it.aired}}; background: #4A443D; border-radius: 2px"></span>
+              <span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{it.seen}}; background: {{accent}}; border-radius: 2px"></span>
+            </span>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8F877D">{{it.ratio}}</span>
+          </span>
+          <span style="font-size: 12px; color: #8F877D">{{it.next}}</span>
+        </span>
+      </a>
+    </sc-for>
+  </main>
+
+  <nav aria-label="底部导航" style="position: sticky; bottom: 0; background: rgba(19,17,16,0.97); border-top: 1px solid #2E2A26; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 4px 0 10px">
+    <a href="MobileHome.dc.html" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #B5ADA3; font-size: 11px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>首页</a>
+    <a href="Browse.dc.html" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #B5ADA3; font-size: 11px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>分类</a>
+    <a href="MobileFollowing.dc.html" aria-current="page" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: {{accent}}; font-size: 11px; font-weight: 700">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>追剧</a>
+    <a href="Settings.dc.html" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #B5ADA3; font-size: 11px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>我的</a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const it = (title, tint, seen, aired, total, fresh, meta, next) => ({
+      title, tint, meta, next, fresh, hasFresh: fresh > 0,
+      seen: Math.round(seen / total * 100) + '%', aired: Math.round(aired / total * 100) + '%', ratio: seen + '/' + aired + '/' + total
+    });
+    return {
+      accent: this.props.accent ?? '#F3A73C',
+      items: [
+        it('雾港来信', '#3B2A20', 11, 18, 36, 2, '看到第 12 集 · 23:14', '下次：周一 20:00'),
+        it('山海旧事', '#2B3A2A', 12, 15, 40, 3, '看完第 12 集', '下次：今晚 22:00'),
+        it('深蓝回声', '#23303F', 6, 8, 16, 2, '看完第 6 集', '下次：周五 18:00'),
+        it('长夜灯塔', '#1F3340', 9, 9, 24, 0, '已追平', '下次：明天 20:00'),
+        it('第七站台', '#33243D', 20, 24, 24, 0, '已完结 · 剩 4 集', '昨天完结')
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
