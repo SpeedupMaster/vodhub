@@ -1,4 +1,6 @@
 import cookie from '@fastify/cookie';
+import { createReadStream } from 'node:fs';
+import { sql } from 'drizzle-orm';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyServerOptions } from 'fastify';
 import { z, ZodError } from 'zod';
@@ -19,6 +21,15 @@ import { CatalogService } from './services/catalog.ts';
 import { DashboardService } from './services/dashboard.ts';
 import { SettingsService } from './services/settings.ts';
 import { VideoAdminError, VideosAdminService } from './services/videos-admin.ts';
+import { FingerprintError, FingerprintService } from './ads/fingerprints.ts';
+import { registerPolishTasks, wireTaskAlerts } from './jobs/polish.ts';
+import { ImageService, type LookupFn } from './meta/images.ts';
+import { TmdbError, TmdbService } from './meta/tmdb.ts';
+import { Sealer } from './notify/secrets.ts';
+import { BackupError, BackupService, type BackupDriver } from './services/backups.ts';
+import { CalendarService } from './services/calendar.ts';
+import { MergeService } from './services/merges.ts';
+import { systemInfo } from './services/system.ts';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -53,6 +64,14 @@ export interface AppDeps {
   vapidSubject?: string | null;
   /** 推送渠道和追剧可播放校验用的 fetch（测试注入），默认同 healthFetch */
   notifyFetch?: FetchLike;
+  /** TMDB 接口用的 fetch（测试注入） */
+  tmdbFetch?: FetchLike;
+  /** TMDB 请求之间的间隔（毫秒），默认 250 */
+  tmdbDelayMs?: number;
+  /** 图片代理：不传时不缓存、直接跳转原图 */
+  images?: { dir: string; maxMb: number; enabled: boolean; allowPrivate?: boolean; fetch?: FetchLike; lookup?: LookupFn };
+  /** 每日备份：driver 来自 openDb 的句柄 */
+  backup?: { driver: BackupDriver; dir: string; keep: number; hour: number };
 }
 
 const id = z.coerce.number().int().positive();
@@ -149,6 +168,21 @@ export async function buildApp(deps: AppDeps) {
   const follow = new FollowService(deps.db, collector, health, notify, { fetch: notifyFetch, now: deps.now, log: app.log });
   app.decorate('follow', follow);
   wireBreakerAlerts(deps.db, health, notify);
+  const videosAdmin = new VideosAdminService(deps.db);
+  const merges = new MergeService(deps.db, settings, videosAdmin);
+  const fingerprints = new FingerprintService(deps.db, settings, deps.now);
+  const tmdb = new TmdbService(deps.db, settings, new Sealer(deps.secretKey ?? DEV_SECRET_KEY), { fetch: deps.tmdbFetch, now: deps.now, log: app.log, delayMs: deps.tmdbDelayMs });
+  const imgOpts = deps.images ?? { dir: '', maxMb: 0, enabled: false };
+  const images = new ImageService(deps.db, tmdb, { ...imgOpts, now: deps.now, log: app.log });
+  const backups = new BackupService(deps.backup?.driver ?? null, {
+    dir: deps.backup?.dir ?? '',
+    keep: deps.backup?.keep ?? 7,
+    hour: deps.backup?.hour ?? 4,
+    now: deps.now,
+    log: app.log,
+  });
+  const calendar = new CalendarService(deps.db, deps.now);
+
   const tasks = new TaskRunner(app.log);
   registerDefaultTasks(tasks, {
     db: deps.db,
@@ -156,17 +190,26 @@ export async function buildApp(deps: AppDeps) {
     health,
     log: app.log,
     collectIntervalMin: deps.collectIntervalMin ?? 20,
-    afterCollect: () => follow.check(),
+    afterCollect: async () => {
+      await follow.check();
+      await merges.scan();
+    },
+    async extraCleanup() {
+      const fp = await fingerprints.cleanup();
+      const img = imgOpts.enabled ? await images.cleanup() : 0;
+      return `清理指纹候选 ${fp} 条${img ? `、图片缓存 ${img} 个` : ''}`;
+    },
   });
   registerFollowTasks(tasks, { follow, notify });
+  registerPolishTasks(tasks, { tmdb, merges, backups: deps.backup ? backups : null });
+  wireTaskAlerts(tasks, notify);
   app.decorate('tasks', tasks);
   app.addHook('onClose', async () => tasks.stop());
-  const proxy = new HlsProxy(deps.db, settings, deps.cookieSecret, deps.hlsFetch);
+  const proxy = new HlsProxy(deps.db, settings, deps.cookieSecret, deps.hlsFetch, fingerprints);
   const catalog = new CatalogService(deps.db, settings, proxy, health, follow);
   const admin = new AdminService(deps.db, collector, health);
-  const dashboard = new DashboardService(deps.db, health, admin, tasks);
-  const adsAdmin = new AdsAdminService(deps.db, settings, proxy);
-  const videosAdmin = new VideosAdminService(deps.db);
+  const dashboard = new DashboardService(deps.db, health, admin, tasks, { merges, backups: deps.backup ? backups : null });
+  const adsAdmin = new AdsAdminService(deps.db, settings, proxy, fingerprints);
 
   await app.register(cookie, { secret: deps.cookieSecret });
   registerAuth(app, deps.sitePassword, deps.cookieSecure);
@@ -179,7 +222,15 @@ export async function buildApp(deps: AppDeps) {
     }
     if (err instanceof SourceBusyError || err instanceof TaskBusyError) return reply.code(409).send({ error: err.message });
     if (err instanceof ProxyError) return reply.code(err.status).send({ error: err.message });
-    if (err instanceof VideoAdminError || err instanceof NotifyError || err instanceof FollowError) return reply.code(400).send({ error: err.message });
+    if (
+      err instanceof VideoAdminError ||
+      err instanceof NotifyError ||
+      err instanceof FollowError ||
+      err instanceof FingerprintError ||
+      err instanceof BackupError
+    )
+      return reply.code(400).send({ error: err.message });
+    if (err instanceof TmdbError) return reply.code(err.fatal ? 502 : 400).send({ error: err.message });
     const status = (err as { statusCode?: number }).statusCode ?? 500;
     if (status >= 500) req.log.error(err);
     return reply.code(status).send({ error: status >= 500 ? '服务器内部错误' : (err as Error).message });
@@ -343,6 +394,7 @@ export async function buildApp(deps: AppDeps) {
       finishedAlert: z.boolean(),
       onlineAlert: z.boolean(),
       lineAlert: z.boolean(),
+      systemAlert: z.boolean(),
     })
     .partial();
 
@@ -483,7 +535,13 @@ export async function buildApp(deps: AppDeps) {
   app.get('/api/admin/ads', () => adsAdmin.overview());
   app.put('/api/admin/ads/settings', (req) => {
     const body = z
-      .object({ enabled: z.boolean(), threshold: z.number().int().min(10).max(200), maxRemoveRatio: z.number().min(0.01).max(0.5) })
+      .object({
+        enabled: z.boolean(),
+        threshold: z.number().int().min(10).max(200),
+        maxRemoveRatio: z.number().min(0.01).max(0.5),
+        fingerprint: z.boolean(),
+        fingerprintMinVideos: z.number().int().min(2).max(50),
+      })
       .partial()
       .parse(req.body);
     return adsAdmin.updateSettings(body);
@@ -515,6 +573,100 @@ export async function buildApp(deps: AppDeps) {
     return proxy.debug(body);
   });
 
+  // 广告指纹库（R6）
+  const fpKey = z.object({ key: z.string().min(3).max(500) });
+  app.get('/api/admin/ads/fingerprints', (req) => {
+    const q = z
+      .object({
+        status: z.enum(['active', 'candidate', 'auto', 'manual', 'ignored']).optional(),
+        q: z.string().max(100).optional(),
+        page,
+        pageSize: z.coerce.number().int().min(1).max(100).default(50),
+      })
+      .parse(req.query);
+    return fingerprints.list(q);
+  });
+  app.post('/api/admin/ads/fingerprints', async (req, reply) => {
+    const { urls } = z.object({ urls: z.array(z.string().max(2000)).min(1).max(500) }).parse(req.body);
+    return reply.code(201).send({ added: await fingerprints.addManual(urls) });
+  });
+  app.patch('/api/admin/ads/fingerprints', async (req) => {
+    const body = fpKey.extend({ status: z.enum(['manual', 'ignored', 'candidate']) }).parse(req.body);
+    await fingerprints.setStatus(body.key, body.status);
+    return { ok: true };
+  });
+  app.delete('/api/admin/ads/fingerprints', async (req) => {
+    const { key } = fpKey.parse(req.query);
+    await fingerprints.remove(key);
+    return { ok: true };
+  });
+
+  // 待确认合并队列
+  app.get('/api/admin/merges', () => merges.list());
+  app.post('/api/admin/merges/scan', () => merges.scan());
+  app.post('/api/admin/merges/:id', (req) => {
+    const { id: mergeId } = z.object({ id }).parse(req.params);
+    const body = z.object({ action: z.enum(['merge', 'reject']), keep: z.enum(['target', 'video']).default('target') }).parse(req.body);
+    return merges.resolve(mergeId, body.action, body.keep);
+  });
+
+  // TMDB 元数据
+  app.put('/api/admin/tmdb', async (req) => {
+    const body = z
+      .object({
+        key: z.string().trim().max(400).nullable(),
+        apiBase: z.string().trim().url(),
+        imageBase: z.string().trim().url(),
+        language: z.string().trim().regex(/^[a-z]{2}(-[A-Z]{2})?$/, '语言格式如 zh-CN'),
+      })
+      .partial()
+      .parse(req.body);
+    await tmdb.configure(body);
+    return (await sysInfo()).tmdb;
+  });
+  app.post('/api/admin/videos/:id/tmdb', async (req) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    const body = z
+      .discriminatedUnion('action', [
+        z.object({
+          action: z.literal('manual'),
+          tmdbId: z.number().int().positive(),
+          type: z.enum(['tv', 'movie']),
+          season: z.number().int().min(0).max(100).nullable().default(null),
+        }),
+        z.object({ action: z.literal('none') }),
+        z.object({ action: z.literal('rematch') }),
+      ])
+      .parse(req.body);
+    if (body.action === 'rematch') return { tmdb: await tmdb.rematch(videoId) };
+    return { tmdb: await tmdb.setManual(videoId, body.action === 'none' ? null : body) };
+  });
+
+  // 系统与备份
+  const sysInfo = () =>
+    systemInfo({ dbKind: deps.backup?.driver.kind ?? 'pglite', backups, tmdb, images, imageMaxMb: imgOpts.maxMb, settings, tasks });
+  app.get('/api/admin/system', () => sysInfo());
+  app.post('/api/admin/backups', async (_req, reply) => reply.code(201).send(await backups.run()));
+  app.get('/api/admin/backups/:name', async (req, reply) => {
+    const { name } = z.object({ name: z.string().max(80) }).parse(req.params);
+    const file = backups.path(name);
+    const stream = createReadStream(file);
+    await new Promise<void>((ok, fail) => {
+      stream.once('open', () => ok());
+      stream.once('error', () => fail(new BackupError('备份文件不存在')));
+    });
+    return reply
+      .header('content-type', 'application/octet-stream')
+      .header('content-disposition', `attachment; filename="${name}"`)
+      .send(stream);
+  });
+  app.delete('/api/admin/backups/:name', async (req) => {
+    const { name } = z.object({ name: z.string().max(80) }).parse(req.params);
+    await backups.remove(name);
+    return { ok: true };
+  });
+  app.delete('/api/admin/images/cache', async () => ({ removed: imgOpts.enabled ? await images.clear() : 0 }));
+
   // 影片管理：合并 / 拆分
   app.get('/api/admin/videos', (req) => {
     const q = z.object({ q: z.string().max(50).default(''), page, pageSize: z.coerce.number().int().min(1).max(100).default(30) }).parse(req.query);
@@ -540,7 +692,42 @@ export async function buildApp(deps: AppDeps) {
     return admin.runs(q.limit, q.sourceId);
   });
 
-  app.get('/api/health', { logLevel: 'warn' }, () => ({ ok: true }));
+  // 更新日历
+  app.get('/api/calendar', (req) => {
+    const q = z
+      .object({ scope: z.enum(['following', 'all']).default('following'), offset: z.coerce.number().int().min(-8).max(4).default(0) })
+      .parse(req.query);
+    return calendar.week(req.userKey, q.scope, q.offset);
+  });
+
+  // 海报 / 背景图代理
+  app.get('/api/img/:kind/:id', { logLevel: 'warn' }, async (req, reply) => {
+    const p = z.object({ kind: z.enum(['poster', 'backdrop']), id }).parse(req.params);
+    const q = z.object({ w: z.coerce.number().int().min(1).max(4000).optional() }).passthrough().parse(req.query);
+    if (!images.enabled) {
+      const url = await images.redirect(p.kind, p.id);
+      return url ? reply.redirect(url, 302) : reply.code(404).send({ error: '没有图片' });
+    }
+    const img = await images.get(p.kind, p.id, q.w);
+    if (!img) return reply.code(404).header('cache-control', 'private, max-age=600').send({ error: '图片不可用' });
+    if (req.headers['if-none-match'] === img.etag) return reply.code(304).send();
+    return reply
+      .header('content-type', img.contentType)
+      .header('cache-control', 'private, max-age=2592000, immutable')
+      .header('etag', img.etag)
+      .send(createReadStream(img.file));
+  });
+
+  // 健康检查：数据库连不上时返回 503，供 Docker / 反代探活
+  app.get('/api/health', { logLevel: 'warn' }, async (_req, reply) => {
+    try {
+      await deps.db.execute(sql`select 1`);
+      return { ok: true };
+    } catch {
+      return reply.code(503).send({ ok: false, error: '数据库不可用' });
+    }
+  });
+
 
   // ---------- 前端静态文件（生产环境，SPA 回退到 index.html） ----------
   if (deps.webDist) {

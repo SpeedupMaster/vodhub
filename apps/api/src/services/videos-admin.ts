@@ -2,7 +2,7 @@ import { normalizeTitle, stripVersionSuffix, type AdminVideoDetail, type AdminVi
 import { and, desc, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 import { titlePinyin } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
-import { categories, episodes, playLines, sources, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
+import { categories, episodes, episodeUpdates, keywordSubs, notifications, playLines, sources, subscriptions, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
 
 export class VideoAdminError extends Error {}
 
@@ -54,11 +54,22 @@ export class VideosAdminService {
 
   async detail(id: number): Promise<AdminVideoDetail | null> {
     const [v] = await this.db
-      .select({ ...rowColumns, aliases: videos.aliases })
+      .select({
+        ...rowColumns,
+        aliases: videos.aliases,
+        tmdbStatus: videos.tmdbStatus,
+        tmdbId: videos.tmdbId,
+        tmdbType: videos.tmdbType,
+        tmdbSeason: videos.tmdbSeason,
+        tmdbTitle: videos.tmdbTitle,
+        rating: videos.rating,
+        tmdbSyncedAt: videos.tmdbSyncedAt,
+      })
       .from(videos)
       .leftJoin(categories, eq(categories.id, videos.categoryId))
       .where(eq(videos.id, id));
     if (!v) return null;
+    const { tmdbStatus, tmdbId, tmdbType, tmdbSeason, tmdbTitle, rating, tmdbSyncedAt, ...video } = v;
     const rows = await this.db
       .select({
         id: videoSources.id,
@@ -74,7 +85,13 @@ export class VideosAdminService {
       .innerJoin(sources, eq(sources.id, videoSources.sourceId))
       .where(eq(videoSources.videoId, id))
       .orderBy(desc(sources.weight), videoSources.id);
-    return { video: { ...v, updatedAt: v.updatedAt.toISOString() }, sources: rows };
+    return {
+      video: { ...video, updatedAt: video.updatedAt.toISOString() },
+      sources: rows,
+      tmdb: tmdbStatus
+        ? { status: tmdbStatus, id: tmdbId, type: tmdbType, season: tmdbSeason, title: tmdbTitle, rating, syncedAt: tmdbSyncedAt?.toISOString() ?? null }
+        : null,
+    };
   }
 
   /** 把 fromId 合并进 targetId：片源、观看记录、个人设置都转过去，fromId 的片名记为别名 */
@@ -97,6 +114,14 @@ export class VideosAdminService {
         update ${videoPrefs} set video_id = ${targetId}
         where video_id = ${fromId}
           and not exists (select 1 from ${videoPrefs} p2 where p2.user_key = "video_prefs".user_key and p2.video_id = ${targetId})`);
+      // 追剧：目标影片没追的转过去（提醒基线保留较大的那个，避免重复提醒）
+      await tx.execute(sql`
+        update ${subscriptions} set video_id = ${targetId}
+        where video_id = ${fromId}
+          and not exists (select 1 from ${subscriptions} s2 where s2.user_key = "subscriptions".user_key and s2.video_id = ${targetId})`);
+      await tx.update(notifications).set({ videoId: targetId }).where(eq(notifications.videoId, fromId));
+      await tx.update(keywordSubs).set({ matchedVideoId: targetId }).where(eq(keywordSubs.matchedVideoId, fromId));
+      await tx.update(episodeUpdates).set({ videoId: targetId }).where(eq(episodeUpdates.videoId, fromId));
 
       const aliases = [...new Set([...target.aliases, ...from.aliases, from.title].filter((a) => a && a !== target.title))];
       await tx.update(videos).set({ aliases }).where(eq(videos.id, targetId));

@@ -58,7 +58,7 @@ async function logout() {
         <input id="global-search" v-model="q" type="search" placeholder="片名、拼音首字母、演员" autocomplete="off" />
       </form>
       <div class="tools">
-        <RouterLink to="/following" class="nav-link" :class="{ on: route.path === '/following' || route.path === '/settings' }">
+        <RouterLink to="/following" class="nav-link" :class="{ on: ['/following', '/settings', '/calendar'].includes(route.path) }">
           我的追剧
           <span v-if="unread" class="dot-count mono" :aria-label="`${unread} 条未读通知`">{{ unread > 99 ? '99+' : unread }}</span>
         </RouterLink>

@@ -4,6 +4,7 @@ const links = [
   { to: '/admin/sources', label: '采集源与健康' },
   { to: '/admin/ad-rules', label: '去广告' },
   { to: '/admin/videos', label: '影片管理' },
+  { to: '/admin/system', label: '系统与备份' },
 ];
 </script>
 

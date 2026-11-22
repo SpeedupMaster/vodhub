@@ -19,6 +19,8 @@ const app = await buildApp({
   secretKey: config.secretKey,
   publicUrl: config.publicUrl,
   vapidSubject: config.vapidSubject,
+  images: { dir: config.imageCacheDir, maxMb: config.imageCacheMaxMb, enabled: config.imageProxy, allowPrivate: !config.isProd },
+  backup: { driver: handle, dir: config.backupDir, keep: config.backupKeep, hour: config.backupHour },
 });
 
 if (!config.sitePassword) app.log.warn('未设置 SITE_PASSWORD：当前不需要登录，仅限本机开发使用');

@@ -59,6 +59,12 @@ export interface VideoDetail {
     actors: string | null;
     description: string | null;
     category: Category | null;
+    /** TMDB 评分（0–10） */
+    rating: number | null;
+    /** 横幅图（TMDB），本站图片代理地址 */
+    backdrop: string | null;
+    /** 下一集的播出日期（TMDB），YYYY-MM-DD */
+    nextAir: { date: string; ep: number | null } | null;
   };
   lines: LineInfo[];
   history: HistoryEntry | null;
@@ -167,6 +173,32 @@ export interface AdFilterSettings {
   enabled: boolean;
   threshold: number;
   maxRemoveRatio: number;
+  /** R6：是否用指纹库识别广告 */
+  fingerprint: boolean;
+  /** 同一分片出现在多少部不同影片里就自动认定为广告 */
+  fingerprintMinVideos: number;
+}
+
+/** candidate：还在观察；auto：出现在足够多的影片里，自动认定；manual：手动加入；ignored：手动排除，不再认定 */
+export type FingerprintStatus = 'candidate' | 'auto' | 'manual' | 'ignored';
+
+export interface AdFingerprintItem {
+  key: string;
+  sampleUrl: string;
+  status: FingerprintStatus;
+  /** 出现过的不同影片数 */
+  videoCount: number;
+  /** 被记录的次数（每次拉取未缓存的 m3u8 算一次） */
+  seenCount: number;
+  durationSec: number | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+export interface AdFingerprintList {
+  items: AdFingerprintItem[];
+  total: number;
+  counts: Record<FingerprintStatus, number>;
 }
 
 export interface AdRuleItem {
@@ -185,6 +217,8 @@ export interface AdRulesOverview {
   settings: AdFilterSettings;
   builtin: { id: string; name: string; points: number; desc: string; hits7d: number }[];
   rules: AdRuleItem[];
+  /** 指纹库条数（生效中 = auto + manual） */
+  fingerprints: { active: number; candidates: number };
 }
 
 export interface AdDebugResult {
@@ -222,6 +256,99 @@ export interface AdminVideoSource {
 export interface AdminVideoDetail {
   video: AdminVideoRow & { aliases: string[] };
   sources: AdminVideoSource[];
+  tmdb: TmdbMatch | null;
+}
+
+/** TMDB 匹配状态：matched 自动匹配；manual 手动指定；none 没找到或手动设为不匹配 */
+export interface TmdbMatch {
+  status: 'matched' | 'manual' | 'none';
+  id: number | null;
+  type: 'tv' | 'movie' | null;
+  season: number | null;
+  title: string | null;
+  rating: number | null;
+  syncedAt: string | null;
+}
+
+/** 待确认合并：新采集的影片和已有影片疑似同一部 */
+export interface MergeCandidateItem {
+  id: number;
+  /** 0–1，综合片名、年份、导演主演 */
+  score: number;
+  reasons: string[];
+  createdAt: string;
+  /** 新出现的影片（合并时被并入 target） */
+  video: MergeSide;
+  target: MergeSide;
+}
+
+export interface MergeSide {
+  id: number;
+  title: string;
+  year: number | null;
+  area: string | null;
+  category: string | null;
+  director: string | null;
+  actors: string | null;
+  latestEp: number | null;
+  totalEps: number | null;
+  doubanId: string | null;
+  sources: string[];
+}
+
+export interface MergeCandidateList {
+  items: MergeCandidateItem[];
+  pending: number;
+}
+
+// ---------------------------------------------------------------- 更新日历
+
+export interface CalendarEntry {
+  video: VideoCard;
+  /** updated：本站已采集到；aired：TMDB 播出日；expected：按以往更新规律推测 */
+  kind: 'updated' | 'aired' | 'expected';
+  ep: number | null;
+  /** 已更新时的时间（HH:MM） */
+  time: string | null;
+  following: boolean;
+}
+
+export interface CalendarDay {
+  /** YYYY-MM-DD */
+  date: string;
+  /** 1–7，周一为 1 */
+  weekday: number;
+  today: boolean;
+  entries: CalendarEntry[];
+}
+
+export interface CalendarWeek {
+  scope: 'following' | 'all';
+  /** 0 = 本周，-1 = 上周 */
+  offset: number;
+  days: CalendarDay[];
+}
+
+// ---------------------------------------------------------------- 系统与备份
+
+export interface BackupFile {
+  name: string;
+  size: number;
+  createdAt: string;
+}
+
+export interface SystemInfo {
+  db: 'pglite' | 'postgres';
+  backups: { dir: string; keep: number; hour: number; files: BackupFile[]; available: boolean; note: string | null };
+  tmdb: {
+    configured: boolean;
+    apiBase: string;
+    language: string;
+    counts: { matched: number; none: number; pending: number };
+    lastError: string | null;
+  };
+  images: { enabled: boolean; dir: string; files: number; bytes: number; maxMb: number; webp: boolean };
+  tasks: AdminTask[];
 }
 
 // ---------------------------------------------------------------- 健康检测
@@ -311,18 +438,20 @@ export interface AdminDashboard {
     playFailRate24h: number | null;
     playReports24h: number;
     adGroupsToday: number;
+    /** 今天去掉的广告段里，指纹库命中的占比 */
+    fingerprintShareToday: number | null;
   };
   /** 每个源近 24 小时的可用性，按小时分格（最旧在前） */
   uptime: { sourceId: number; name: string; pct: number | null; cells: ('ok' | 'warn' | 'bad' | 'none')[] }[];
   runs: CollectRun[];
-  todos: { kind: 'breaker' | 'stale' | 'categories' | 'degraded'; text: string; sub: string; href: string }[];
+  todos: { kind: 'breaker' | 'stale' | 'categories' | 'degraded' | 'merge' | 'task' | 'backup'; text: string; sub: string; href: string }[];
   tasks: AdminTask[];
   schedulerOn: boolean;
 }
 
 // ---------------------------------------------------------------- M4 追剧与通知
 
-export type NotifyKind = 'episode' | 'finished' | 'online' | 'line' | 'test';
+export type NotifyKind = 'episode' | 'finished' | 'online' | 'line' | 'system' | 'test';
 
 export interface NotificationItem {
   id: number;
@@ -374,6 +503,8 @@ export interface NotifyPrefs {
   onlineAlert: boolean;
   /** 采集源熔断 / 恢复时提醒 */
   lineAlert: boolean;
+  /** 定时任务（采集、备份等）失败和恢复时提醒 */
+  systemAlert: boolean;
 }
 
 export interface PushSetup {

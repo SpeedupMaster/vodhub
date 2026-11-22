@@ -12,6 +12,7 @@ import {
   type MasterPlaylist,
 } from '@vodhub/shared';
 import { and, eq, isNull, or, sql } from 'drizzle-orm';
+import type { FingerprintService } from '../ads/fingerprints.ts';
 import type { FetchLike } from '../collector/applecms.ts';
 import type { Db } from '../db/client.ts';
 import { adRuleHits, adRules, episodes, playLines, sources, videoSources } from '../db/schema.ts';
@@ -39,6 +40,7 @@ export interface ProxiedPlaylist {
 
 interface EpisodeTarget {
   episodeId: number;
+  videoId: number;
   url: string;
   sourceId: number;
   headers: Record<string, string>;
@@ -80,7 +82,17 @@ export class HlsProxy {
     private settings: SettingsService,
     private secret: string,
     private fetchImpl: FetchLike = fetch,
-  ) {}
+    private fingerprints?: FingerprintService,
+  ) {
+    fingerprints?.onChange(() => this.cache.clear());
+  }
+
+  /** R6 的判断函数；指纹库关闭时返回 undefined */
+  private async fingerprintTest(enabled: boolean) {
+    if (!enabled || !this.fingerprints) return undefined;
+    const keys = await this.fingerprints.activeKeys();
+    return keys.size ? (k: string) => keys.has(k) : undefined;
+  }
 
   /** 规则变化后清空缓存 */
   invalidate() {
@@ -102,7 +114,7 @@ export class HlsProxy {
 
   private async target(episodeId: number): Promise<EpisodeTarget> {
     const [row] = await this.db
-      .select({ url: episodes.url, sourceId: sources.id, headers: sources.headers, adFilter: sources.adFilter })
+      .select({ url: episodes.url, videoId: videoSources.videoId, sourceId: sources.id, headers: sources.headers, adFilter: sources.adFilter })
       .from(episodes)
       .innerJoin(playLines, eq(playLines.id, episodes.lineId))
       .innerJoin(videoSources, eq(videoSources.id, playLines.videoSourceId))
@@ -186,9 +198,11 @@ export class HlsProxy {
         threshold: settings.threshold,
         maxRemoveRatio: settings.maxRemoveRatio,
         rules: await this.rulesFor(t.sourceId),
+        fingerprint: await this.fingerprintTest(settings.fingerprint),
       });
       value = { body, adsHeader: adsHeader(report) };
       void this.recordHits(report).catch(() => {});
+      void this.fingerprints?.record(t.videoId, playlist, report).catch(() => {});
     } else {
       value = { body: serializeMedia(playlist), adsHeader: null };
     }
@@ -250,6 +264,7 @@ export class HlsProxy {
       threshold: input.threshold ?? settings.threshold,
       maxRemoveRatio: settings.maxRemoveRatio,
       rules: await this.rulesFor(sourceId),
+      fingerprint: await this.fingerprintTest(settings.fingerprint),
     });
     const removed = new Set(report.skipped ? [] : report.groups.flatMap((g) => g.removed));
     const lines: AdDebugResult['lines'] = playlist.header.map((text) => ({ text, removed: false }));

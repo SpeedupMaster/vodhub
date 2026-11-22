@@ -125,6 +125,7 @@ async function readAll() {
       <h1 class="title-serif">我的追剧</h1>
       <nav class="tabs" aria-label="我的">
         <RouterLink to="/following" class="tab on" aria-current="page">追剧 <span class="mono">{{ data?.items.length ?? '' }}</span></RouterLink>
+        <RouterLink to="/calendar" class="tab">更新日历</RouterLink>
         <RouterLink to="/history" class="tab">观看记录</RouterLink>
         <RouterLink to="/settings" class="tab">推送设置</RouterLink>
       </nav>

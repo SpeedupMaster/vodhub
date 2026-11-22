@@ -20,10 +20,20 @@ import type { HealthService } from '../health/service.ts';
 import type { HlsProxy } from '../hls/proxy.ts';
 import type { SettingsService } from './settings.ts';
 
+/**
+ * 海报走本站图片代理（/api/img/poster/:id）：防盗链、失效时回退 TMDB 海报、缓存成 WebP。
+ * v 参数是原图地址的短哈希，原图换了地址浏览器缓存自然失效。
+ */
+export const posterUrl = sql<string | null>`case when coalesce(${videos.poster}, ${videos.tmdbPoster}) is null then null
+  else '/api/img/poster/' || ${videos.id} || '?v=' || substr(md5(coalesce(${videos.poster}, '') || '|' || coalesce(${videos.tmdbPoster}, '')), 1, 8) end`;
+
+export const backdropUrl = sql<string | null>`case when ${videos.backdrop} is null then null
+  else '/api/img/backdrop/' || ${videos.id} || '?v=' || substr(md5(${videos.backdrop}), 1, 8) end`;
+
 export const cardColumns = {
   id: videos.id,
   title: videos.title,
-  poster: videos.poster,
+  poster: posterUrl,
   year: videos.year,
   area: videos.area,
   remarks: videos.remarks,
@@ -37,6 +47,20 @@ export const cardColumns = {
 export type CardRow = Omit<VideoCard, 'updatedAt'> & { updatedAt: Date };
 
 export const toCard = (r: CardRow): VideoCard => ({ ...r, updatedAt: r.updatedAt.toISOString() });
+
+/** 下一集的播出日期（TMDB 排期里第一个今天及以后、且比当前更新集数大的） */
+export function nextAir(airDates: { ep: number; date: string }[] | null, latestEp: number | null, finished: boolean, now = new Date()) {
+  if (!airDates?.length || finished) return null;
+  const today = localDate(now);
+  const next = airDates.find((a) => a.date >= today && (latestEp == null || a.ep > latestEp));
+  return next ? { date: next.date, ep: next.ep } : null;
+}
+
+/** 服务器本地时区的 YYYY-MM-DD */
+export function localDate(d: Date) {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
 
 const toHistory = (h: typeof watchHistory.$inferSelect): HistoryEntry => ({
   videoId: h.videoId,
@@ -191,8 +215,9 @@ export class CatalogService {
   }
 
   async detail(videoId: number, userKey: string): Promise<VideoDetail | null> {
-    const [v] = await this.db.select().from(videos).where(eq(videos.id, videoId));
-    if (!v) return null;
+    const [row] = await this.db.select({ v: videos, poster: posterUrl, backdrop: backdropUrl }).from(videos).where(eq(videos.id, videoId));
+    if (!row) return null;
+    const v = { ...row.v, poster: row.poster };
     const [cat] = v.categoryId ? await this.db.select().from(categories).where(eq(categories.id, v.categoryId)) : [];
     const lines = await this.lines(videoId);
     const [h] = await this.db
@@ -213,8 +238,11 @@ export class CatalogService {
         lang: v.lang,
         genres: v.genres,
         director: v.director,
-        actors: v.actors,
-        description: v.description,
+        actors: v.actors || v.tmdbCast,
+        description: v.description || v.tmdbOverview,
+        rating: v.rating,
+        backdrop: row.backdrop,
+        nextAir: nextAir(v.airDates, v.latestEp, v.isFinished),
         category: cat ? { id: cat.id, slug: cat.slug, name: cat.name } : null,
       },
       lines: lineInfos,

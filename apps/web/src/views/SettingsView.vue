@@ -149,6 +149,7 @@ const RULES = [
   { key: 'finishedAlert', label: '完结提醒', hint: '追的剧完结时提醒：“已完结，可以一口气看完了”' },
   { key: 'onlineAlert', label: '预约上线提醒', hint: '预约的片名被收录时提醒，并自动加入追剧' },
   { key: 'lineAlert', label: '线路异常提醒', hint: '采集源熔断（连续失败被暂停）和恢复时提醒，适合站长' },
+  { key: 'systemAlert', label: '系统告警', hint: '后台任务（采集、备份、TMDB 等）失败和恢复时提醒，适合站长' },
 ] as const;
 </script>
 
@@ -158,6 +159,7 @@ const RULES = [
       <h1 class="title-serif">通知与推送</h1>
       <nav class="tabs" aria-label="我的">
         <RouterLink to="/following" class="tab">追剧</RouterLink>
+        <RouterLink to="/calendar" class="tab">更新日历</RouterLink>
         <RouterLink to="/history" class="tab">观看记录</RouterLink>
         <RouterLink to="/settings" class="tab on" aria-current="page">推送设置</RouterLink>
       </nav>

@@ -75,6 +75,16 @@ const status = computed(() => {
   if (v.isFinished) return v.totalEps ? `已完结 · 共${v.totalEps}集` : '已完结';
   return v.latestEp ? `连载中 · 更新至第${v.latestEp}集` : (v.remarks ?? '');
 });
+const nextAir = computed(() => {
+  const n = detail.value?.video.nextAir;
+  if (!n) return '';
+  const d = new Date(`${n.date}T00:00:00`);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.round((d.getTime() - today.getTime()) / 86400_000);
+  const when = days === 0 ? '今天' : days === 1 ? '明天' : `${d.getMonth() + 1}月${d.getDate()}日`;
+  return `${when}播出第 ${n.ep} 集`;
+});
 const playTo = computed(() => {
   const d = detail.value;
   if (!d) return '';
@@ -88,9 +98,12 @@ const playTo = computed(() => {
   <div class="container page">
     <p v-if="error" class="error-box">{{ error }}</p>
     <template v-else-if="detail">
+      <div v-if="detail.video.backdrop" class="backdrop" aria-hidden="true">
+        <img :src="detail.video.backdrop" alt="" @error="detail.video.backdrop = null" />
+      </div>
       <section class="hero">
         <div class="poster">
-          <img v-if="detail.video.poster && !brokenPoster" :src="detail.video.poster" :alt="detail.video.title" referrerpolicy="no-referrer" @error="brokenPoster = true" />
+          <img v-if="detail.video.poster && !brokenPoster" :src="`${detail.video.poster}&w=600`" :alt="detail.video.title" @error="brokenPoster = true" />
           <div v-else class="ph title-serif" aria-hidden="true">{{ detail.video.title.slice(0, 2) }}</div>
         </div>
         <div class="info">
@@ -101,6 +114,8 @@ const playTo = computed(() => {
             <span v-if="detail.video.area" class="badge">{{ detail.video.area }}</span>
             <span v-if="detail.video.lang" class="badge">{{ detail.video.lang }}</span>
             <span v-if="status" class="badge accent">{{ status }}</span>
+            <span v-if="detail.video.rating" class="badge rating mono" title="TMDB 评分">★ {{ detail.video.rating.toFixed(1) }}</span>
+            <span v-if="nextAir" class="badge ok">{{ nextAir }}</span>
           </div>
           <dl class="meta">
             <template v-if="detail.video.director"><dt>导演</dt><dd>{{ detail.video.director }}</dd></template>
@@ -182,6 +197,9 @@ const playTo = computed(() => {
 </template>
 
 <style scoped>
+.backdrop { position: absolute; left: 0; right: 0; top: 60px; height: 420px; z-index: -1; overflow: hidden; }
+.backdrop img { width: 100%; height: 100%; object-fit: cover; opacity: 0.28; mask-image: linear-gradient(to bottom, #000 30%, transparent); -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent); }
+.rating { color: var(--warn); }
 .hero { display: grid; grid-template-columns: 240px 1fr; gap: 32px; }
 .poster { aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: var(--surface-2); }
 .poster img { width: 100%; height: 100%; object-fit: cover; }

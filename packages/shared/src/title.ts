@@ -39,3 +39,36 @@ export function normalizeTitle(title: string): string {
 export function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
+
+const SEASON_RE = /第(\d+)[季部]|season(\d+)|(?<=\p{Script=Han})(\d)$/u;
+
+/** 从规范化片名里取季数：“山海旧事第2季” → 2；没有季数返回 null */
+export function seasonOf(norm: string): number | null {
+  const m = SEASON_RE.exec(norm);
+  if (!m) return null;
+  const n = Number(m[1] ?? m[2] ?? m[3]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** 去掉季数后的片名（展示用写法）：“山海旧事 第二季” → “山海旧事”，用于到 TMDB 搜索剧集 */
+export function baseTitle(title: string): string {
+  return stripVersionSuffix(title)
+    .replace(/[\s\-_·]*(第[零〇一二两三四五六七八九十百\d]+[季部]|season\s*\d+)\s*$/iu, '')
+    .trim();
+}
+
+/** 两个片名的相似度：规范化后按编辑距离算，1 - 距离 / 较长者长度，0–1 */
+export function titleSimilarity(a: string, b: string): number {
+  const x = [...normalizeTitle(a)];
+  const y = [...normalizeTitle(b)];
+  if (!x.length || !y.length) return 0;
+  let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= y.length; j++) {
+      cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (x[i - 1] === y[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return 1 - prev[y.length]! / Math.max(x.length, y.length);
+}

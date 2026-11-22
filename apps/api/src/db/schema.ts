@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import type { BreakerState, HealthLayer, HealthParts, HealthStatus, NotifyKind, NotifyPrefs, PushChannelKind } from '@vodhub/shared';
+import type { BreakerState, FingerprintStatus, HealthLayer, HealthParts, HealthStatus, NotifyKind, NotifyPrefs, PushChannelKind } from '@vodhub/shared';
 import {
   boolean,
   index,
@@ -83,6 +83,20 @@ export const videos = pgTable(
     totalEps: integer('total_eps'),
     latestEp: integer('latest_ep'),
     doubanId: text('douban_id'),
+    // ---- TMDB 补全（M5）；tmdbStatus 为空表示还没尝试匹配
+    tmdbStatus: text('tmdb_status').$type<'matched' | 'manual' | 'none'>(),
+    tmdbId: integer('tmdb_id'),
+    tmdbType: text('tmdb_type').$type<'tv' | 'movie'>(),
+    tmdbSeason: integer('tmdb_season'),
+    tmdbTitle: text('tmdb_title'),
+    tmdbSyncedAt: timestamp('tmdb_synced_at', { withTimezone: true }),
+    rating: real('rating'),
+    tmdbPoster: text('tmdb_poster'),
+    backdrop: text('backdrop'),
+    tmdbOverview: text('tmdb_overview'),
+    tmdbCast: text('tmdb_cast'),
+    /** 当前季每集的播出日期 */
+    airDates: jsonb('air_dates').$type<{ ep: number; date: string }[]>(),
     createdAt: createdAt(),
     /** 内容更新时间：出现新集时才会变 */
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -354,3 +368,68 @@ export const notifyPrefs = pgTable('notify_prefs', {
   lastDigestAt: timestamp('last_digest_at', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------- M5 打磨
+
+/** 广告指纹库（R6）：key 是分片的域名 + 路径 */
+export const adFingerprints = pgTable(
+  'ad_fingerprints',
+  {
+    key: text('key').primaryKey(),
+    sampleUrl: text('sample_url').notNull(),
+    status: text('status').$type<FingerprintStatus>().notNull().default('candidate'),
+    videoCount: integer('video_count').notNull().default(0),
+    seenCount: integer('seen_count').notNull().default(0),
+    durationSec: real('duration_sec'),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('ad_fingerprints_status_idx').on(t.status, t.videoCount.desc())],
+);
+
+/** 指纹出现在哪些影片里（用来数“不同影片数”） */
+export const adFingerprintVideos = pgTable(
+  'ad_fingerprint_videos',
+  {
+    key: text('key')
+      .notNull()
+      .references(() => adFingerprints.key, { onDelete: 'cascade' }),
+    videoId: integer('video_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.videoId] })],
+);
+
+/** 待确认合并：videoId 是新出现的影片，targetId 是疑似同一部的已有影片 */
+export const mergeCandidates = pgTable(
+  'merge_candidates',
+  {
+    id: serial('id').primaryKey(),
+    videoId: integer('video_id')
+      .notNull()
+      .references(() => videos.id, { onDelete: 'cascade' }),
+    targetId: integer('target_id')
+      .notNull()
+      .references(() => videos.id, { onDelete: 'cascade' }),
+    score: real('score').notNull(),
+    reasons: text('reasons').array().notNull().default(sql`'{}'::text[]`),
+    status: text('status').$type<'pending' | 'merged' | 'rejected'>().notNull().default('pending'),
+    createdAt: createdAt(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('merge_candidates_pair_uq').on(t.videoId, t.targetId), index('merge_candidates_status_idx').on(t.status)],
+);
+
+/** 最新集数变化记录（更新日历用） */
+export const episodeUpdates = pgTable(
+  'episode_updates',
+  {
+    id: serial('id').primaryKey(),
+    videoId: integer('video_id')
+      .notNull()
+      .references(() => videos.id, { onDelete: 'cascade' }),
+    fromEp: integer('from_ep'),
+    toEp: integer('to_ep').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('episode_updates_video_at_idx').on(t.videoId, t.at), index('episode_updates_at_idx').on(t.at)],
+);

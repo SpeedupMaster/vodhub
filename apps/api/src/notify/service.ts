@@ -1,11 +1,12 @@
 import type { NotificationItem, NotificationList, NotifyKind, NotifyPrefs, PushChannelInfo, PushChannelKind, PushSetup } from '@vodhub/shared';
+import { posterUrl } from '../services/catalog.ts';
 import { randomBytes } from 'node:crypto';
 import { and, asc, count, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import * as webpush from 'web-push';
 import type { FetchLike } from '../collector/applecms.ts';
 import type { Logger } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
-import { notifications, notifyPrefs, pushChannels, videos } from '../db/schema.ts';
+import { notifications, notifyPrefs, pushChannels, subscriptions, videos } from '../db/schema.ts';
 import type { SettingsService } from '../services/settings.ts';
 import {
   CHANNEL_LABEL,
@@ -31,6 +32,7 @@ export const DEFAULT_PREFS: NotifyPrefs = {
   finishedAlert: true,
   onlineAlert: true,
   lineAlert: false,
+  systemAlert: true,
 };
 
 /** 合并推送里最多列出几条 */
@@ -147,17 +149,26 @@ export class NotifyService {
     return prefs;
   }
 
-  /** 打开了某个开关的用户（熔断提醒用） */
-  async usersWith(flag: 'lineAlert'): Promise<string[]> {
+  /** 打开了某个开关的用户（熔断提醒、系统告警用）。默认开启的开关也包括没改过设置、但追剧或绑定过推送的用户 */
+  async usersWith(flag: 'lineAlert' | 'systemAlert'): Promise<string[]> {
     const rows = await this.db.select().from(notifyPrefs);
-    return rows.filter((r) => ({ ...DEFAULT_PREFS, ...r.prefs })[flag]).map((r) => r.userKey);
+    const out = new Set(rows.filter((r) => ({ ...DEFAULT_PREFS, ...r.prefs })[flag]).map((r) => r.userKey));
+    if (DEFAULT_PREFS[flag]) {
+      const known = new Set(rows.map((r) => r.userKey));
+      const [a, b] = await Promise.all([
+        this.db.selectDistinct({ u: pushChannels.userKey }).from(pushChannels),
+        this.db.selectDistinct({ u: subscriptions.userKey }).from(subscriptions),
+      ]);
+      for (const r of [...a, ...b]) if (!known.has(r.u)) out.add(r.u);
+    }
+    return [...out];
   }
 
   // ---------------------------------------------------------------- 站内信
 
   async list(userKey: string, limit = 50): Promise<NotificationList> {
     const rows = await this.db
-      .select({ n: notifications, poster: videos.poster })
+      .select({ n: notifications, poster: posterUrl })
       .from(notifications)
       .leftJoin(videos, eq(videos.id, notifications.videoId))
       .where(eq(notifications.userKey, userKey))
@@ -257,7 +268,7 @@ export class NotifyService {
       if (inQuietHours(prefs, now)) continue;
       // 每日汇总：追剧消息等到汇总时间点一起推；线路告警和测试消息不等
       const due = prefs.mode === 'digest' ? latestDigestDue(prefs.digestTime, now) : Infinity;
-      const immediate = (r: NotificationRow) => r.kind === 'line' || r.kind === 'test';
+      const immediate = (r: NotificationRow) => r.kind === 'line' || r.kind === 'system' || r.kind === 'test';
       const release = list.filter((r) => immediate(r) || r.createdAt.getTime() <= due);
       if (release.length === 0) continue;
       const digest = prefs.mode === 'digest' && release.some((r) => !immediate(r));

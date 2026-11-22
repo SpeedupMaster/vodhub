@@ -41,6 +41,14 @@ export interface AppConfig {
   /** Web Push 的 VAPID subject（mailto: 或站点地址） */
   vapidSubject: string | null;
   webDist: string | null;
+  /** 每日备份目录、保留份数、几点开始备份（服务器本地时间） */
+  backupDir: string;
+  backupKeep: number;
+  backupHour: number;
+  /** 海报图片代理：关闭时直接 302 到原图地址 */
+  imageProxy: boolean;
+  imageCacheDir: string;
+  imageCacheMaxMb: number;
 }
 
 export function loadConfig(): AppConfig {
@@ -69,6 +77,12 @@ export function loadConfig(): AppConfig {
     secretKey: cookieSecret || DEV_SECRET_KEY,
     publicUrl: env.PUBLIC_URL ? env.PUBLIC_URL.replace(/\/+$/, '') : null,
     vapidSubject: env.VAPID_SUBJECT || null,
+    backupDir: env.BACKUP_DIR ? resolve(env.BACKUP_DIR) : resolve(here, '../../../data/backups'),
+    backupKeep: Math.max(1, Math.min(90, Number(env.BACKUP_KEEP ?? 7) || 7)),
+    backupHour: Math.max(0, Math.min(23, Number(env.BACKUP_HOUR ?? 4) || 0)),
+    imageProxy: env.IMAGE_PROXY !== 'false',
+    imageCacheDir: env.IMAGE_CACHE_DIR ? resolve(env.IMAGE_CACHE_DIR) : resolve(here, '../../../data/image-cache'),
+    imageCacheMaxMb: Math.max(16, Number(env.IMAGE_CACHE_MAX_MB ?? 1024) || 1024),
     webDist: webDistCandidates.find((d) => existsSync(resolve(d, 'index.html'))) ?? null,
   };
 }

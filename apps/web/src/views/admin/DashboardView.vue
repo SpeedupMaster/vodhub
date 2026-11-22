@@ -70,7 +70,7 @@ const until = (iso: string | null) => {
 const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 1440} 天` : t.intervalMin >= 60 ? `每 ${t.intervalMin / 60} 小时` : `每 ${t.intervalMin} 分钟`);
 const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const CELL_TEXT = { ok: '全部正常', warn: '部分失败', bad: '大部分失败', none: '无检测' } as const;
-const TODO_TAG = { breaker: '熔断', stale: '停更', categories: '分类', degraded: '降级' } as const;
+const TODO_TAG = { breaker: '熔断', stale: '停更', categories: '分类', degraded: '降级', merge: '合并', task: '任务', backup: '备份' } as const;
 const hourLabel = (i: number) => `${24 - i} 小时前`;
 </script>
 
@@ -118,6 +118,7 @@ const hourLabel = (i: number) => `${24 - i} 小时前`;
         <div class="kpi card">
           <div class="k">今日去广告段数</div>
           <div class="v mono ad">{{ data.kpis.adGroupsToday }}</div>
+          <div v-if="data.kpis.fingerprintShareToday != null" class="s faint">指纹库命中 {{ rate(data.kpis.fingerprintShareToday) }}</div>
         </div>
       </div>
 
@@ -144,7 +145,7 @@ const hourLabel = (i: number) => `${24 - i} 小时前`;
           <ul class="todos">
             <li v-for="(t, i) in data.todos" :key="i">
               <RouterLink :to="t.href" class="todo">
-                <span class="badge" :class="t.kind === 'breaker' || t.kind === 'degraded' ? 'bad' : 'warn'">{{ TODO_TAG[t.kind] }}</span>
+                <span class="badge" :class="t.kind === 'breaker' || t.kind === 'degraded' || t.kind === 'task' ? 'bad' : t.kind === 'merge' ? 'accent' : 'warn'">{{ TODO_TAG[t.kind] }}</span>
                 <span class="tt">
                   <span>{{ t.text }}</span>
                   <span class="faint">{{ t.sub }}</span>

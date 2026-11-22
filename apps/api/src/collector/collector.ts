@@ -1,8 +1,8 @@
 import { normalizeTitle, parsePlayData, stripVersionSuffix } from '@vodhub/shared';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, arrayOverlaps, eq, or, sql } from 'drizzle-orm';
 import { pinyin } from 'pinyin-pro';
 import type { Db } from '../db/client.ts';
-import { categories, collectRuns, episodes, playLines, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
+import { categories, collectRuns, episodes, episodeUpdates, playLines, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
 import { AppleCmsClient, CmsError, type CmsVod, type FetchLike } from './applecms.ts';
 import { guessCategory } from './category-guess.ts';
 
@@ -20,6 +20,7 @@ export interface Logger {
   info(obj: unknown, msg?: string): void;
   warn(obj: unknown, msg?: string): void;
   error(obj: unknown, msg?: string): void;
+  debug?(obj: unknown, msg?: string): void;
 }
 
 export class SourceBusyError extends Error {
@@ -333,16 +334,29 @@ export class Collector {
   }
 
   /**
-   * 判断是不是已经有的同一部剧：同分类、规范化片名相同，且年份相同 / 相差 1 年 / 有一方缺年份。
-   * 更复杂的模糊匹配（相似度、导演主演交集、待确认队列）在 M2 的“影片合并”里做。
+   * 判断是不是已经有的同一部剧：
+   *   1. 豆瓣 ID 相同；
+   *   2. 同分类、规范化片名相同（或等于某部影片的别名——合并过的影片会记下被合并者的片名），
+   *      且年份相同 / 相差 1 年 / 有一方缺年份。
+   * 片名相似但不完全一样的，由“疑似重复扫描”放进待确认队列，管理员确认后合并。
    */
   private async findSameVideo(db: Db, vod: CmsVod, categoryId: number): Promise<number | null> {
+    if (vod.doubanId && /^\d{5,}$/.test(vod.doubanId)) {
+      const [byDouban] = await db.select({ id: videos.id }).from(videos).where(eq(videos.doubanId, vod.doubanId)).limit(1);
+      if (byDouban) return byDouban.id;
+    }
     const norm = normalizeTitle(vod.title);
     if (!norm) return null;
+    const names = [...new Set([vod.title.trim(), stripVersionSuffix(vod.title)])].filter(Boolean);
     const rows = await db
       .select({ id: videos.id, year: videos.year })
       .from(videos)
-      .where(and(eq(videos.titleNorm, norm), eq(videos.categoryId, categoryId)));
+      .where(
+        and(
+          eq(videos.categoryId, categoryId),
+          or(eq(videos.titleNorm, norm), arrayOverlaps(videos.aliases, names)),
+        ),
+      );
     if (rows.length === 0) return null;
     const exact = rows.find((r) => r.year != null && r.year === vod.year);
     if (exact) return exact.id;
@@ -383,5 +397,7 @@ export class Collector {
         ...(grew ? { updatedAt: new Date() } : {}),
       })
       .where(eq(videos.id, videoId));
+    // 更新日历用：记录每次集数增长（第一次采集到不算更新）
+    if (grew && cur.latestEp != null) await db.insert(episodeUpdates).values({ videoId, fromEp: cur.latestEp, toEp: latest });
   }
 }

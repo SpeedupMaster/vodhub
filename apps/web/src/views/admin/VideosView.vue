@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { AdminVideoDetail, AdminVideoRow, Paged } from '@vodhub/shared';
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import type { AdminVideoDetail, AdminVideoRow, MergeCandidateItem, MergeCandidateList, MergeSide, Paged } from '@vodhub/shared';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../../api.ts';
 import AdminNav from '../../components/AdminNav.vue';
@@ -52,7 +52,7 @@ function search() {
 }
 
 watch(() => [route.query.q, route.query.page], loadList);
-onMounted(loadList);
+onMounted(() => Promise.all([loadList(), loadMerges()]));
 onBeforeUnmount(() => clearTimeout(toastTimer));
 
 const ago = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -87,6 +87,93 @@ async function previewMerge() {
     mergeError.value = (e as Error).message;
   }
 }
+
+// ---------- 待确认合并 ----------
+const tab = computed(() => (route.query.tab === 'merge' ? 'merge' : 'all'));
+const setTab = (t: 'all' | 'merge') => router.replace({ query: t === 'merge' ? { tab: 'merge' } : {} });
+const merges = ref<MergeCandidateList | null>(null);
+const skipped = ref(new Set<number>());
+const scanning = ref(false);
+const queue = computed(() => merges.value?.items.filter((i) => !skipped.value.has(i.id)) ?? []);
+
+async function loadMerges() {
+  try {
+    merges.value = await api.admin.merges();
+  } catch (e) {
+    flash((e as Error).message);
+  }
+}
+async function scan() {
+  scanning.value = true;
+  try {
+    const r = await api.admin.scanMerges();
+    flash(r.scanned ? `检查了 ${r.scanned} 部新影片，新增 ${r.found} 条待确认` : '没有新影片需要检查');
+    await loadMerges();
+  } catch (e) {
+    flash((e as Error).message);
+  } finally {
+    scanning.value = false;
+  }
+}
+async function resolve(item: MergeCandidateItem, action: 'merge' | 'reject', keep: 'target' | 'video' = 'target') {
+  busy.value = true;
+  try {
+    await api.admin.resolveMerge(item.id, action, keep);
+    if (action === 'merge') {
+      const [kept, gone] = keep === 'target' ? [item.target, item.video] : [item.video, item.target];
+      flash(`已把「${gone.title}」并入 #${kept.id}「${kept.title}」`);
+    } else flash('已标记为不是同一部，以后不再提示');
+    await Promise.all([loadMerges(), loadList()]);
+  } catch (e) {
+    flash((e as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
+const FIELDS: { key: keyof MergeSide; label: string }[] = [
+  { key: 'title', label: '片名' },
+  { key: 'year', label: '年份' },
+  { key: 'category', label: '分类' },
+  { key: 'area', label: '地区' },
+  { key: 'director', label: '导演' },
+  { key: 'actors', label: '主演' },
+  { key: 'latestEp', label: '集数' },
+  { key: 'doubanId', label: '豆瓣 ID' },
+  { key: 'sources', label: '片源' },
+];
+function cell(side: MergeSide, key: keyof MergeSide) {
+  if (key === 'latestEp') return side.latestEp ? `${side.latestEp}${side.totalEps && side.totalEps > side.latestEp ? ` / ${side.totalEps}` : ''}` : '—';
+  const v = side[key];
+  if (Array.isArray(v)) return v.join('、') || '—';
+  return v == null || v === '' ? '—' : String(v);
+}
+const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'sources' && cell(i.video, key) !== cell(i.target, key);
+
+// ---------- TMDB ----------
+const tmdbForm = reactive({ open: false, id: null as number | null, type: 'tv' as 'tv' | 'movie', season: 1 as number | null });
+const tmdbError = ref('');
+async function tmdbAction(action: 'rematch' | 'none' | 'manual') {
+  const v = selected.value;
+  if (!v) return;
+  tmdbError.value = '';
+  busy.value = true;
+  try {
+    const body =
+      action === 'manual'
+        ? { action, tmdbId: Number(tmdbForm.id), type: tmdbForm.type, season: tmdbForm.type === 'tv' ? Number(tmdbForm.season) || null : null }
+        : { action };
+    const r = await api.admin.videoTmdb(v.video.id, body);
+    v.tmdb = r.tmdb;
+    tmdbForm.open = false;
+    flash(r.tmdb?.status === 'none' ? 'TMDB 上没有匹配的条目' : `已关联 TMDB：${r.tmdb?.title ?? ''}`);
+  } catch (e) {
+    tmdbError.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+const tmdbLink = (t: NonNullable<AdminVideoDetail['tmdb']>) =>
+  t.id ? `https://www.themoviedb.org/${t.type}/${t.id}${t.type === 'tv' && t.season ? `/season/${t.season}` : ''}` : null;
 
 async function merge() {
   const target = selected.value;
@@ -123,7 +210,61 @@ async function merge() {
     <p v-if="error" class="error-box">{{ error }}</p>
     <p v-if="toast" class="toast" role="status">{{ toast }}</p>
 
-    <div class="layout">
+    <div class="vtabs" role="tablist" aria-label="影片管理">
+      <button type="button" role="tab" class="chip" :class="{ on: tab === 'all' }" :aria-selected="tab === 'all'" @click="setTab('all')">全部影片</button>
+      <button type="button" role="tab" class="chip" :class="{ on: tab === 'merge' }" :aria-selected="tab === 'merge'" @click="setTab('merge')">
+        待确认合并 <span v-if="merges?.pending" class="count mono">{{ merges.pending }}</span>
+      </button>
+    </div>
+
+    <section v-if="tab === 'merge'" class="mq" aria-label="待确认合并">
+      <div class="row between mq-head">
+        <p class="faint">
+          片名相似但没有被自动合并的影片（繁简不同、错别字、年份差一年、只有豆瓣 ID 相同等）。每次增量采集后自动扫描，也可以立即扫描。
+        </p>
+        <button type="button" class="btn small" :disabled="scanning" @click="scan">{{ scanning ? '扫描中…' : '立即扫描' }}</button>
+      </div>
+      <div v-if="!queue.length" class="card blank">
+        <p>{{ merges ? '没有待确认的合并。' : '加载中…' }}</p>
+      </div>
+      <article v-for="i in queue" :key="i.id" class="card mq-item">
+        <header class="row between">
+          <div class="row">
+            <span class="score mono" :class="{ high: i.score >= 0.85 }" :title="'综合相似度：片名 60% + 年份 20% + 导演主演 20%'">{{ Math.round(i.score * 100) }}%</span>
+            <span class="reasons">
+              <span v-for="r in i.reasons" :key="r" class="badge">{{ r }}</span>
+            </span>
+          </div>
+          <span class="faint small">{{ ago(i.createdAt) }}</span>
+        </header>
+        <div class="table-wrap">
+          <table class="table cmp">
+            <thead>
+              <tr>
+                <th scope="col"><span class="sr-only">字段</span></th>
+                <th scope="col">已有 <RouterLink :to="`/v/${i.target.id}`" class="mono faint">#{{ i.target.id }}</RouterLink></th>
+                <th scope="col">新采集 <RouterLink :to="`/v/${i.video.id}`" class="mono faint">#{{ i.video.id }}</RouterLink></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="f in FIELDS" :key="f.key" :class="{ diff: differs(i, f.key) }">
+                <th scope="row" class="faint">{{ f.label }}</th>
+                <td>{{ cell(i.target, f.key) }}</td>
+                <td>{{ cell(i.video, f.key) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <footer class="row end wrap">
+          <button type="button" class="btn small ghost" @click="skipped.add(i.id)">跳过</button>
+          <button type="button" class="btn small ghost" :disabled="busy" @click="resolve(i, 'reject')">不是同一部</button>
+          <button type="button" class="btn small" :disabled="busy" title="合并后保留新采集的影片信息" @click="resolve(i, 'merge', 'video')">合并，保留新影片</button>
+          <button type="button" class="btn small primary" :disabled="busy" @click="resolve(i, 'merge')">合并到 #{{ i.target.id }}</button>
+        </footer>
+      </article>
+    </section>
+
+    <div v-else class="layout">
       <section class="card list" aria-label="影片列表">
         <div class="table-wrap">
           <table class="table">
@@ -184,6 +325,36 @@ async function merge() {
             </li>
           </ul>
 
+          <h3 class="h3">TMDB</h3>
+          <div class="tmdb">
+            <template v-if="selected.tmdb && selected.tmdb.status !== 'none'">
+              <p class="tmdb-line">
+                <span class="badge" :class="selected.tmdb.status === 'manual' ? 'accent' : 'ok'">{{ selected.tmdb.status === 'manual' ? '手动指定' : '自动匹配' }}</span>
+                <a v-if="tmdbLink(selected.tmdb)" :href="tmdbLink(selected.tmdb)!" target="_blank" rel="noopener noreferrer">{{ selected.tmdb.title ?? `#${selected.tmdb.id}` }}</a>
+                <span v-if="selected.tmdb.rating" class="mono">★ {{ selected.tmdb.rating.toFixed(1) }}</span>
+              </p>
+              <p v-if="selected.tmdb.syncedAt" class="faint small">同步于 {{ ago(selected.tmdb.syncedAt) }}</p>
+            </template>
+            <p v-else class="faint small">{{ selected.tmdb ? 'TMDB 上没有找到匹配的条目' : '还没有匹配（配置 TMDB 后由后台任务自动补全）' }}</p>
+            <div class="row wrap">
+              <button type="button" class="btn small ghost" :disabled="busy" @click="tmdbAction('rematch')">重新匹配</button>
+              <button type="button" class="btn small ghost" :disabled="busy" @click="tmdbForm.open = !tmdbForm.open">手动指定</button>
+              <button v-if="selected.tmdb?.status !== 'none'" type="button" class="btn small ghost" :disabled="busy" @click="tmdbAction('none')">取消关联</button>
+            </div>
+            <form v-if="tmdbForm.open" class="tmdb-form" @submit.prevent="tmdbAction('manual')">
+              <label class="field">类型
+                <select v-model="tmdbForm.type" class="input">
+                  <option value="tv">剧集</option>
+                  <option value="movie">电影</option>
+                </select>
+              </label>
+              <label class="field">TMDB ID<input v-model.number="tmdbForm.id" class="input mono" type="number" min="1" required /></label>
+              <label v-if="tmdbForm.type === 'tv'" class="field">第几季<input v-model.number="tmdbForm.season" class="input mono" type="number" min="0" max="100" /></label>
+              <button type="submit" class="btn small primary" :disabled="busy">保存</button>
+            </form>
+            <p v-if="tmdbError" class="error-box" role="alert">{{ tmdbError }}</p>
+          </div>
+
           <h3 class="h3">合并另一部影片到这里</h3>
           <form class="merge" @submit.prevent="previewMerge">
             <label class="sr-only" for="mid">要并入的影片 ID</label>
@@ -236,6 +407,29 @@ tr.on td { background: var(--surface-2); }
 .preview p { margin: 0; }
 .row.end { justify-content: flex-end; }
 .empty-side { margin: 0; font-size: 14px; }
+.vtabs { display: flex; gap: 4px; margin-bottom: 16px; }
+.count { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; line-height: 18px; }
+.mq { display: grid; gap: 14px; }
+.mq-head p { margin: 0; font-size: 14px; max-width: 760px; }
+.blank { padding: 20px; }
+.blank p { margin: 0; }
+.mq-item { padding: 14px 16px; display: grid; gap: 10px; }
+.score { min-width: 48px; padding: 2px 8px; border-radius: 6px; background: var(--surface-2); text-align: center; font-weight: 700; color: var(--warn); }
+.score.high { color: var(--ok); }
+.reasons { display: flex; flex-wrap: wrap; gap: 4px; }
+.cmp th[scope='row'] { width: 80px; font-weight: 400; }
+.cmp td { width: 45%; }
+.cmp tr.diff td { color: var(--warn); }
+.row.between { justify-content: space-between; }
+.row.wrap { flex-wrap: wrap; gap: 6px; }
+.tmdb { display: grid; gap: 8px; font-size: 14px; }
+.tmdb p { margin: 0; }
+.tmdb-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tmdb-form { display: grid; grid-template-columns: 90px 1fr 80px auto; gap: 8px; align-items: end; }
+.field { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+@media (max-width: 560px) {
+  .tmdb-form { grid-template-columns: 1fr 1fr; }
+}
 @media (max-width: 960px) {
   .layout { grid-template-columns: 1fr; }
   .side { position: static; }

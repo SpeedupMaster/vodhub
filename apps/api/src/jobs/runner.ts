@@ -25,7 +25,12 @@ interface TaskState {
   lastError: string | null;
   nextRunAt: Date | null;
   timers: NodeJS.Timeout[];
+  /** 连续失败次数 */
+  fails: number;
 }
+
+/** 任务第一次失败 / 失败后恢复时的回调（系统告警用） */
+export type TaskOutcomeListener = (e: { name: string; label: string; kind: 'failed' | 'recovered'; error: string | null; fails: number }) => void | Promise<void>;
 
 export class TaskBusyError extends Error {}
 
@@ -36,11 +41,24 @@ export class TaskBusyError extends Error {}
 export class TaskRunner {
   private readonly tasks = new Map<string, TaskState>();
   private started = false;
+  private listeners: TaskOutcomeListener[] = [];
 
   constructor(private readonly log?: Logger) {}
 
   register(def: TaskDef) {
-    this.tasks.set(def.name, { def, running: null, lastRunAt: null, lastResult: null, lastError: null, nextRunAt: null, timers: [] });
+    this.tasks.set(def.name, { def, running: null, lastRunAt: null, lastResult: null, lastError: null, nextRunAt: null, timers: [], fails: 0 });
+  }
+
+  onOutcome(fn: TaskOutcomeListener) {
+    this.listeners.push(fn);
+  }
+
+  private emit(t: TaskState, kind: 'failed' | 'recovered') {
+    for (const fn of this.listeners) {
+      void Promise.resolve(fn({ name: t.def.name, label: t.def.label, kind, error: t.lastError, fails: t.fails })).catch((err) =>
+        this.log?.warn({ err }, '任务告警回调失败'),
+      );
+    }
   }
 
   get isStarted() {
@@ -86,9 +104,15 @@ export class TaskRunner {
       try {
         t.lastResult = await t.def.run();
         t.lastError = null;
+        if (t.fails > 0) {
+          t.fails = 0;
+          this.emit(t, 'recovered');
+        }
       } catch (err) {
         t.lastError = err instanceof Error ? err.message : String(err);
+        t.fails++;
         this.log?.warn({ err, task: t.def.name }, '定时任务失败');
+        if (t.fails === 1) this.emit(t, 'failed');
       } finally {
         t.running = null;
       }
@@ -146,8 +170,10 @@ export interface DefaultTaskDeps {
   health: HealthService;
   log?: Logger;
   collectIntervalMin: number;
-  /** 增量采集后执行（追剧比对） */
+  /** 增量采集后执行（追剧比对、待合并扫描） */
   afterCollect?: () => Promise<unknown>;
+  /** 每日清理时顺带执行（指纹库、图片缓存），返回一句摘要 */
+  extraCleanup?: () => Promise<string>;
 }
 
 /** 注册默认任务：增量采集、接口层检测（5 分钟）、播放层检测（30 分钟）、清理（每天） */
@@ -248,7 +274,8 @@ export function registerDefaultTasks(runner: TaskRunner, d: DefaultTaskDeps) {
     firstDelayMs: 10 * 60_000,
     async run() {
       await d.health.cleanup(7);
-      return '已删除 7 天前的检测记录和播放上报';
+      const extra = d.extraCleanup ? await d.extraCleanup() : '';
+      return `已删除 7 天前的检测记录和播放上报${extra ? `；${extra}` : ''}`;
     },
   });
 }

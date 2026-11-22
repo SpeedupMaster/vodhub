@@ -282,7 +282,7 @@ describe('去广告代理', () => {
 
     const overview = (await json('GET', '/api/admin/ads')).body;
     expect(overview.settings).toMatchObject({ enabled: true, threshold: 60 });
-    expect(overview.builtin.map((r: { id: string }) => r.id)).toEqual(['R1', 'R2', 'R3', 'R4', 'R5']);
+    expect(overview.builtin.map((r: { id: string }) => r.id)).toEqual(['R1', 'R2', 'R3', 'R4', 'R5', 'R6']);
     expect(overview.builtin.find((r: { id: string }) => r.id === 'R1').hits7d).toBeGreaterThan(0);
     expect(overview.rules.find((r: { id: number }) => r.id === ruleId)).toMatchObject({ enabled: false, kind: 'path', sourceId: null });
 
@@ -421,7 +421,7 @@ describe('健康检测与熔断', () => {
       expect(dash.todos.some((t: { kind: string; text: string }) => t.kind === 'breaker' && t.text.includes('源B'))).toBe(true);
       expect(dash.uptime).toHaveLength(2);
       expect(dash.uptime[0].cells).toHaveLength(24);
-      expect(dash.tasks.map((t: { name: string }) => t.name)).toEqual(['collect', 'health-api', 'health-play', 'cleanup', 'follow', 'push']);
+      expect(dash.tasks.map((t: { name: string }) => t.name)).toEqual(['collect', 'health-api', 'health-play', 'cleanup', 'follow', 'push', 'tmdb', 'merge-scan']);
       expect(dash.schedulerOn).toBe(false);
       await app.tasks.runNow('health-api');
       expect(app.tasks.get('health-api')!.lastResult).toContain('跳过 1');

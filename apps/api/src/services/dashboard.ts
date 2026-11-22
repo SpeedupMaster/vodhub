@@ -6,6 +6,8 @@ import type { HealthService } from '../health/service.ts';
 import { AD_GROUPS_KEY } from '../hls/proxy.ts';
 import type { TaskRunner } from '../jobs/runner.ts';
 import type { AdminService } from './admin.ts';
+import type { BackupService } from './backups.ts';
+import type { MergeService } from './merges.ts';
 
 const HOUR = 3600_000;
 
@@ -17,6 +19,7 @@ export class DashboardService {
     private readonly health: HealthService,
     private readonly admin: AdminService,
     private readonly tasks: TaskRunner,
+    private readonly extra: { merges?: MergeService; backups?: BackupService | null } = {},
   ) {}
 
   async get(): Promise<AdminDashboard> {
@@ -28,7 +31,8 @@ export class DashboardService {
     const allSources = await this.admin.listSources();
     const enabled = allSources.filter((s) => s.enabled);
 
-    const [[videoCount], [updated], reports, [ads]] = await Promise.all([
+    const day = today.toLocaleDateString('sv-SE');
+    const [[videoCount], [updated], reports, [ads], [fp]] = await Promise.all([
       this.db.select({ n: sql<number>`count(*)::int` }).from(videos),
       this.db.select({ n: sql<number>`count(*)::int` }).from(videos).where(gte(videos.updatedAt, today)),
       this.db
@@ -39,7 +43,11 @@ export class DashboardService {
       this.db
         .select({ n: adRuleHits.hits })
         .from(adRuleHits)
-        .where(and(eq(adRuleHits.day, today.toLocaleDateString('sv-SE')), eq(adRuleHits.rule, AD_GROUPS_KEY))),
+        .where(and(eq(adRuleHits.day, day), eq(adRuleHits.rule, AD_GROUPS_KEY))),
+      this.db
+        .select({ n: adRuleHits.hits })
+        .from(adRuleHits)
+        .where(and(eq(adRuleHits.day, day), eq(adRuleHits.rule, 'R6'))),
     ]);
     const okN = reports.find((r) => r.kind === 'ok')?.n ?? 0;
     const failN = reports.find((r) => r.kind === 'fail')?.n ?? 0;
@@ -93,6 +101,19 @@ export class DashboardService {
       if (unmapped > 0) todos.push({ kind: 'categories', text: `${s.name} 有 ${unmapped} 个分类未绑定`, sub: '未绑定分类下的影片不会入库', href });
     }
 
+    const pendingMerges = (await this.extra.merges?.pendingCount()) ?? 0;
+    if (pendingMerges > 0)
+      todos.push({ kind: 'merge', text: `${pendingMerges} 条影片待确认合并`, sub: '片名相似但没有自动合并，需要人工确认', href: '/admin/videos?tab=merge' });
+    for (const t of this.tasks.list()) {
+      if (t.lastError) todos.push({ kind: 'task', text: `${t.label}失败`, sub: t.lastError.slice(0, 80), href: '/admin/system' });
+    }
+    if (this.extra.backups) {
+      const age = await this.extra.backups.ageHours();
+      if (age == null || age > 48)
+        todos.push({ kind: 'backup', text: age == null ? '还没有数据库备份' : `已经 ${Math.floor(age / 24)} 天没有备份`, sub: '在“系统与备份”里可以立即备份', href: '/admin/system' });
+    }
+
+    const groups = ads?.n ?? 0;
     return {
       kpis: {
         videos: videoCount?.n ?? 0,
@@ -102,7 +123,8 @@ export class DashboardService {
         sourcesOpen: enabled.filter((s) => s.health.breaker !== 'closed').length,
         playFailRate24h: okN + failN ? failN / (okN + failN) : null,
         playReports24h: okN + failN,
-        adGroupsToday: ads?.n ?? 0,
+        adGroupsToday: groups,
+        fingerprintShareToday: groups ? Math.min(1, (fp?.n ?? 0) / groups) : null,
       },
       uptime,
       runs: await this.admin.runs(6),

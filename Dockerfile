@@ -14,8 +14,10 @@ RUN pnpm --filter @vodhub/api deploy --prod --legacy /out \
 
 # ---- 运行 ----
 FROM node:22-alpine
+# pg_dump：连接 Postgres 时的每日备份用（版本需不低于数据库，compose 里是 17）
+RUN apk add --no-cache postgresql17-client
 WORKDIR /app
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=8787 WEB_DIST=/app/web
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8787 WEB_DIST=/app/web     BACKUP_DIR=/data/backups IMAGE_CACHE_DIR=/data/image-cache
 COPY --from=build /out .
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD wget -qO- http://127.0.0.1:8787/api/health || exit 1

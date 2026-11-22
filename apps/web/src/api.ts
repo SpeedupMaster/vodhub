@@ -1,5 +1,12 @@
 import type {
   AdDebugResult,
+  AdFingerprintList,
+  BackupFile,
+  CalendarWeek,
+  FingerprintStatus,
+  MergeCandidateList,
+  SystemInfo,
+  TmdbMatch,
   AdFilterSettings,
   AdminDashboard,
   AdminTask,
@@ -149,6 +156,8 @@ export const api = {
   addKeyword: (keyword: string) => request<KeywordSub[]>('POST', '/api/following/keywords', { keyword }),
   removeKeyword: (id: number) => request<KeywordSub[]>('DELETE', `/api/following/keywords/${id}`),
 
+  calendar: (scope: 'following' | 'all', offset = 0) => request<CalendarWeek>('GET', `/api/calendar${qs({ scope, offset })}`),
+
   notifications: () => request<NotificationList>('GET', '/api/notifications'),
   unread: () => request<{ unread: number }>('GET', '/api/notifications/unread'),
   readNotifications: (ids: number[]) => request<{ unread: number }>('POST', '/api/notifications/read', { ids }),
@@ -198,6 +207,27 @@ export const api = {
     updateAdRule: (id: number, r: Partial<AdRuleInput>) => request<{ ok: true }>('PATCH', `/api/admin/ads/rules/${id}`, r),
     deleteAdRule: (id: number) => request<{ ok: true }>('DELETE', `/api/admin/ads/rules/${id}`),
     debugAds: (input: AdDebugInput) => request<AdDebugResult>('POST', '/api/admin/ads/debug', input),
+
+    fingerprints: (q: { status?: FingerprintStatus | 'active'; q?: string; page?: number }) =>
+      request<AdFingerprintList>('GET', `/api/admin/ads/fingerprints${qs({ ...q })}`),
+    addFingerprints: (urls: string[]) => request<{ added: number }>('POST', '/api/admin/ads/fingerprints', { urls }),
+    setFingerprint: (key: string, status: 'manual' | 'ignored' | 'candidate') =>
+      request<{ ok: true }>('PATCH', '/api/admin/ads/fingerprints', { key, status }),
+    deleteFingerprint: (key: string) => request<{ ok: true }>('DELETE', `/api/admin/ads/fingerprints${qs({ key })}`),
+
+    merges: () => request<MergeCandidateList>('GET', '/api/admin/merges'),
+    scanMerges: () => request<{ scanned: number; found: number }>('POST', '/api/admin/merges/scan'),
+    resolveMerge: (id: number, action: 'merge' | 'reject', keep: 'target' | 'video' = 'target') =>
+      request<{ ok: true; videoId: number | null }>('POST', `/api/admin/merges/${id}`, { action, keep }),
+
+    system: () => request<SystemInfo>('GET', '/api/admin/system'),
+    saveTmdb: (p: { key?: string | null; apiBase?: string; imageBase?: string; language?: string }) =>
+      request<SystemInfo['tmdb']>('PUT', '/api/admin/tmdb', p),
+    videoTmdb: (id: number, body: { action: 'manual'; tmdbId: number; type: 'tv' | 'movie'; season: number | null } | { action: 'none' | 'rematch' }) =>
+      request<{ tmdb: TmdbMatch | null }>('POST', `/api/admin/videos/${id}/tmdb`, body),
+    backup: () => request<BackupFile>('POST', '/api/admin/backups'),
+    deleteBackup: (name: string) => request<{ ok: true }>('DELETE', `/api/admin/backups/${encodeURIComponent(name)}`),
+    clearImageCache: () => request<{ removed: number }>('DELETE', '/api/admin/images/cache'),
 
     videos: (q: string, page = 1) => request<Paged<AdminVideoRow>>('GET', `/api/admin/videos${qs({ q, page })}`),
     video: (id: number) => request<AdminVideoDetail>('GET', `/api/admin/videos/${id}`),

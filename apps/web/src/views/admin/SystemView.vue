@@ -1,0 +1,272 @@
+<script setup lang="ts">
+import type { AdminTask, SystemInfo } from '@vodhub/shared';
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { api } from '../../api.ts';
+import AdminNav from '../../components/AdminNav.vue';
+import { ago } from '../../lib/time.ts';
+
+const info = ref<SystemInfo | null>(null);
+const error = ref('');
+const toast = ref('');
+const busy = ref<string | null>(null);
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let pollTimer: ReturnType<typeof setInterval> | undefined;
+
+function flash(msg: string) {
+  toast.value = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toast.value = ''), 4000);
+}
+
+async function refresh() {
+  try {
+    info.value = await api.admin.system();
+    error.value = '';
+  } catch (e) {
+    error.value = (e as Error).message;
+  }
+}
+
+onMounted(async () => {
+  await refresh();
+  if (info.value) Object.assign(tmdbForm, { apiBase: info.value.tmdb.apiBase, language: info.value.tmdb.language });
+  pollTimer = setInterval(() => {
+    if (info.value?.tasks.some((t) => t.running)) void refresh();
+  }, 3000);
+});
+onBeforeUnmount(() => {
+  clearTimeout(toastTimer);
+  clearInterval(pollTimer);
+});
+
+async function act(key: string, fn: () => Promise<string>) {
+  busy.value = key;
+  try {
+    flash(await fn());
+    await refresh();
+  } catch (e) {
+    flash((e as Error).message);
+  } finally {
+    busy.value = null;
+  }
+}
+
+const size = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : b >= 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+// ---------- 备份 ----------
+const backupNow = () =>
+  act('backup', async () => {
+    const f = await api.admin.backup();
+    return `已备份 ${f.name}（${size(f.size)}）`;
+  });
+async function removeBackup(name: string) {
+  if (!confirm(`删除备份 ${name}？删除后无法恢复。`)) return;
+  await act(`del:${name}`, async () => {
+    await api.admin.deleteBackup(name);
+    return '备份已删除';
+  });
+}
+
+// ---------- TMDB ----------
+const tmdbForm = reactive({ key: '', apiBase: 'https://api.themoviedb.org/3', language: 'zh-CN' });
+const tmdbError = ref('');
+async function saveTmdb() {
+  tmdbError.value = '';
+  busy.value = 'tmdb';
+  try {
+    await api.admin.saveTmdb({ ...(tmdbForm.key.trim() ? { key: tmdbForm.key.trim() } : {}), apiBase: tmdbForm.apiBase.trim(), language: tmdbForm.language.trim() });
+    tmdbForm.key = '';
+    flash('TMDB 设置已保存');
+    await refresh();
+  } catch (e) {
+    tmdbError.value = (e as Error).message;
+  } finally {
+    busy.value = null;
+  }
+}
+async function clearTmdbKey() {
+  if (!confirm('移除 TMDB 密钥？已经补全的评分、简介会保留，但不再更新。')) return;
+  await act('tmdb-clear', async () => {
+    await api.admin.saveTmdb({ key: null });
+    return '已移除 TMDB 密钥';
+  });
+}
+
+// ---------- 图片缓存 ----------
+async function clearImages() {
+  if (!confirm('清空海报缓存？之后的访问会重新从资源站拉取。')) return;
+  await act('img', async () => `已删除 ${(await api.admin.clearImageCache()).removed} 个缓存文件`);
+}
+
+// ---------- 任务 ----------
+const runTask = (t: AdminTask) =>
+  act(`task:${t.name}`, async () => {
+    const r = await api.admin.runTask(t.name, t.name !== 'collect');
+    return r.lastError ?? r.lastResult ?? `已开始${t.label}`;
+  });
+const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 1440} 天` : t.intervalMin >= 60 ? `每 ${t.intervalMin / 60} 小时` : `每 ${t.intervalMin} 分钟`);
+</script>
+
+<template>
+  <div class="container page">
+    <AdminNav />
+    <div class="head">
+      <div>
+        <h1 class="title-serif">系统与备份</h1>
+        <p class="faint">数据库备份、TMDB 元数据、海报缓存和后台任务。任务失败时会给打开了“系统告警”的用户发站内信和推送。</p>
+      </div>
+    </div>
+
+    <p v-if="error" class="error-box">{{ error }}</p>
+    <p v-if="toast" class="toast" role="status">{{ toast }}</p>
+    <p v-if="!info && !error" class="empty">加载中…</p>
+
+    <div v-if="info" class="grid">
+      <!-- 备份 -->
+      <section class="card pad" aria-labelledby="bk-title">
+        <div class="sh">
+          <h2 id="bk-title">数据库备份</h2>
+          <button type="button" class="btn small primary" :disabled="!info.backups.available || busy === 'backup'" @click="backupNow">
+            {{ busy === 'backup' ? '备份中…' : '立即备份' }}
+          </button>
+        </div>
+        <p class="faint small">
+          {{ info.db === 'pglite' ? '内嵌 PGlite：导出整个数据目录（.tar.gz，解压后就是数据目录）' : 'Postgres：pg_dump 自定义格式（用 pg_restore 恢复）' }}。
+          每天 <span class="mono">{{ String(info.backups.hour).padStart(2, '0') }}:00</span> 后自动备份一次，保留最近
+          <span class="mono">{{ info.backups.keep }}</span> 份。
+        </p>
+        <p class="faint small mono path">{{ info.backups.dir }}</p>
+        <p v-if="info.backups.note" class="warn-box small">{{ info.backups.note }}</p>
+        <ul class="files">
+          <li v-for="f in info.backups.files" :key="f.name">
+            <div class="fmain">
+              <span class="mono">{{ f.name }}</span>
+              <span class="faint small">{{ time(f.createdAt) }} · {{ size(f.size) }}</span>
+            </div>
+            <a class="btn small ghost" :href="`/api/admin/backups/${encodeURIComponent(f.name)}`" download>下载</a>
+            <button type="button" class="btn small ghost danger" :disabled="busy === `del:${f.name}`" :aria-label="`删除 ${f.name}`" @click="removeBackup(f.name)">删除</button>
+          </li>
+          <li v-if="!info.backups.files.length" class="faint small">还没有备份</li>
+        </ul>
+      </section>
+
+      <!-- TMDB -->
+      <section class="card pad" aria-labelledby="tmdb-title">
+        <div class="sh">
+          <h2 id="tmdb-title">TMDB 元数据</h2>
+          <span class="badge" :class="info.tmdb.configured ? 'ok' : ''">{{ info.tmdb.configured ? '已配置' : '未配置' }}</span>
+        </div>
+        <p class="faint small">
+          配置后后台每 30 分钟自动匹配影片，补全评分、简介、演员、背景图和剧集播出日期（更新日历用）。没有密钥时这些功能不启用。
+          在 <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">themoviedb.org</a> 免费申请，API Key（v3）或读取令牌（v4）都可以。
+        </p>
+        <div v-if="info.tmdb.configured" class="stats">
+          <span>已匹配 <strong class="mono">{{ info.tmdb.counts.matched }}</strong></span>
+          <span>未找到 <strong class="mono">{{ info.tmdb.counts.none }}</strong></span>
+          <span>待匹配 <strong class="mono">{{ info.tmdb.counts.pending }}</strong></span>
+        </div>
+        <p v-if="info.tmdb.lastError" class="error-box small">{{ info.tmdb.lastError }}</p>
+        <form class="form" @submit.prevent="saveTmdb">
+          <label class="field">
+            {{ info.tmdb.configured ? '更换密钥（留空不变）' : 'API Key / 读取令牌' }}
+            <input v-model="tmdbForm.key" class="input mono" type="password" autocomplete="off" :required="!info.tmdb.configured" maxlength="400" />
+          </label>
+          <div class="two">
+            <label class="field">
+              API 地址
+              <input v-model="tmdbForm.apiBase" class="input mono" required />
+            </label>
+            <label class="field">
+              语言
+              <input v-model="tmdbForm.language" class="input mono" required pattern="[a-z]{2}(-[A-Z]{2})?" />
+            </label>
+          </div>
+          <p class="faint hint">服务器访问不了 TMDB 时，API 地址可以填自己的反向代理。</p>
+          <p v-if="tmdbError" class="error-box" role="alert">{{ tmdbError }}</p>
+          <div class="row end">
+            <button v-if="info.tmdb.configured" type="button" class="btn small ghost danger" :disabled="busy === 'tmdb-clear'" @click="clearTmdbKey">移除密钥</button>
+            <button type="submit" class="btn small primary" :disabled="busy === 'tmdb'">{{ busy === 'tmdb' ? '验证中…' : '保存' }}</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 图片缓存 -->
+      <section class="card pad" aria-labelledby="img-title">
+        <div class="sh">
+          <h2 id="img-title">海报缓存</h2>
+          <span class="badge" :class="info.images.enabled ? 'ok' : ''">{{ info.images.enabled ? '代理中' : '已关闭' }}</span>
+        </div>
+        <template v-if="info.images.enabled">
+          <p class="faint small">
+            海报和背景图由服务器拉取后缓存，解决防盗链和失效问题；原图失效时自动改用 TMDB 海报。
+            {{ info.images.webp ? '已安装 sharp，按尺寸缩放并转成 WebP。' : '未安装 sharp，按原图缓存（安装后可缩放并转 WebP，体积更小）。' }}
+          </p>
+          <div class="stats">
+            <span>文件 <strong class="mono">{{ info.images.files.toLocaleString() }}</strong></span>
+            <span>占用 <strong class="mono">{{ size(info.images.bytes) }}</strong> / {{ info.images.maxMb >= 1024 ? `${info.images.maxMb / 1024} GB` : `${info.images.maxMb} MB` }}</span>
+          </div>
+          <div class="meter" role="img" :aria-label="`缓存占用 ${Math.round((info.images.bytes / (info.images.maxMb * 1024 * 1024)) * 100)}%`">
+            <i :style="{ width: `${Math.min(100, (info.images.bytes / (info.images.maxMb * 1024 * 1024)) * 100)}%` }" />
+          </div>
+          <p class="faint small mono path">{{ info.images.dir }}</p>
+          <div class="row end">
+            <button type="button" class="btn small ghost" :disabled="busy === 'img' || !info.images.files" @click="clearImages">清空缓存</button>
+          </div>
+        </template>
+        <p v-else class="faint small">IMAGE_PROXY=false：浏览器直接加载资源站的海报地址。</p>
+      </section>
+
+      <!-- 任务 -->
+      <section class="card pad" aria-labelledby="task-title">
+        <div class="sh"><h2 id="task-title">后台任务</h2></div>
+        <ul class="tasks">
+          <li v-for="t in info.tasks" :key="t.name">
+            <div class="tmain">
+              <strong>{{ t.label }}</strong>
+              <span class="faint small">{{ every(t) }} · 上次 {{ t.lastRunAt ? ago(t.lastRunAt) : '从未运行' }}</span>
+              <span v-if="t.lastError" class="bad small">失败：{{ t.lastError }}</span>
+              <span v-else-if="t.lastResult" class="muted small">{{ t.lastResult }}</span>
+            </div>
+            <button type="button" class="btn small" :disabled="t.running || busy === `task:${t.name}`" @click="runTask(t)">
+              {{ t.running || busy === `task:${t.name}` ? '运行中…' : '运行' }}
+            </button>
+          </li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.head h1 { margin: 0 0 6px; }
+.head p { margin: 0; font-size: 14px; max-width: 720px; }
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; margin: 0; padding: 10px 16px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.pad { padding: 18px; display: grid; gap: 12px; }
+.sh { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.sh h2 { margin: 0; font-size: 17px; }
+.small { font-size: 13px; }
+.pad p { margin: 0; }
+.pad a { color: var(--accent); }
+.path { word-break: break-all; }
+.warn-box { padding: 8px 12px; border-radius: 8px; background: #2a2414; color: var(--warn); }
+.files, .tasks { list-style: none; margin: 0; padding: 0; display: grid; }
+.files li, .tasks li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.files li:last-child, .tasks li:last-child { border-bottom: 0; }
+.fmain, .tmain { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.fmain .mono { overflow: hidden; text-overflow: ellipsis; }
+.bad { color: var(--bad); }
+.stats { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 14px; }
+.form { display: grid; gap: 12px; }
+.field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
+.two { display: grid; grid-template-columns: 1fr 120px; gap: 12px; }
+.hint { font-size: 12px; }
+.row.end { justify-content: flex-end; gap: 8px; }
+.meter { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--accent); }
+@media (max-width: 960px) {
+  .grid { grid-template-columns: 1fr; }
+}
+</style>

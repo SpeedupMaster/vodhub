@@ -11,6 +11,9 @@ services:
       DATABASE_URL: postgres://vodhub:${POSTGRES_PASSWORD:-vodhub}@db:5432/vodhub
       # 免打扰时段和每日汇总按这个时区计算
       TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      # 每日备份（/data/backups）和海报缓存（/data/image-cache）
+      - appdata:/data
     depends_on:
       db:
         condition: service_healthy
@@ -32,3 +35,4 @@ services:
 
 volumes:
   pgdata:
+  appdata:

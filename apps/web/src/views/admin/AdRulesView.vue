@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { AdDebugResult, AdGroupReport, AdRuleItem, AdRulesOverview, SourceSummary } from '@vodhub/shared';
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import type { AdDebugResult, AdFingerprintItem, AdFingerprintList, AdGroupReport, AdRuleItem, AdRulesOverview, FingerprintStatus, SourceSummary } from '@vodhub/shared';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { ago } from '../../lib/time.ts';
 import { api, type AdRuleInput } from '../../api.ts';
 import AdminNav from '../../components/AdminNav.vue';
 
@@ -29,6 +30,7 @@ onMounted(async () => {
   sources.value = await api.admin.sources().catch(() => []);
   await refresh();
   if (overview.value) dbg.threshold = overview.value.settings.threshold;
+  await loadFp();
 });
 onBeforeUnmount(() => clearTimeout(toastTimer));
 
@@ -41,19 +43,31 @@ const fmt = (sec: number) => {
 };
 
 // ---------- 全局设置 ----------
-const settingsForm = reactive({ enabled: true, threshold: 60, ratioPct: 10 });
+const settingsForm = reactive({ enabled: true, threshold: 60, ratioPct: 10, fingerprint: true, fingerprintMinVideos: 5 });
 const settingsOpen = ref(false);
 function openSettings() {
   const s = overview.value!.settings;
-  Object.assign(settingsForm, { enabled: s.enabled, threshold: s.threshold, ratioPct: Math.round(s.maxRemoveRatio * 100) });
+  Object.assign(settingsForm, {
+    enabled: s.enabled,
+    threshold: s.threshold,
+    ratioPct: Math.round(s.maxRemoveRatio * 100),
+    fingerprint: s.fingerprint,
+    fingerprintMinVideos: s.fingerprintMinVideos,
+  });
   settingsOpen.value = true;
 }
 async function saveSettings() {
   try {
-    await api.admin.saveAdSettings({ enabled: settingsForm.enabled, threshold: Number(settingsForm.threshold), maxRemoveRatio: Number(settingsForm.ratioPct) / 100 });
+    await api.admin.saveAdSettings({
+      enabled: settingsForm.enabled,
+      threshold: Number(settingsForm.threshold),
+      maxRemoveRatio: Number(settingsForm.ratioPct) / 100,
+      fingerprint: settingsForm.fingerprint,
+      fingerprintMinVideos: Number(settingsForm.fingerprintMinVideos),
+    });
     settingsOpen.value = false;
     flash('设置已保存，新的播放请求立即生效');
-    await refresh();
+    await Promise.all([refresh(), loadFp()]);
   } catch (e) {
     flash((e as Error).message);
   }
@@ -141,6 +155,78 @@ const groups = computed(() => {
   return r.groups.map((g) => ({ ...g, verdict: verdictOf(g), share: r.totalSec ? g.durationSec / r.totalSec : 0 }));
 });
 const pathOf = (g: AdGroupReport) => (g.isMainDir ? g.dir : `${g.host}${g.dir}`);
+
+/** 调试结果里第 i 个分片的地址（lines 里不以 # 开头的行，按顺序就是分片） */
+const segmentUris = computed(() => result.value?.lines.filter((l) => l.text && !l.text.startsWith('#')).map((l) => l.text) ?? []);
+async function addGroupToFp(g: AdGroupReport) {
+  const urls = segmentUris.value.slice(g.start, g.start + g.count);
+  if (!urls.length) return;
+  if (!confirm(`把第 ${g.index + 1} 段的 ${urls.length} 个分片加入指纹库？以后所有影片里出现这些分片都会被移除。`)) return;
+  try {
+    const r = await api.admin.addFingerprints(urls);
+    flash(`已加入 ${r.added} 个分片`);
+    await Promise.all([refresh(), loadFp()]);
+    if (result.value) await analyze();
+  } catch (e) {
+    flash((e as Error).message);
+  }
+}
+
+// ---------- 指纹库 ----------
+type FpFilter = FingerprintStatus | 'active' | '';
+const fpFilters: { key: FpFilter; label: string }[] = [
+  { key: 'active', label: '生效中' },
+  { key: 'candidate', label: '候选' },
+  { key: 'ignored', label: '已排除' },
+  { key: '', label: '全部' },
+];
+const fpStatusText: Record<FingerprintStatus, string> = { candidate: '候选', auto: '自动认定', manual: '手动认定', ignored: '已排除' };
+const fpStatusTone: Record<FingerprintStatus, string> = { candidate: '', auto: 'ad', manual: 'ad', ignored: 'faint' };
+const fp = reactive({ filter: 'active' as FpFilter, q: '', page: 1 });
+const fpList = ref<AdFingerprintList | null>(null);
+const fpError = ref('');
+async function loadFp(more = false) {
+  fp.page = more ? fp.page + 1 : 1;
+  try {
+    const r = await api.admin.fingerprints({ status: fp.filter || undefined, q: fp.q.trim() || undefined, page: fp.page });
+    fpList.value = more && fpList.value ? { ...r, items: [...fpList.value.items, ...r.items] } : r;
+    fpError.value = '';
+  } catch (e) {
+    fpError.value = (e as Error).message;
+  }
+}
+let fpTimer: ReturnType<typeof setTimeout> | undefined;
+watch(
+  () => fp.q,
+  () => {
+    clearTimeout(fpTimer);
+    fpTimer = setTimeout(() => void loadFp(), 300);
+  },
+);
+function setFpFilter(f: FpFilter) {
+  fp.filter = f;
+  void loadFp();
+}
+async function setFp(item: AdFingerprintItem, status: 'manual' | 'ignored' | 'candidate') {
+  try {
+    await api.admin.setFingerprint(item.key, status);
+    await Promise.all([loadFp(), refresh()]);
+  } catch (e) {
+    flash((e as Error).message);
+  }
+}
+async function removeFp(item: AdFingerprintItem) {
+  if (!confirm(`从指纹库删除这个分片？\n${item.key}`)) return;
+  await api.admin.deleteFingerprint(item.key);
+  await Promise.all([loadFp(), refresh()]);
+}
+const fpCount = (f: FpFilter) => {
+  const c = fpList.value?.counts;
+  if (!c) return '';
+  if (f === 'active') return c.auto + c.manual;
+  if (f === '') return c.auto + c.manual + c.candidate + c.ignored;
+  return c[f];
+};
 </script>
 
 <template>
@@ -221,7 +307,7 @@ const pathOf = (g: AdGroupReport) => (g.isMainDir ? g.dir : `${g.host}${g.dir}`)
         <div v-if="view === 'seg'" class="table-wrap">
           <table class="table">
             <thead>
-              <tr><th>段</th><th>时长 / 分片</th><th>路径</th><th>命中规则</th><th>得分</th><th>判定</th></tr>
+              <tr><th>段</th><th>时长 / 分片</th><th>路径</th><th>命中规则</th><th>得分</th><th>判定</th><th><span class="sr-only">操作</span></th></tr>
             </thead>
             <tbody>
               <tr v-for="g in groups" :key="g.index" :class="{ hit: g.verdict === 'removed' || g.verdict === 'partial' }">
@@ -234,6 +320,17 @@ const pathOf = (g: AdGroupReport) => (g.isMainDir ? g.dir : `${g.host}${g.dir}`)
                 </td>
                 <td class="mono">{{ g.score }}</td>
                 <td :class="`v-${g.verdict}`">{{ verdictText[g.verdict] }}</td>
+                <td>
+                  <button
+                    v-if="!g.isMainDir && !g.hits.some((h) => h.rule === 'R6')"
+                    type="button"
+                    class="btn small ghost"
+                    :title="`把这一段的 ${g.count} 个分片加入指纹库`"
+                    @click="addGroupToFp(g)"
+                  >
+                    加入指纹库
+                  </button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -248,7 +345,7 @@ const pathOf = (g: AdGroupReport) => (g.isMainDir ? g.dir : `${g.host}${g.dir}`)
       <div class="row between">
         <div>
           <h2 id="rules-title" class="h2">规则</h2>
-          <p v-if="overview" class="faint">内置 R1–R5 · 自定义 {{ overview.rules.length }} 条 · 阈值 {{ overview.settings.threshold }} · 单集最多移除 {{ Math.round(overview.settings.maxRemoveRatio * 100) }}%</p>
+          <p v-if="overview" class="faint">内置 R1–R6 · 自定义 {{ overview.rules.length }} 条 · 阈值 {{ overview.settings.threshold }} · 单集最多移除 {{ Math.round(overview.settings.maxRemoveRatio * 100) }}%</p>
         </div>
         <button type="button" class="btn" @click="openRule()">+ 自定义规则</button>
       </div>
@@ -280,6 +377,67 @@ const pathOf = (g: AdGroupReport) => (g.isMainDir ? g.dir : `${g.host}${g.dir}`)
             </tr>
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- 指纹库 -->
+    <section class="card rules" aria-labelledby="fp-title">
+      <div class="row between">
+        <div>
+          <h2 id="fp-title" class="h2">指纹库（R6）</h2>
+          <p class="faint">
+            同一条广告会插进很多部剧：不在正片目录的短段会被记下来，同一个分片出现在
+            <strong class="mono">{{ overview?.settings.fingerprintMinVideos ?? 5 }}</strong> 部不同影片里就自动认定为广告。
+            <template v-if="overview && !overview.settings.fingerprint"> 当前已在全局设置里关闭。</template>
+          </p>
+        </div>
+        <label class="field fp-search">
+          <span class="sr-only">搜索分片地址</span>
+          <input v-model="fp.q" class="input mono" type="search" placeholder="搜索域名或路径" />
+        </label>
+      </div>
+      <div class="tabs" role="group" aria-label="指纹状态">
+        <button
+          v-for="f in fpFilters"
+          :key="f.key"
+          type="button"
+          class="chip"
+          :class="{ on: fp.filter === f.key }"
+          :aria-pressed="fp.filter === f.key"
+          @click="setFpFilter(f.key)"
+        >
+          {{ f.label }} <span class="mono faint">{{ fpCount(f.key) }}</span>
+        </button>
+      </div>
+      <p v-if="fpError" class="error-box">{{ fpError }}</p>
+      <div v-else-if="fpList" class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>分片</th><th>状态</th><th>影片数</th><th>出现次数</th><th>时长</th><th>最近出现</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-if="!fpList.items.length">
+              <td colspan="7" class="faint">{{ fp.filter === 'active' ? '还没有认定的指纹。播放带广告的剧集后会逐渐积累候选。' : '没有记录' }}</td>
+            </tr>
+            <tr v-for="f in fpList.items" :key="f.key" :class="{ off: f.status === 'ignored' }">
+              <td class="mono path" :title="f.sampleUrl">{{ f.key }}</td>
+              <td :class="fpStatusTone[f.status]">{{ fpStatusText[f.status] }}</td>
+              <td class="mono">{{ f.videoCount }}</td>
+              <td class="mono">{{ f.seenCount }}</td>
+              <td class="mono">{{ f.durationSec != null ? `${f.durationSec.toFixed(1)}s` : '—' }}</td>
+              <td class="faint">{{ ago(f.lastSeenAt) }}</td>
+              <td class="actions">
+                <button v-if="f.status === 'candidate' || f.status === 'ignored'" type="button" class="btn small ghost" @click="setFp(f, 'manual')">认定为广告</button>
+                <button v-if="f.status !== 'ignored'" type="button" class="btn small ghost" @click="setFp(f, 'ignored')">排除</button>
+                <button v-if="f.status === 'manual' || f.status === 'ignored'" type="button" class="btn small ghost" @click="setFp(f, 'candidate')">恢复自动</button>
+                <button type="button" class="btn small ghost danger" @click="removeFp(f)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="fpList.items.length < fpList.total" class="row more">
+          <button type="button" class="btn small" @click="loadFp(true)">加载更多（{{ fpList.items.length }} / {{ fpList.total }}）</button>
+        </div>
       </div>
     </section>
 
@@ -336,6 +494,12 @@ const pathOf = (g: AdGroupReport) => (g.isMainDir ? g.dir : `${g.host}${g.dir}`)
           <input v-model.number="settingsForm.ratioPct" class="input mono" type="number" min="1" max="50" required />
           <span class="faint hint">超过这个比例就认为判断有误，这一集不做过滤，避免误删正片。</span>
         </label>
+        <label class="check"><input v-model="settingsForm.fingerprint" type="checkbox" /> 启用指纹库（R6）：记录疑似广告分片，并移除已认定的分片</label>
+        <label class="field">
+          出现在几部不同影片后自动认定（2–50）
+          <input v-model.number="settingsForm.fingerprintMinVideos" class="input mono" type="number" min="2" max="50" required :disabled="!settingsForm.fingerprint" />
+          <span class="faint hint">越小越快生效，但片头 logo 之类共用的片段也可能被误判；被误判的可以在指纹库里“排除”。</span>
+        </label>
         <div class="row end">
           <button type="button" class="btn ghost" @click="settingsOpen = false">取消</button>
           <button type="submit" class="btn primary">保存</button>
@@ -382,6 +546,10 @@ tr.hit td { background: rgb(124 156 255 / 0.06); }
 .rules p { margin: 0; font-size: 13px; }
 tr.off td { opacity: 0.55; }
 .actions { white-space: nowrap; }
+.ad { color: var(--ad); }
+.fp-search { width: min(280px, 100%); }
+.rules .tabs { margin: 12px 0; flex-wrap: wrap; }
+.more { justify-content: center; margin-top: 12px; }
 code { font-size: 12px; }
 .modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 0.6); }
 .dialog { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 20px; display: grid; gap: 14px; }

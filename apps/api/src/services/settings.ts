@@ -3,7 +3,9 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { settings } from '../db/schema.ts';
 
-export const DEFAULT_AD_FILTER: AdFilterSettings = { enabled: true, threshold: 60, maxRemoveRatio: 0.1 };
+export const DEFAULT_AD_FILTER: AdFilterSettings = { enabled: true, threshold: 60, maxRemoveRatio: 0.1, fingerprint: true, fingerprintMinVideos: 5 };
+
+export const DEFAULT_TMDB: TmdbSettings = { keyEnc: null, apiBase: 'https://api.themoviedb.org/3', imageBase: 'https://image.tmdb.org/t/p', language: 'zh-CN', lastError: null };
 
 /** 站点设置，读多写少，进程内缓存 */
 export class SettingsService {
@@ -54,6 +56,34 @@ export class SettingsService {
   async setVapid(value: VapidSettings) {
     await this.set('vapid', value);
   }
+
+  /** TMDB：API Key 加密保存；apiBase / imageBase 可以换成反向代理地址 */
+  tmdb() {
+    return this.get<TmdbSettings>('tmdb', DEFAULT_TMDB);
+  }
+
+  async setTmdb(patch: Partial<TmdbSettings>) {
+    const next = { ...(await this.tmdb()), ...patch };
+    await this.set('tmdb', next);
+    return next;
+  }
+
+  /** 疑似重复扫描的进度：扫描过的最大影片 ID */
+  async mergeScanCursor() {
+    return (await this.get<{ lastId: number }>('mergeScan', { lastId: 0 })).lastId;
+  }
+
+  async setMergeScanCursor(lastId: number) {
+    await this.set('mergeScan', { lastId });
+  }
+}
+
+export interface TmdbSettings {
+  keyEnc: string | null;
+  apiBase: string;
+  imageBase: string;
+  language: string;
+  lastError: string | null;
 }
 
 export interface TelegramSettings {
