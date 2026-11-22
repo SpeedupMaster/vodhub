@@ -1,0 +1,180 @@
+<script setup lang="ts">
+import type { EpisodeRef } from '@vodhub/shared';
+import { computed, nextTick, ref, watch } from 'vue';
+import type { RouteLocationRaw } from 'vue-router';
+
+/**
+ * 选集网格：集数多时按每 50 集分组，只显示一组；可切换正序 / 倒序。
+ * 默认显示当前集（或上次看到的那集）所在的组。
+ */
+const props = defineProps<{
+  episodes: EpisodeRef[];
+  /** 正在播放的集，高亮 */
+  current?: string | null;
+  /** 上次看到的集，描边 */
+  seen?: string | null;
+  to: (ep: EpisodeRef) => RouteLocationRaw;
+  /** side：播放页右侧的窄栏 */
+  variant?: 'page' | 'side';
+}>();
+
+const GROUP = 50;
+/** 超过这么多集才分组，免得 51 集也拆成两组 */
+const GROUP_AFTER = 60;
+const ORDER_KEY = 'vh.epDesc';
+
+const desc = ref(localStorage.getItem(ORDER_KEY) === '1');
+function toggleOrder() {
+  desc.value = !desc.value;
+  localStorage.setItem(ORDER_KEY, desc.value ? '1' : '0');
+}
+
+/** 带原始序号，倒序时分组标签仍按集的先后写 */
+const ordered = computed(() => {
+  const list = props.episodes.map((ep, i) => ({ ep, n: i + 1 }));
+  return desc.value ? list.reverse() : list;
+});
+const groups = computed(() => {
+  const list = ordered.value;
+  if (list.length <= GROUP_AFTER) return [list];
+  const out: (typeof list)[] = [];
+  for (let i = 0; i < list.length; i += GROUP) out.push(list.slice(i, i + GROUP));
+  return out;
+});
+const rangeText = (g: { n: number }[]) => (g.length === 1 ? `${g[0]!.n}` : `${g[0]!.n}-${g[g.length - 1]!.n}`);
+
+const groupIdx = ref(0);
+const anchor = computed(() => props.current ?? props.seen ?? null);
+watch(
+  [groups, anchor],
+  () => {
+    const at = anchor.value ? groups.value.findIndex((g) => g.some((x) => x.ep.key === anchor.value)) : -1;
+    groupIdx.value = at >= 0 ? at : Math.min(groupIdx.value, groups.value.length - 1);
+  },
+  { immediate: true },
+);
+const shown = computed(() => groups.value[groupIdx.value] ?? []);
+const showOrder = computed(() => props.episodes.length > 12);
+const orderAria = computed(() => (desc.value ? '当前倒序，切换为正序' : '当前正序，切换为倒序'));
+
+/** 侧栏里选集会滚动：把当前集滚到可见处（只滚网格自己，不动整页） */
+const gridEl = ref<HTMLElement | null>(null);
+watch(
+  [shown, () => props.current],
+  async () => {
+    await nextTick();
+    const grid = gridEl.value;
+    const on = grid?.querySelector<HTMLElement>('.ep.on');
+    if (!grid || !on || grid.scrollHeight <= grid.clientHeight) return;
+    const top = on.offsetTop - grid.offsetTop;
+    if (top < grid.scrollTop || top + on.offsetHeight > grid.scrollTop + grid.clientHeight) {
+      grid.scrollTop = top - (grid.clientHeight - on.offsetHeight) / 2;
+    }
+  },
+  { immediate: true, flush: 'post' },
+);
+
+/** “第012集”“12”显示成“12”，其余（“特别篇”“20240105期”）原样 */
+const SHORT = /^第?\s*0*(\d{1,4})\s*[集话話回]?$/;
+const short = (label: string) => SHORT.exec(label.trim())?.[1] ?? label;
+const compact = computed(() => shown.value.every((x) => [...short(x.ep.label)].length <= 4));
+</script>
+
+<template>
+  <div class="epg" :class="[`v-${variant ?? 'page'}`, { compact }]">
+    <!-- 有标题插槽时（播放页侧栏）：标题和排序在一行，分组单独占满一行 -->
+    <div v-if="$slots.head" class="epg-head">
+      <div class="epg-title"><slot name="head" /></div>
+      <button v-if="showOrder" type="button" class="order" :aria-label="orderAria" @click="toggleOrder">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5" />
+        </svg>
+        {{ desc ? '倒序' : '正序' }}
+      </button>
+    </div>
+    <div v-if="groups.length > 1 || (!$slots.head && showOrder)" class="epg-bar">
+      <div v-if="groups.length > 1" class="ranges" role="tablist" aria-label="集数范围">
+        <button
+          v-for="(g, i) in groups"
+          :key="i"
+          type="button"
+          role="tab"
+          class="range"
+          :class="{ on: i === groupIdx }"
+          :aria-selected="i === groupIdx"
+          @click="groupIdx = i"
+        >
+          {{ rangeText(g) }}
+        </button>
+      </div>
+      <button v-if="!$slots.head && showOrder" type="button" class="order" :aria-label="orderAria" @click="toggleOrder">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5" />
+        </svg>
+        {{ desc ? '倒序' : '正序' }}
+      </button>
+    </div>
+    <div ref="gridEl" class="epg-grid">
+      <RouterLink
+        v-for="x in shown"
+        :key="x.ep.key"
+        class="ep"
+        :class="{ on: x.ep.key === current, seen: !current && x.ep.key === seen }"
+        :aria-current="x.ep.key === current ? 'true' : undefined"
+        :title="x.ep.label"
+        :aria-label="short(x.ep.label) === x.ep.label ? undefined : x.ep.label"
+        :to="to(x.ep)"
+      >
+        {{ short(x.ep.label) }}
+      </RouterLink>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.epg { display: grid; gap: 10px; }
+.epg-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.epg-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; font-size: 14px; }
+.epg-bar { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+/* 分组多时排成整齐的几行，超过三行在框里滚动 */
+.ranges {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 4px;
+  flex: 1; min-width: 0; max-height: 100px; overflow-y: auto; scrollbar-width: thin;
+}
+.range {
+  min-height: 30px; padding: 0 4px; border-radius: 6px; border: 1px solid var(--line);
+  background: none; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;
+}
+.range:hover { color: var(--text); }
+.range.on { border-color: var(--accent); color: var(--accent); }
+.order {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 8px; margin-left: auto;
+  border: none; border-radius: 6px; background: none; color: var(--text-2); font-size: 12px; cursor: pointer;
+}
+.order:hover { color: var(--text); background: var(--surface-2); }
+.epg-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.compact .epg-grid { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); }
+.ep {
+  display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 6px; border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--line); font-size: 14px; text-align: center; font-variant-numeric: tabular-nums;
+}
+.ep:hover { border-color: var(--accent); }
+.ep.seen { border-color: var(--accent); color: var(--accent); }
+.ep.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+/* 播放页侧栏：分组一行四个，选集一行五个；选集在栏里滚动，标题和分组不动 */
+.v-side { display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+.v-side .ranges { grid-template-columns: repeat(4, 1fr); }
+.v-side .range { min-height: 28px; }
+.v-side .epg-grid { flex: 1 1 auto; gap: 5px; grid-template-columns: repeat(3, 1fr); overflow-y: auto; min-height: 0; scrollbar-width: thin; align-content: start; padding: 0 2px 2px 0; }
+.v-side.compact .epg-grid { grid-template-columns: repeat(5, 1fr); }
+.v-side .ep { min-height: 36px; padding: 0 2px; border-radius: 6px; background: var(--surface-2); border-color: transparent; font-size: 13px; }
+.v-side .ep:hover { border-color: var(--accent); }
+.v-side .ep.on { background: var(--accent); }
+@media (max-width: 960px) {
+  .v-side .ranges { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
+  .v-side .epg-grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); overflow: visible; }
+  .v-side.compact .epg-grid { grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); }
+  .v-side .ep { min-height: 40px; }
+}
+</style>

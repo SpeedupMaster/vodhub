@@ -6,3 +6,4 @@ export * from './hls.ts';
 export * from './tz.ts';
 export * from './linespeed.ts';
 export * from './device.ts';
+export * from './lines.ts';

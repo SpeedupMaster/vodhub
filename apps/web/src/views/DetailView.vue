@@ -3,6 +3,7 @@ import type { VideoCard, VideoDetail } from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { api } from '../api.ts';
+import EpisodeGrid from '../components/EpisodeGrid.vue';
 import PosterCard from '../components/PosterCard.vue';
 
 const route = useRoute();
@@ -214,20 +215,16 @@ const playTo = computed(() => {
             :class="{ on: i === lineIdx }"
             @click="lineIdx = i"
           >
-            {{ l.sourceName }} · {{ l.name }} <span class="mono faint">&nbsp;{{ l.episodes.length }}</span>
+            {{ l.label }} <span class="mono faint">&nbsp;{{ l.episodes.length }}</span>
           </button>
         </div>
-        <div v-if="line" class="ep-grid">
-          <RouterLink
-            v-for="ep in line.episodes"
-            :key="ep.key"
-            class="ep"
-            :class="{ seen: detail.history?.epKey === ep.key }"
-            :to="`/play/${detail.video.id}?ep=${ep.key}&line=${line.id}`"
-          >
-            {{ ep.label }}
-          </RouterLink>
-        </div>
+        <EpisodeGrid
+          v-if="line"
+          :key="line.id"
+          :episodes="line.episodes"
+          :seen="detail.history?.epKey"
+          :to="(ep) => `/play/${detail!.video.id}?ep=${ep.key}&line=${line!.id}`"
+        />
       </section>
       <p v-else class="empty">暂无可播放的线路（采集源可能都已停用）</p>
 
@@ -268,10 +265,6 @@ h1 { margin: 0; font-size: 36px; line-height: 1.25; }
 .hint { margin: 0; font-size: 13px; }
 .hint a { color: var(--accent); }
 .lines { gap: 6px; margin-bottom: 14px; }
-.ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
-.ep { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; text-align: center; }
-.ep:hover { border-color: var(--accent); }
-.ep.seen { border-color: var(--accent); color: var(--accent); }
 @media (max-width: 720px) {
   .hero { grid-template-columns: 120px 1fr; gap: 16px; }
   h1 { font-size: 24px; }

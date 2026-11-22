@@ -37,6 +37,10 @@ export interface LineInfo {
   name: string;
   sourceId: number;
   sourceName: string;
+  /** 版本标签（国语、泰语、TV版…）：同一部影片合并了多个版本时才有 */
+  version: string | null;
+  /** 展示名，同一部影片内互不相同 */
+  label: string;
   episodes: EpisodeRef[];
 }
 
@@ -79,6 +83,9 @@ export interface PlayCandidate {
   lineName: string;
   sourceId: number;
   sourceName: string;
+  version: string | null;
+  /** 展示名，与详情页 LineInfo.label 一致 */
+  label: string;
   episodeId: number;
   /** 实际播放地址：开启去广告时是本站代理地址 */
   url: string;

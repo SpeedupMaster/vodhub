@@ -1,8 +1,10 @@
 import {
   episodeKey,
   escapeLike,
+  lineLabels,
   normalizeTitle,
   serverTimeZone,
+  versionTags,
   zonedDate,
   type Category,
   type FavoriteFolder,
@@ -220,11 +222,12 @@ export class CatalogService {
   }
 
   /** 这部剧所有启用中源的线路（按源权重排序）及选集 */
-  private async lines(videoId: number) {
+  private async lines(videoId: number, title: string) {
     const rows = await this.db
       .select({
         lineId: playLines.id,
         lineName: playLines.name,
+        remoteTitle: videoSources.remoteTitle,
         sourceId: sources.id,
         sourceName: sources.name,
         weight: sources.weight,
@@ -235,7 +238,7 @@ export class CatalogService {
       .innerJoin(videoSources, eq(videoSources.id, playLines.videoSourceId))
       .innerJoin(sources, eq(sources.id, videoSources.sourceId))
       .where(and(eq(videoSources.videoId, videoId), eq(sources.enabled, true)))
-      .orderBy(desc(sources.weight), asc(sources.id), asc(playLines.sort));
+      .orderBy(desc(sources.weight), asc(sources.id), asc(videoSources.id), asc(playLines.sort));
     if (rows.length === 0) return [];
     const eps = await this.db
       .select()
@@ -248,7 +251,10 @@ export class CatalogService {
       list.push(e);
       byLine.set(e.lineId, list);
     }
-    return rows.map((r) => ({ ...r, episodes: byLine.get(r.lineId) ?? [] }));
+    // 合并了多个版本（国语 / 泰语…）时用原始片名的差异区分，否则同一个源的几条线路名字一样
+    const tags = versionTags(rows.map((r) => r.remoteTitle), title);
+    const labels = lineLabels(rows.map((r, i) => ({ id: r.lineId, sourceName: r.sourceName, name: r.lineName, version: tags[i]! })));
+    return rows.map((r, i) => ({ ...r, version: tags[i]!, label: labels.get(r.lineId)!, episodes: byLine.get(r.lineId) ?? [] }));
   }
 
   async detail(videoId: number, userKey: string): Promise<VideoDetail | null> {
@@ -256,7 +262,7 @@ export class CatalogService {
     if (!row) return null;
     const v = { ...row.v, poster: row.poster };
     const [cat] = v.categoryId ? await this.db.select().from(categories).where(eq(categories.id, v.categoryId)) : [];
-    const lines = await this.lines(videoId);
+    const lines = await this.lines(videoId, v.title);
     const [h] = await this.db
       .select()
       .from(watchHistory)
@@ -266,6 +272,8 @@ export class CatalogService {
       name: l.lineName,
       sourceId: l.sourceId,
       sourceName: l.sourceName,
+      version: l.version,
+      label: l.label,
       episodes: l.episodes.map((e) => ({ key: episodeKey(e), label: e.label })),
     }));
     return {
@@ -296,7 +304,7 @@ export class CatalogService {
   async play(videoId: number, epKey: string | undefined, lineId: number | undefined, userKey: string): Promise<PlayInfo | null> {
     const [v] = await this.db.select({ id: videos.id, title: videos.title }).from(videos).where(eq(videos.id, videoId));
     if (!v) return null;
-    const lines = await this.lines(videoId);
+    const lines = await this.lines(videoId, v.title);
     if (lines.length === 0) return null;
     const [h] = await this.db
       .select()
@@ -332,13 +340,15 @@ export class CatalogService {
         lineName: l.lineName,
         sourceId: l.sourceId,
         sourceName: l.sourceName,
+        version: l.version,
+        label: l.label,
         episodeId: ep!.id,
         url: adOn && l.adFilter ? this.proxy.episodeUrl(ep!.id) : ep!.url,
         rawUrl: ep!.url,
         adFiltered: adOn && l.adFilter,
         health: healthOf(l.sourceId).status,
         demoted: demoted.has(l.lineId),
-        label: ep!.label,
+        epLabel: ep!.label,
       }));
     if (candidates.length === 0) return null;
 
@@ -349,8 +359,8 @@ export class CatalogService {
 
     return {
       video: v,
-      episode: { key, label: candidates[0]!.label },
-      candidates: candidates.map(({ label: _label, ...c }) => c),
+      episode: { key, label: candidates[0]!.epLabel },
+      candidates: candidates.map(({ epLabel: _epLabel, ...c }) => c),
       prev: idx > 0 ? ref(nav.episodes[idx - 1]) : null,
       next: idx >= 0 ? ref(nav.episodes[idx + 1]) : null,
       skip: { introSec: prefs?.introSec ?? null, outroSec: prefs?.outroSec ?? null },

@@ -4,6 +4,7 @@ import Hls, { ErrorDetails, ErrorTypes, Events } from 'hls.js';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { api, type HistoryInput } from '../api.ts';
+import EpisodeGrid from '../components/EpisodeGrid.vue';
 import { clearSpeeds, loadSpeeds, saveSpeed, setSyncEnabled, syncEnabled, syncIfDue, within } from '../lib/linePrefs.ts';
 import { measure, speedText, type SpeedResult } from '../lib/speedtest.ts';
 
@@ -98,7 +99,7 @@ let outroDone = false;
 
 const videoId = computed(() => Number(route.params.id));
 const current = computed<PlayCandidate | undefined>(() => info.value?.candidates[candIdx.value]);
-const candName = (c: PlayCandidate) => `${c.sourceName} · ${c.lineName}`;
+const candName = (c: PlayCandidate) => c.label;
 const usesProxy = (i: number) => {
   const c = info.value?.candidates[i];
   return !!c && prefs.adFilter && c.adFiltered && !rawFallback.value.has(i);
@@ -645,22 +646,19 @@ onBeforeUnmount(() => {
         </div>
 
         <aside v-if="episodeLine && info" class="side card">
-          <div class="side-head">
-            <strong>选集</strong>
-            <span class="faint">{{ episodeLine.sourceName }} · {{ episodeLine.episodes.length }} 集</span>
-          </div>
-          <div class="ep-grid">
-            <RouterLink
-              v-for="ep in episodeLine.episodes"
-              :key="ep.key"
-              class="ep"
-              :class="{ on: ep.key === info.episode.key }"
-              :aria-current="ep.key === info.episode.key ? 'true' : undefined"
-              :to="{ query: { ep: ep.key, line: episodeLine.id } }"
-            >
-              {{ ep.label }}
-            </RouterLink>
-          </div>
+          <EpisodeGrid
+            :key="episodeLine.id"
+            class="side-eps"
+            variant="side"
+            :episodes="episodeLine.episodes"
+            :current="info.episode.key"
+            :to="(ep) => ({ query: { ep: ep.key, line: episodeLine!.id } })"
+          >
+            <template #head>
+              <strong>选集</strong>
+              <span class="faint side-sub">{{ episodeLine.label }} · {{ episodeLine.episodes.length }} 集</span>
+            </template>
+          </EpisodeGrid>
         </aside>
       </div>
     </div>
@@ -705,15 +703,12 @@ onBeforeUnmount(() => {
 .switch input { width: 16px; height: 16px; accent-color: var(--accent); }
 .skip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
 .skip-row .spacer { flex: 1; }
-.side { padding: 14px; max-height: calc(100vh - 120px); overflow: auto; position: sticky; top: 76px; }
-.side-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; font-size: 14px; }
-.ep-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.ep { display: flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 4px; border-radius: 6px; background: var(--surface-2); font-size: 13px; text-align: center; }
-.ep.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.side { display: flex; flex-direction: column; padding: 14px 12px 14px 14px; max-height: calc(100vh - 96px); position: sticky; top: 76px; }
+.side-eps { flex: 1; min-height: 0; }
+.side-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 @media (max-width: 960px) {
   .layout { grid-template-columns: 1fr; }
   .side { position: static; max-height: none; }
-  .ep-grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
 }
 @media (max-width: 640px) {
   .play-page { padding-top: 0; }

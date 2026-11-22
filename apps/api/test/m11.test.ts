@@ -178,3 +178,27 @@ describe('不采集分类：移除已采集的条目', () => {
     expect(list.find((c: { remoteTypeId: number }) => c.remoteTypeId === 42).collected).toBe(0);
   });
 });
+
+describe('合并了多个版本的影片：线路展示名', () => {
+  it('同一个源的国语、泰语两个条目按版本区分，详情和播放候选一致', async () => {
+    const [tv] = await handle.db.select().from(categories).where(eq(categories.slug, 'tv'));
+    const src = (await handle.db.insert(sources).values({ name: '源丙', apiUrl: 'http://c.invalid/api' }).returning({ id: sources.id }))[0]!.id;
+    const [v] = await handle.db.insert(videos).values({ title: '多版本剧', titleNorm: '多版本剧', categoryId: tv!.id }).returning({ id: videos.id });
+    for (const [rid, title] of [['1', '多版本剧国语'], ['2', '多版本剧泰语']] as const) {
+      const [vs] = await handle.db
+        .insert(videoSources)
+        .values({ videoId: v!.id, sourceId: src, remoteVodId: rid, remoteTitle: title })
+        .returning({ id: videoSources.id });
+      const [line] = await handle.db.insert(playLines).values({ videoSourceId: vs!.id, name: 'cm3u8' }).returning({ id: playLines.id });
+      await handle.db.insert(episodes).values({ lineId: line!.id, sort: 0, epNo: 1, label: '第1集', url: `http://x.invalid/${rid}.m3u8` });
+    }
+    const owner = (await call('POST', '/api/auth/login', { body: { password: 'owner-pass-1' } })).cookie!;
+    const detail = (await call('GET', `/api/videos/${v!.id}`, { cookie: owner })).body;
+    expect(detail.lines.map((l: { label: string; version: string }) => [l.label, l.version])).toEqual([
+      ['源丙 · 国语', '国语'],
+      ['源丙 · 泰语', '泰语'],
+    ]);
+    const play = (await call('GET', `/api/play/${v!.id}?ep=n1`, { cookie: owner })).body;
+    expect(play.candidates.map((c: { label: string }) => c.label).sort()).toEqual(['源丙 · 国语', '源丙 · 泰语']);
+  });
+});
