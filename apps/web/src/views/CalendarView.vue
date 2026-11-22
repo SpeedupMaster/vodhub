@@ -61,6 +61,7 @@ const tag = { updated: '已更新', aired: '播出', expected: '预计' } as con
         <RouterLink to="/calendar" class="tab on" aria-current="page">更新日历</RouterLink>
         <RouterLink to="/history" class="tab">观看记录</RouterLink>
         <RouterLink to="/settings" class="tab">推送设置</RouterLink>
+        <RouterLink to="/account" class="tab">账号</RouterLink>
       </nav>
     </div>
 

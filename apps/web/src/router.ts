@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
-import { api } from './api.ts';
+import { isAdmin, loadMe } from './lib/session.ts';
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -14,23 +14,25 @@ export const router = createRouter({
     { path: '/following', name: 'following', component: () => import('./views/FollowingView.vue') },
     { path: '/calendar', name: 'calendar', component: () => import('./views/CalendarView.vue') },
     { path: '/settings', name: 'settings', component: () => import('./views/SettingsView.vue') },
-    { path: '/admin', name: 'admin-dashboard', component: () => import('./views/admin/DashboardView.vue') },
-    { path: '/admin/sources', name: 'admin-sources', component: () => import('./views/admin/SourcesView.vue') },
-    { path: '/admin/ad-rules', name: 'admin-ad-rules', component: () => import('./views/admin/AdRulesView.vue') },
-    { path: '/admin/videos', name: 'admin-videos', component: () => import('./views/admin/VideosView.vue') },
-    { path: '/admin/system', name: 'admin-system', component: () => import('./views/admin/SystemView.vue') },
+    { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
+    { path: '/admin', name: 'admin-dashboard', component: () => import('./views/admin/DashboardView.vue'), meta: { admin: true } },
+    { path: '/admin/sources', name: 'admin-sources', component: () => import('./views/admin/SourcesView.vue'), meta: { admin: true } },
+    { path: '/admin/ad-rules', name: 'admin-ad-rules', component: () => import('./views/admin/AdRulesView.vue'), meta: { admin: true } },
+    { path: '/admin/videos', name: 'admin-videos', component: () => import('./views/admin/VideosView.vue'), meta: { admin: true } },
+    { path: '/admin/system', name: 'admin-system', component: () => import('./views/admin/SystemView.vue'), meta: { admin: true } },
+    { path: '/admin/users', name: 'admin-users', component: () => import('./views/admin/UsersView.vue'), meta: { admin: true } },
+    { path: '/register', name: 'register', component: () => import('./views/RegisterView.vue'), meta: { public: true, bare: true } },
     { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true, bare: true } },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./views/NotFoundView.vue') },
   ],
 });
 
-let authChecked = false;
 router.beforeEach(async (to) => {
-  if (to.meta.public || authChecked) return true;
+  if (to.meta.public) return true;
   try {
-    const me = await api.me();
+    const me = await loadMe();
     if (me.authRequired && !me.authenticated) return { name: 'login', query: { next: to.fullPath } };
-    authChecked = true;
+    if (to.meta.admin && !isAdmin.value) return { name: 'home' };
   } catch {
     // 网络错误时放行，由页面自己展示错误
   }

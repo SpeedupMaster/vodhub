@@ -348,7 +348,22 @@ export interface SystemInfo {
     lastError: string | null;
   };
   images: { enabled: boolean; dir: string; files: number; bytes: number; maxMb: number; webp: boolean };
+  smtp: SmtpInfo;
   tasks: AdminTask[];
+}
+
+export type SmtpSecurity = 'tls' | 'starttls' | 'none';
+
+export interface SmtpInfo {
+  configured: boolean;
+  host: string;
+  port: number;
+  security: SmtpSecurity;
+  user: string;
+  /** 是否保存了密码（不返回密码本身） */
+  hasPassword: boolean;
+  from: string;
+  lastError: string | null;
 }
 
 // ---------------------------------------------------------------- 健康检测
@@ -475,7 +490,7 @@ export interface NotificationList {
   unread: number;
 }
 
-export type PushChannelKind = 'webpush' | 'telegram' | 'bark' | 'webhook';
+export type PushChannelKind = 'webpush' | 'telegram' | 'bark' | 'webhook' | 'email';
 
 export interface PushChannelInfo {
   id: number;
@@ -512,6 +527,10 @@ export interface PushSetup {
   channels: PushChannelInfo[];
   telegram: { configured: boolean; botUsername: string | null };
   webpush: { publicKey: string };
+  /** 站长是否配置了 SMTP（配置后才能添加邮件渠道） */
+  email: { configured: boolean };
+  /** 免打扰和每日汇总按这个时区计算 */
+  timezone: string;
   /** 推送消息里的链接前缀（PUBLIC_URL）；未设置时外部推送不带链接 */
   publicUrl: string | null;
 }
@@ -541,4 +560,80 @@ export interface KeywordSub {
 export interface FollowingData {
   items: FollowItem[];
   keywords: KeywordSub[];
+}
+
+// ---------------------------------------------------------------- M6 多用户
+
+export type UserRole = 'admin' | 'user';
+
+/** 当前登录的用户 */
+export interface SessionUser {
+  key: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  /** 站长（第一个账号，不能被停用或删除） */
+  owner: boolean;
+  /** 生效的时区（没设置时是服务器时区） */
+  timezone: string;
+  /** 是否自己设置过时区 */
+  timezoneSet: boolean;
+  /** 是否设置了密码（免密码模式下的站长为 false） */
+  hasPassword: boolean;
+}
+
+export interface AuthMe {
+  authenticated: boolean;
+  /** false：免密码模式，所有访问者都是站长 */
+  authRequired: boolean;
+  user: SessionUser | null;
+}
+
+export interface InviteCheck {
+  valid: boolean;
+  reason: string | null;
+  role: UserRole | null;
+}
+
+export interface UserAdminItem {
+  key: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  owner: boolean;
+  disabled: boolean;
+  hasPassword: boolean;
+  timezone: string | null;
+  createdAt: string;
+  lastLoginAt: string | null;
+  /** 邀请人的显示名 */
+  invitedBy: string | null;
+  follows: number;
+  history: number;
+  channels: number;
+}
+
+export interface InviteItem {
+  id: number;
+  code: string;
+  note: string;
+  role: UserRole;
+  maxUses: number;
+  uses: number;
+  expiresAt: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  revoked: boolean;
+  /** active / used（次数用完）/ expired / revoked */
+  state: 'active' | 'used' | 'expired' | 'revoked';
+  /** 注册了哪些账号 */
+  users: string[];
+}
+
+export interface UsersOverview {
+  authRequired: boolean;
+  /** SITE_PASSWORD 是否设置（站长没设密码时用它登录） */
+  sitePassword: boolean;
+  users: UserAdminItem[];
+  invites: InviteItem[];
 }

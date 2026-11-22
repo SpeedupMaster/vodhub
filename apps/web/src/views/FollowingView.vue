@@ -128,6 +128,7 @@ async function readAll() {
         <RouterLink to="/calendar" class="tab">更新日历</RouterLink>
         <RouterLink to="/history" class="tab">观看记录</RouterLink>
         <RouterLink to="/settings" class="tab">推送设置</RouterLink>
+        <RouterLink to="/account" class="tab">账号</RouterLink>
       </nav>
     </div>
 

@@ -1,4 +1,4 @@
-import type { AdFilterSettings } from '@vodhub/shared';
+import type { AdFilterSettings, SmtpSecurity } from '@vodhub/shared';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { settings } from '../db/schema.ts';
@@ -68,6 +68,17 @@ export class SettingsService {
     return next;
   }
 
+  /** 邮件推送用的 SMTP：密码加密保存 */
+  smtp() {
+    return this.get<SmtpSettings>('smtp', DEFAULT_SMTP);
+  }
+
+  async setSmtp(patch: Partial<SmtpSettings>) {
+    const next = { ...(await this.smtp()), ...patch };
+    await this.set('smtp', next);
+    return next;
+  }
+
   /** 疑似重复扫描的进度：扫描过的最大影片 ID */
   async mergeScanCursor() {
     return (await this.get<{ lastId: number }>('mergeScan', { lastId: 0 })).lastId;
@@ -85,6 +96,18 @@ export interface TmdbSettings {
   language: string;
   lastError: string | null;
 }
+
+export interface SmtpSettings {
+  host: string;
+  port: number;
+  security: SmtpSecurity;
+  user: string;
+  passEnc: string | null;
+  from: string;
+  lastError: string | null;
+}
+
+export const DEFAULT_SMTP: SmtpSettings = { host: '', port: 465, security: 'tls', user: '', passEnc: null, from: '', lastError: null };
 
 export interface TelegramSettings {
   tokenEnc: string | null;

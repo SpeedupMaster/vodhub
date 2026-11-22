@@ -1,8 +1,9 @@
 import type { CalendarDay, CalendarEntry, CalendarWeek, VideoCard } from '@vodhub/shared';
+import { addDays, isoWeekday, serverTimeZone, zonedDate, zonedHm, zonedTimeToUtc } from '@vodhub/shared';
 import { and, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { episodeUpdates, subscriptions, videos } from '../db/schema.ts';
-import { cardColumns, localDate, toCard } from './catalog.ts';
+import { cardColumns, toCard } from './catalog.ts';
 
 const DAY = 86400_000;
 /** “全站”视图每天最多列多少部 */
@@ -10,16 +11,6 @@ const ALL_PER_DAY = 60;
 /** 推测更新规律时回看几周 */
 const PATTERN_WEEKS = 4;
 
-const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-
-/** 本地时间某周的周一 0 点 */
-function mondayOf(now: Date, offset: number) {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  const wd = (d.getDay() + 6) % 7; // 周一 = 0
-  d.setDate(d.getDate() - wd + offset * 7);
-  return d;
-}
 
 /**
  * 更新日历：
@@ -32,16 +23,15 @@ export class CalendarService {
     private now: () => number = Date.now,
   ) {}
 
-  async week(userKey: string, scope: 'following' | 'all', offset: number): Promise<CalendarWeek> {
+  /** tz：用户的时区，日期和“今天”都按它算 */
+  async week(userKey: string, scope: 'following' | 'all', offset: number, tz: string = serverTimeZone()): Promise<CalendarWeek> {
     const now = new Date(this.now());
-    const start = mondayOf(now, offset);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 7);
-    const today = localDate(now);
+    const today = zonedDate(now.getTime(), tz);
+    const monday = addDays(today, -(isoWeekday(today) - 1) + offset * 7);
+    const start = new Date(zonedTimeToUtc(monday, 0, tz));
+    const end = new Date(zonedTimeToUtc(addDays(monday, 7), 0, tz));
     const days: CalendarDay[] = Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(start);
-      d.setDate(d.getDate() + i);
-      const date = localDate(d);
+      const date = addDays(monday, i);
       return { date, weekday: i + 1, today: date === today, entries: [] };
     });
     const dayOf = (date: string) => days.find((d) => d.date === date);
@@ -56,7 +46,7 @@ export class CalendarService {
     const updates = await this.db
       .select({
         videoId: episodeUpdates.videoId,
-        day: sql<string>`to_char(${episodeUpdates.at} at time zone ${tzName()}, 'YYYY-MM-DD')`,
+        day: sql<string>`to_char(${episodeUpdates.at} at time zone ${tz}, 'YYYY-MM-DD')`,
         ep: sql<number>`max(${episodeUpdates.toEp})::int`,
         at: sql<Date>`max(${episodeUpdates.at})`,
       })
@@ -107,8 +97,8 @@ export class CalendarService {
       const hist = await this.db
         .select({
           videoId: episodeUpdates.videoId,
-          wd: sql<number>`extract(isodow from ${episodeUpdates.at} at time zone ${tzName()})::int`,
-          n: sql<number>`count(distinct date_trunc('day', ${episodeUpdates.at} at time zone ${tzName()}))::int`,
+          wd: sql<number>`extract(isodow from ${episodeUpdates.at} at time zone ${tz})::int`,
+          n: sql<number>`count(distinct date_trunc('day', ${episodeUpdates.at} at time zone ${tz}))::int`,
         })
         .from(episodeUpdates)
         .where(and(gte(episodeUpdates.at, since), inArray(episodeUpdates.videoId, noSchedule.map((v) => v.id))))
@@ -138,7 +128,7 @@ export class CalendarService {
       const card = cards.get(u.videoId);
       const d = dayOf(u.day);
       if (!card || !d) continue;
-      d.entries.push({ video: card, kind: 'updated', ep: u.ep, time: hhmm(new Date(u.at)), following: followed.has(u.videoId) });
+      d.entries.push({ video: card, kind: 'updated', ep: u.ep, time: zonedHm(new Date(u.at).getTime(), tz), following: followed.has(u.videoId) });
     }
     for (const p of plannedKept) {
       const card = cards.get(p.videoId);
@@ -160,9 +150,4 @@ export class CalendarService {
     }
     return { scope, offset, days };
   }
-}
-
-/** 服务器本地时区名（数据库按它把时间换成本地日期） */
-function tzName() {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 }

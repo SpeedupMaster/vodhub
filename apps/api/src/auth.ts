@@ -1,66 +1,56 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import type { AuthMe, UserRole } from '@vodhub/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { OWNER, UserError, type UsersService } from './services/users.ts';
+
+export { OWNER };
 
 export const SESSION_COOKIE = 'vh_session';
 const SESSION_DAYS = 30;
 const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60 * 1000;
 
-/** M1 只有站点密码 + 单个用户 owner；多用户和邀请码在后续里程碑 */
-export const OWNER = 'owner';
-
 declare module 'fastify' {
   interface FastifyRequest {
     userKey: string;
+    userRole: UserRole;
   }
 }
 
-const sha = (s: string) => createHash('sha256').update(s).digest();
+/** 不需要登录的接口 */
+const PUBLIC = new Set(['/api/health', '/api/auth/me', '/api/auth/login', '/api/auth/logout', '/api/auth/register']);
+const isPublic = (url: string) => {
+  const path = url.split('?')[0]!;
+  return PUBLIC.has(path) || path.startsWith('/api/auth/invite/');
+};
 
-export function registerAuth(app: FastifyInstance, sitePassword: string, secureCookie: boolean) {
-  const authEnabled = sitePassword.length > 0;
+/**
+ * 登录与会话。cookie 内容为 `<userKey>.<签发时间>.<sessionVersion>`（签名）：
+ * 改密码、停用账号、“退出所有设备”都会让 sessionVersion 加一，旧 cookie 立即失效。
+ */
+export function registerAuth(app: FastifyInstance, users: UsersService, secureCookie: boolean) {
   const fails = new Map<string, { count: number; until: number }>();
 
   app.decorateRequest('userKey', '');
+  app.decorateRequest('userRole', 'user');
 
-  const readSession = (req: FastifyRequest): string | null => {
-    if (!authEnabled) return OWNER;
+  /** 免密码模式返回站长；否则校验 cookie，返回有效的账号 */
+  const readSession = async (req: FastifyRequest) => {
+    if (!(await users.authRequired())) return users.byKey(OWNER);
     const raw = req.cookies[SESSION_COOKIE];
     if (!raw) return null;
     const un = req.unsignCookie(raw);
     if (!un.valid || !un.value) return null;
-    const [user, issued] = un.value.split('.');
-    if (!user || !issued || Date.now() - Number(issued) > SESSION_DAYS * 86400_000) return null;
+    const [key, issued, ver] = un.value.split('.');
+    if (!key || !issued || Date.now() - Number(issued) > SESSION_DAYS * 86400_000) return null;
+    const user = await users.byKey(key);
+    // M5 及以前的 cookie 没有版本号，视为 1
+    if (!user || user.disabled || user.sessionVersion !== Number(ver ?? 1)) return null;
     return user;
   };
 
-  app.addHook('onRequest', async (req, reply) => {
-    if (!req.url.startsWith('/api/') || req.url.startsWith('/api/auth/') || req.url === '/api/health') return;
-    const user = readSession(req);
-    if (!user) return reply.code(401).send({ error: '未登录' });
-    req.userKey = user;
-  });
-
-  app.get('/api/auth/me', async (req) => {
-    const user = readSession(req);
-    return { authenticated: user !== null, authRequired: authEnabled };
-  });
-
-  app.post('/api/auth/login', async (req: FastifyRequest<{ Body: { password?: string } }>, reply: FastifyReply) => {
-    if (!authEnabled) return { ok: true };
-    const ip = req.ip;
-    const f = fails.get(ip);
-    if (f && f.count >= MAX_FAILS && f.until > Date.now()) {
-      return reply.code(429).send({ error: '尝试次数过多，请 15 分钟后再试' });
-    }
-    const password = String(req.body?.password ?? '');
-    if (!timingSafeEqual(sha(password), sha(sitePassword))) {
-      const count = (f && f.until > Date.now() ? f.count : 0) + 1;
-      fails.set(ip, { count, until: Date.now() + LOCK_MS });
-      return reply.code(401).send({ error: '密码错误' });
-    }
-    fails.delete(ip);
-    reply.setCookie(SESSION_COOKIE, `${OWNER}.${Date.now()}`, {
+  const issue = (reply: FastifyReply, key: string, version: number) => {
+    reply.setCookie(SESSION_COOKIE, `${key}.${Date.now()}.${version}`, {
       signed: true,
       httpOnly: true,
       sameSite: 'lax',
@@ -68,11 +58,111 @@ export function registerAuth(app: FastifyInstance, sitePassword: string, secureC
       path: '/',
       maxAge: SESSION_DAYS * 86400,
     });
+  };
+
+  app.addHook('onRequest', async (req, reply) => {
+    if (!req.url.startsWith('/api/') || isPublic(req.url)) return;
+    const user = await readSession(req);
+    if (!user) return reply.code(401).send({ error: '未登录' });
+    req.userKey = user.key;
+    req.userRole = user.role;
+    if (req.url.startsWith('/api/admin/') && user.role !== 'admin') return reply.code(403).send({ error: '需要管理员权限' });
+  });
+
+  /** 登录 / 注册失败次数限制（按 IP） */
+  const limited = (req: FastifyRequest, reply: FastifyReply) => {
+    const f = fails.get(req.ip);
+    if (f && f.count >= MAX_FAILS && f.until > Date.now()) {
+      void reply.code(429).send({ error: '尝试次数过多，请 15 分钟后再试' });
+      return true;
+    }
+    return false;
+  };
+  const failed = (req: FastifyRequest) => {
+    const f = fails.get(req.ip);
+    fails.set(req.ip, { count: (f && f.until > Date.now() ? f.count : 0) + 1, until: Date.now() + LOCK_MS });
+  };
+
+  app.get('/api/auth/me', async (req): Promise<AuthMe> => {
+    const user = await readSession(req);
+    return { authenticated: user !== null, authRequired: await users.authRequired(), user: user ? await users.session(user.key) : null };
+  });
+
+  app.post('/api/auth/login', async (req, reply) => {
+    if (!(await users.authRequired())) return { ok: true };
+    if (limited(req, reply)) return reply;
+    const body = z.object({ username: z.string().max(64).default(''), password: z.string().max(200).default('') }).parse(req.body ?? {});
+    let user;
+    try {
+      user = await users.verifyLogin(body.username, body.password);
+    } catch (err) {
+      if (err instanceof UserError) return reply.code(err.status).send({ error: err.message });
+      throw err;
+    }
+    if (!user) {
+      failed(req);
+      return reply.code(401).send({ error: body.username.trim() ? '用户名或密码错误' : '密码错误' });
+    }
+    fails.delete(req.ip);
+    await users.touchLogin(user.key);
+    issue(reply, user.key, user.sessionVersion);
     return { ok: true };
   });
 
   app.post('/api/auth/logout', async (_req, reply) => {
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    return { ok: true };
+  });
+
+  app.get('/api/auth/invite/:code', async (req) => {
+    const { code } = z.object({ code: z.string().min(1).max(40) }).parse(req.params);
+    return users.checkInvite(code);
+  });
+
+  app.post('/api/auth/register', async (req, reply) => {
+    if (limited(req, reply)) return reply;
+    const body = z
+      .object({
+        code: z.string().min(1).max(40),
+        username: z.string().min(1).max(64),
+        password: z.string().max(200),
+        displayName: z.string().max(40).optional(),
+      })
+      .parse(req.body);
+    try {
+      const user = await users.register(body);
+      issue(reply, user.key, user.sessionVersion);
+      return reply.code(201).send({ ok: true });
+    } catch (err) {
+      // 邀请码不对算一次失败，防止枚举
+      if (err instanceof UserError && /邀请码/.test(err.message)) failed(req);
+      throw err;
+    }
+  });
+
+  // ---------- 自己的账号 ----------
+  app.patch('/api/account', async (req) => {
+    const body = z
+      .object({
+        displayName: z.string().max(40).optional(),
+        username: z.string().max(64).optional(),
+        timezone: z.string().max(64).nullable().optional(),
+      })
+      .parse(req.body);
+    return users.updateProfile(req.userKey, body);
+  });
+
+  app.post('/api/account/password', async (req, reply) => {
+    const body = z.object({ current: z.string().max(200).default(''), next: z.string().max(200) }).parse(req.body);
+    const version = await users.changePassword(req.userKey, body.current, body.next);
+    // 这台设备保持登录，其他设备退出
+    issue(reply, req.userKey, version);
+    return { ok: true };
+  });
+
+  app.post('/api/account/logout-others', async (req, reply) => {
+    const version = await users.bumpSession(req.userKey);
+    issue(reply, req.userKey, version);
     return { ok: true };
   });
 }

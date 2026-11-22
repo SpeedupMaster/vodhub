@@ -3,6 +3,7 @@ import type { NotifyPrefs, PushChannelInfo, PushChannelKind, PushSetup } from '@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '../api.ts';
 import { ago } from '../lib/time.ts';
+import { isAdmin } from '../lib/session.ts';
 import { currentEndpoint, disableWebPush, enableWebPush, pushSupported } from '../lib/webpush.ts';
 
 const setup = ref<PushSetup | null>(null);
@@ -14,6 +15,7 @@ const saving = ref(false);
 const notes = reactive<Record<string, { ok: boolean; text: string } | undefined>>({});
 const busy = reactive<Record<string, boolean>>({});
 const urls = reactive({ bark: '', webhook: '' });
+const emailAddr = ref('');
 const tgToken = ref('');
 const tgBind = ref<{ code: string; link: string } | null>(null);
 const thisEndpoint = ref<string | null>(null);
@@ -82,6 +84,13 @@ const addUrl = (kind: 'bark' | 'webhook') =>
     return '已添加，可以点“发送测试”试试';
   });
 
+const addEmail = () =>
+  act('email', async () => {
+    await api.push.addEmail(emailAddr.value);
+    emailAddr.value = '';
+    return '已添加，可以点“发送测试”看看能不能收到';
+  });
+
 const enablePush = () =>
   act('webpush', async () => {
     await enableWebPush(setup.value!.webpush.publicKey);
@@ -145,12 +154,13 @@ function state(c: PushChannelInfo) {
   return { cls: 'faint', text: '已添加，还没推送过' };
 }
 
-const RULES = [
-  { key: 'finishedAlert', label: '完结提醒', hint: '追的剧完结时提醒：“已完结，可以一口气看完了”' },
-  { key: 'onlineAlert', label: '预约上线提醒', hint: '预约的片名被收录时提醒，并自动加入追剧' },
-  { key: 'lineAlert', label: '线路异常提醒', hint: '采集源熔断（连续失败被暂停）和恢复时提醒，适合站长' },
-  { key: 'systemAlert', label: '系统告警', hint: '后台任务（采集、备份、TMDB 等）失败和恢复时提醒，适合站长' },
+const ALL_RULES = [
+  { key: 'finishedAlert', label: '完结提醒', hint: '追的剧完结时提醒：“已完结，可以一口气看完了”', admin: false },
+  { key: 'onlineAlert', label: '预约上线提醒', hint: '预约的片名被收录时提醒，并自动加入追剧', admin: false },
+  { key: 'lineAlert', label: '线路异常提醒', hint: '采集源熔断（连续失败被暂停）和恢复时提醒（管理员）', admin: true },
+  { key: 'systemAlert', label: '系统告警', hint: '后台任务（采集、备份、TMDB 等）失败和恢复时提醒（管理员）', admin: true },
 ] as const;
+const RULES = computed(() => ALL_RULES.filter((r) => !r.admin || isAdmin.value));
 </script>
 
 <template>
@@ -162,6 +172,7 @@ const RULES = [
         <RouterLink to="/calendar" class="tab">更新日历</RouterLink>
         <RouterLink to="/history" class="tab">观看记录</RouterLink>
         <RouterLink to="/settings" class="tab on" aria-current="page">推送设置</RouterLink>
+        <RouterLink to="/account" class="tab">账号</RouterLink>
       </nav>
     </div>
 
@@ -234,8 +245,9 @@ const RULES = [
                 </span>
               </span>
             </div>
-            <template v-if="!setup.telegram.configured">
-              <p class="faint small">在 Telegram 找 @BotFather 创建一个 Bot，把它给的 Token 填在这里（加密保存，只需配置一次）。</p>
+            <p v-if="!setup.telegram.configured && !isAdmin" class="faint small">站长配置好 Telegram Bot 之后就可以在这里绑定。</p>
+            <template v-else-if="!setup.telegram.configured">
+              <p class="faint small">在 Telegram 找 @BotFather 创建一个 Bot，把它给的 Token 填在这里（加密保存，全站共用，只需配置一次）。</p>
               <form class="inline" @submit.prevent="saveToken(tgToken)">
                 <label class="sr-only" for="tg-token">Bot Token</label>
                 <input id="tg-token" v-model="tgToken" class="input" placeholder="123456:ABC-DEF…" autocomplete="off" spellcheck="false" />
@@ -270,7 +282,7 @@ const RULES = [
                 <button type="button" class="btn small" :class="{ primary: !byKind('telegram').length }" :disabled="busy.telegram" @click="startBind">
                   {{ byKind('telegram').length ? '再绑定一个' : '绑定 Telegram' }}
                 </button>
-                <button type="button" class="btn ghost small" :disabled="busy.telegram" @click="saveToken(null)">更换 Bot</button>
+                <button v-if="isAdmin" type="button" class="btn ghost small" :disabled="busy.telegram" @click="saveToken(null)">更换 Bot</button>
               </div>
             </template>
             <p v-if="notes.telegram" class="small" :class="notes.telegram.ok ? 'ok' : 'bad'" role="status">{{ notes.telegram.text }}</p>
@@ -311,12 +323,42 @@ const RULES = [
             <p v-if="notes[kind]" class="small" :class="notes[kind]!.ok ? 'ok' : 'bad'" role="status">{{ notes[kind]!.text }}</p>
           </div>
 
-          <div class="card ch dim">
+          <!-- 邮件 -->
+          <div class="card ch" :class="{ dim: !setup.email.configured && !byKind('email').length }">
             <div class="ch-head">
               <span class="mark" aria-hidden="true">@</span>
-              <span class="ch-title"><b>邮件</b><span class="faint small">暂不支持</span></span>
+              <span class="ch-title">
+                <b>邮件</b>
+                <span class="small" :class="byKind('email').length ? 'ok' : 'faint'">
+                  {{ byKind('email').length ? `${byKind('email').length} 个邮箱` : setup.email.configured ? '未添加' : '站长未配置邮件服务' }}
+                </span>
+              </span>
             </div>
-            <p class="faint small">需要 SMTP 服务，后续版本再加；可以先用 Webhook 转发到邮件服务。</p>
+            <p v-if="!setup.email.configured" class="faint small">
+              <template v-if="isAdmin">在后台 <RouterLink to="/admin/system" class="link">系统与备份</RouterLink> 里配置 SMTP 后即可使用。</template>
+              <template v-else>站长配置好邮件服务（SMTP）之后就可以添加邮箱。</template>
+            </p>
+            <p v-else class="faint small">适合不常用手机推送的人；每日汇总模式下每天最多一封。</p>
+            <ul v-if="byKind('email').length" class="list">
+              <li v-for="c in byKind('email')" :key="c.id">
+                <span class="li-main">
+                  <span :class="{ faint: !c.enabled }">{{ c.summary }}</span>
+                  <span class="xs" :class="state(c).cls">{{ state(c).text }}</span>
+                </span>
+                <span class="li-ops">
+                  <button type="button" class="btn small" :disabled="busy[`ch${c.id}`] || !c.enabled || !setup.email.configured" @click="testChannel(c)">发送测试</button>
+                  <button type="button" class="btn ghost small" :aria-pressed="c.enabled" @click="toggleChannel(c)">{{ c.enabled ? '停用' : '启用' }}</button>
+                  <button type="button" class="btn ghost small" :aria-label="`删除 ${c.summary}`" @click="removeChannel(c)">删除</button>
+                </span>
+                <p v-if="notes[`ch${c.id}`]" class="small full" :class="notes[`ch${c.id}`]!.ok ? 'ok' : 'bad'" role="status">{{ notes[`ch${c.id}`]!.text }}</p>
+              </li>
+            </ul>
+            <form v-if="setup.email.configured" class="inline" @submit.prevent="addEmail">
+              <label class="sr-only" for="email-addr">邮箱地址</label>
+              <input id="email-addr" v-model="emailAddr" class="input" type="email" placeholder="you@example.com" autocomplete="email" spellcheck="false" />
+              <button class="btn small" type="submit" :disabled="!emailAddr.trim() || busy.email">添加</button>
+            </form>
+            <p v-if="notes.email" class="small" :class="notes.email.ok ? 'ok' : 'bad'" role="status">{{ notes.email.text }}</p>
           </div>
         </div>
       </section>
@@ -345,7 +387,10 @@ const RULES = [
           <div class="rule">
             <span class="rule-text">
               <span>免打扰时段</span>
-              <span class="faint small">这段时间内的提醒先存着，结束后合并成一条推送（站内信照常）。按服务器时区计算。</span>
+              <span class="faint small">
+                这段时间内的提醒先存着，结束后合并成一条推送（站内信照常）。按 <b class="mono">{{ setup.timezone }}</b> 时区计算，可以在
+                <RouterLink to="/account" class="link">账号</RouterLink> 里修改。
+              </span>
               <span v-if="prefs.quietEnabled" class="time-row">
                 <label for="qs" class="small">开始</label>
                 <input id="qs" v-model="prefs.quietStart" type="time" class="input time" required />

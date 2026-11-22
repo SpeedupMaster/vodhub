@@ -1,6 +1,7 @@
 import type { PushChannelKind } from '@vodhub/shared';
 import * as webpush from 'web-push';
 import type { FetchLike } from '../collector/applecms.ts';
+import { maskEmail, renderMail } from './mail.ts';
 
 /** 一条要推出去的消息 */
 export interface PushMessage {
@@ -25,12 +26,17 @@ export interface TelegramConfig {
 export interface UrlConfig {
   url: string;
 }
-export type ChannelConfig = WebPushConfig | TelegramConfig | UrlConfig;
+export interface EmailConfig {
+  address: string;
+}
+export type ChannelConfig = WebPushConfig | TelegramConfig | UrlConfig | EmailConfig;
 
 export interface SendContext {
   fetch: FetchLike;
   telegramToken: string | null;
   vapid: { publicKey: string; privateKey: string; subject: string } | null;
+  /** 站长配置了 SMTP 时才有 */
+  mail: ((to: string, subject: string, text: string, html: string) => Promise<void>) | null;
 }
 
 export class ChannelError extends Error {
@@ -48,6 +54,7 @@ export const CHANNEL_LABEL: Record<PushChannelKind, string> = {
   telegram: 'Telegram',
   bark: 'Bark',
   webhook: 'Webhook',
+  email: '邮件',
 };
 
 const TIMEOUT_MS = 10_000;
@@ -65,6 +72,7 @@ export const isHttpUrl = (u: string) => {
 export function channelSummary(kind: PushChannelKind, config: ChannelConfig | null): string {
   if (!config) return '配置无法解密，请重新添加';
   if (kind === 'telegram') return (config as TelegramConfig).chatName;
+  if (kind === 'email') return maskEmail((config as EmailConfig).address);
   if (kind === 'webpush') {
     const host = new URL((config as WebPushConfig).endpoint).host;
     if (host.includes('googleapis')) return 'Chrome / Edge（FCM）';
@@ -182,6 +190,16 @@ async function sendWebPush(ctx: SendContext, cfg: WebPushConfig, msg: PushMessag
   if (!res.ok) throw new ChannelError(`浏览器推送服务返回 HTTP ${res.status}`);
 }
 
+async function sendEmail(ctx: SendContext, cfg: EmailConfig, msg: PushMessage) {
+  if (!ctx.mail) throw new ChannelError('站长还没有配置邮件服务（SMTP）');
+  const { text, html } = renderMail(msg);
+  try {
+    await ctx.mail(cfg.address, msg.title, text, html);
+  } catch (err) {
+    throw new ChannelError(`邮件发送失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 export async function sendToChannel(ctx: SendContext, kind: PushChannelKind, config: ChannelConfig, msg: PushMessage) {
   switch (kind) {
     case 'webpush':
@@ -192,5 +210,7 @@ export async function sendToChannel(ctx: SendContext, kind: PushChannelKind, con
       return sendBark(ctx, (config as UrlConfig).url, msg);
     case 'webhook':
       return sendWebhook(ctx, (config as UrlConfig).url, msg);
+    case 'email':
+      return sendEmail(ctx, config as EmailConfig, msg);
   }
 }

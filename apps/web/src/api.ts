@@ -1,4 +1,11 @@
 import type {
+  AuthMe,
+  InviteCheck,
+  SessionUser,
+  SmtpInfo,
+  SmtpSecurity,
+  UserRole,
+  UsersOverview,
   AdDebugResult,
   AdFingerprintList,
   BackupFile,
@@ -54,8 +61,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     credentials: 'same-origin',
   });
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
-    const back = location.pathname + location.search;
-    location.assign(`/login?next=${encodeURIComponent(back)}`);
+    // 已经在登录 / 注册页时不再跳转，否则 next 会一层层套下去
+    if (!['/login', '/register'].includes(location.pathname)) {
+      location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+    }
     throw new ApiError(401, '未登录');
   }
   const text = await res.text();
@@ -119,9 +128,18 @@ export interface AdDebugInput {
 }
 
 export const api = {
-  me: () => request<{ authenticated: boolean; authRequired: boolean }>('GET', '/api/auth/me'),
-  login: (password: string) => request<{ ok: true }>('POST', '/api/auth/login', { password }),
+  me: () => request<AuthMe>('GET', '/api/auth/me'),
+  login: (username: string, password: string) => request<{ ok: true }>('POST', '/api/auth/login', { username, password }),
   logout: () => request<{ ok: true }>('POST', '/api/auth/logout'),
+  inviteCheck: (code: string) => request<InviteCheck>('GET', `/api/auth/invite/${encodeURIComponent(code)}`),
+  register: (body: { code: string; username: string; password: string; displayName?: string }) =>
+    request<{ ok: true }>('POST', '/api/auth/register', body),
+
+  account: {
+    update: (patch: { displayName?: string; username?: string; timezone?: string | null }) => request<SessionUser>('PATCH', '/api/account', patch),
+    password: (current: string, next: string) => request<{ ok: true }>('POST', '/api/account/password', { current, next }),
+    logoutOthers: () => request<{ ok: true }>('POST', '/api/account/logout-others', {}),
+  },
 
   categories: () => request<Category[]>('GET', '/api/categories'),
   home: () => request<HomeData>('GET', '/api/home'),
@@ -171,6 +189,7 @@ export const api = {
     deleteChannel: (id: number) => request<{ ok: true }>('DELETE', `/api/push/channels/${id}`),
     testChannel: (id: number) => request<{ ok: boolean; error: string | null }>('POST', `/api/push/channels/${id}/test`, {}),
     testInbox: () => request<{ id: number }>('POST', '/api/push/inbox/test', {}),
+    addEmail: (address: string) => request<PushChannelInfo>('POST', '/api/push/email', { address }),
     subscribeWebPush: (subscription: PushSubscriptionJSON, name: string) =>
       request<PushChannelInfo>('POST', '/api/push/webpush', { subscription, name }),
     unsubscribeWebPush: (endpoint: string) => request<{ ok: true }>('DELETE', '/api/push/webpush', { endpoint }),
@@ -221,6 +240,19 @@ export const api = {
       request<{ ok: true; videoId: number | null }>('POST', `/api/admin/merges/${id}`, { action, keep }),
 
     system: () => request<SystemInfo>('GET', '/api/admin/system'),
+    saveSmtp: (p: { host: string; port: number; security: SmtpSecurity; user: string; pass?: string; from: string }) =>
+      request<SmtpInfo>('PUT', '/api/admin/smtp', p),
+    clearSmtp: () => request<SmtpInfo>('DELETE', '/api/admin/smtp'),
+    testSmtp: (to: string) => request<{ ok: true }>('POST', '/api/admin/smtp/test', { to }),
+    users: () => request<UsersOverview>('GET', '/api/admin/users'),
+    updateUser: (key: string, patch: { role?: UserRole; disabled?: boolean; displayName?: string }) =>
+      request<UsersOverview>('PATCH', `/api/admin/users/${encodeURIComponent(key)}`, patch),
+    resetUserPassword: (key: string) => request<{ password: string }>('POST', `/api/admin/users/${encodeURIComponent(key)}/password`, {}),
+    deleteUser: (key: string) => request<{ ok: true }>('DELETE', `/api/admin/users/${encodeURIComponent(key)}`),
+    createInvite: (body: { role: UserRole; maxUses: number; expiresDays: number | null; note: string }) =>
+      request<{ code: string }>('POST', '/api/admin/invites', body),
+    revokeInvite: (id: number) => request<{ ok: true }>('POST', `/api/admin/invites/${id}/revoke`, {}),
+    deleteInvite: (id: number) => request<{ ok: true }>('DELETE', `/api/admin/invites/${id}`),
     saveTmdb: (p: { key?: string | null; apiBase?: string; imageBase?: string; language?: string }) =>
       request<SystemInfo['tmdb']>('PUT', '/api/admin/tmdb', p),
     videoTmdb: (id: number, body: { action: 'manual'; tmdbId: number; type: 'tv' | 'movie'; season: number | null } | { action: 'none' | 'rematch' }) =>

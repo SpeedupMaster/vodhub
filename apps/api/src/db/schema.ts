@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import type { BreakerState, FingerprintStatus, HealthLayer, HealthParts, HealthStatus, NotifyKind, NotifyPrefs, PushChannelKind } from '@vodhub/shared';
+import type { BreakerState, FingerprintStatus, HealthLayer, HealthParts, HealthStatus, NotifyKind, NotifyPrefs, PushChannelKind, UserRole } from '@vodhub/shared';
 import {
   boolean,
   index,
@@ -433,3 +433,43 @@ export const episodeUpdates = pgTable(
   },
   (t) => [index('episode_updates_video_at_idx').on(t.videoId, t.at), index('episode_updates_at_idx').on(t.at)],
 );
+
+// ---------------------------------------------------------------- M6 多用户
+
+/**
+ * 账号。key 就是其他表里的 user_key：第一个账号（站长）固定为 owner，兼容 M1–M5 的数据；
+ * 邀请注册的账号是 u_ + 随机串。
+ */
+export const users = pgTable('users', {
+  id: serial('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  /** 登录名，小写保存 */
+  username: text('username').notNull().unique(),
+  displayName: text('display_name').notNull().default(''),
+  /** scrypt 哈希；为空表示没设密码（站长用 SITE_PASSWORD 登录或免密码模式） */
+  passwordHash: text('password_hash'),
+  role: text('role').$type<UserRole>().notNull().default('user'),
+  disabled: boolean('disabled').notNull().default(false),
+  /** IANA 时区名，为空时用服务器时区 */
+  timezone: text('timezone'),
+  /** 改密码、停用、“退出所有设备”时加一，旧的登录 cookie 随之失效 */
+  sessionVersion: integer('session_version').notNull().default(1),
+  inviteId: integer('invite_id'),
+  invitedBy: text('invited_by'),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+/** 邀请码 */
+export const invites = pgTable('invites', {
+  id: serial('id').primaryKey(),
+  code: text('code').notNull().unique(),
+  note: text('note').notNull().default(''),
+  role: text('role').$type<UserRole>().notNull().default('user'),
+  maxUses: integer('max_uses').notNull().default(1),
+  uses: integer('uses').notNull().default(0),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  createdBy: text('created_by'),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: createdAt(),
+});

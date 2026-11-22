@@ -30,6 +30,8 @@ import { BackupError, BackupService, type BackupDriver } from './services/backup
 import { CalendarService } from './services/calendar.ts';
 import { MergeService } from './services/merges.ts';
 import { systemInfo } from './services/system.ts';
+import { UserError, UsersService } from './services/users.ts';
+import type { MailTransportFactory } from './notify/mail.ts';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -72,6 +74,10 @@ export interface AppDeps {
   images?: { dir: string; maxMb: number; enabled: boolean; allowPrivate?: boolean; fetch?: FetchLike; lookup?: LookupFn };
   /** 每日备份：driver 来自 openDb 的句柄 */
   backup?: { driver: BackupDriver; dir: string; keep: number; hour: number };
+  /** 启动时清除站长密码（RESET_OWNER_PASSWORD=true） */
+  resetOwnerPassword?: boolean;
+  /** 发邮件（测试注入） */
+  mailTransport?: MailTransportFactory;
 }
 
 const id = z.coerce.number().int().positive();
@@ -155,6 +161,8 @@ export async function buildApp(deps: AppDeps) {
   const health = new HealthService(deps.db, collector, { fetch: deps.healthFetch ?? deps.hlsFetch, now: deps.now, log: app.log });
   app.decorate('health', health);
   const settings = new SettingsService(deps.db);
+  const users = new UsersService(deps.db, { sitePassword: deps.sitePassword, resetOwnerPassword: deps.resetOwnerPassword, now: deps.now });
+  await users.init(app.log);
   const notifyFetch = deps.notifyFetch ?? deps.healthFetch ?? deps.hlsFetch;
   const notify = new NotifyService(deps.db, settings, {
     secretKey: deps.secretKey ?? DEV_SECRET_KEY,
@@ -163,6 +171,8 @@ export async function buildApp(deps: AppDeps) {
     fetch: notifyFetch,
     now: deps.now,
     log: app.log,
+    users,
+    mailTransport: deps.mailTransport,
   });
   app.decorate('notify', notify);
   const follow = new FollowService(deps.db, collector, health, notify, { fetch: notifyFetch, now: deps.now, log: app.log });
@@ -206,13 +216,13 @@ export async function buildApp(deps: AppDeps) {
   app.decorate('tasks', tasks);
   app.addHook('onClose', async () => tasks.stop());
   const proxy = new HlsProxy(deps.db, settings, deps.cookieSecret, deps.hlsFetch, fingerprints);
-  const catalog = new CatalogService(deps.db, settings, proxy, health, follow);
+  const catalog = new CatalogService(deps.db, settings, proxy, health, follow, (k) => users.timezone(k));
   const admin = new AdminService(deps.db, collector, health);
   const dashboard = new DashboardService(deps.db, health, admin, tasks, { merges, backups: deps.backup ? backups : null });
   const adsAdmin = new AdsAdminService(deps.db, settings, proxy, fingerprints);
 
   await app.register(cookie, { secret: deps.cookieSecret });
-  registerAuth(app, deps.sitePassword, deps.cookieSecure);
+  registerAuth(app, users, deps.cookieSecure);
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) {
@@ -230,6 +240,7 @@ export async function buildApp(deps: AppDeps) {
       err instanceof BackupError
     )
       return reply.code(400).send({ error: err.message });
+    if (err instanceof UserError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof TmdbError) return reply.code(err.fatal ? 502 : 400).send({ error: err.message });
     const status = (err as { statusCode?: number }).statusCode ?? 500;
     if (status >= 500) req.log.error(err);
@@ -422,6 +433,10 @@ export async function buildApp(deps: AppDeps) {
     return notify.testChannel(req.userKey, channelId);
   });
   app.post('/api/push/inbox/test', async (req) => ({ id: await notify.testInbox(req.userKey) }));
+  app.post('/api/push/email', async (req, reply) => {
+    const body = z.object({ address: z.string().trim().min(3).max(200) }).parse(req.body);
+    return reply.code(201).send(await notify.addEmailChannel(req.userKey, body.address));
+  });
 
   app.post('/api/push/webpush', (req) => {
     const body = z
@@ -443,6 +458,68 @@ export async function buildApp(deps: AppDeps) {
   app.put('/api/admin/push/telegram', (req) => {
     const body = z.object({ token: z.string().max(200).nullable() }).parse(req.body);
     return notify.setTelegramToken(body.token);
+  });
+
+  // ---------- 邮件服务（SMTP） ----------
+  app.put('/api/admin/smtp', (req) => {
+    const body = z
+      .object({
+        host: z.string().trim().min(1).max(200),
+        port: z.number().int().min(1).max(65535),
+        security: z.enum(['tls', 'starttls', 'none']),
+        user: z.string().max(200).default(''),
+        pass: z.string().max(500).optional(),
+        from: z.string().trim().min(3).max(200),
+      })
+      .parse(req.body);
+    return notify.saveSmtp(body);
+  });
+  app.delete('/api/admin/smtp', () => notify.clearSmtp());
+  app.post('/api/admin/smtp/test', (req) => {
+    const body = z.object({ to: z.string().max(200) }).parse(req.body);
+    return notify.testSmtp(body.to);
+  });
+
+  // ---------- 用户与邀请码 ----------
+  const userKeyParam = z.object({ key: z.string().min(1).max(40) });
+  app.get('/api/admin/users', () => users.overview());
+  app.patch('/api/admin/users/:key', (req) => {
+    const { key } = userKeyParam.parse(req.params);
+    const body = z
+      .object({ role: z.enum(['admin', 'user']), disabled: z.boolean(), displayName: z.string().max(40) })
+      .partial()
+      .parse(req.body);
+    return users.adminUpdate(req.userKey, key, body);
+  });
+  app.post('/api/admin/users/:key/password', async (req) => {
+    const { key } = userKeyParam.parse(req.params);
+    return { password: await users.adminResetPassword(req.userKey, key) };
+  });
+  app.delete('/api/admin/users/:key', async (req) => {
+    const { key } = userKeyParam.parse(req.params);
+    await users.adminDelete(req.userKey, key);
+    return { ok: true };
+  });
+  app.post('/api/admin/invites', async (req, reply) => {
+    const body = z
+      .object({
+        role: z.enum(['admin', 'user']).default('user'),
+        maxUses: z.number().int().min(1).max(100).default(1),
+        expiresDays: z.number().int().min(1).max(365).nullable().default(7),
+        note: z.string().max(40).default(''),
+      })
+      .parse(req.body ?? {});
+    return reply.code(201).send({ code: await users.createInvite(req.userKey, body) });
+  });
+  app.post('/api/admin/invites/:id/revoke', async (req) => {
+    const { id: inviteId } = z.object({ id }).parse(req.params);
+    await users.revokeInvite(inviteId);
+    return { ok: true };
+  });
+  app.delete('/api/admin/invites/:id', async (req) => {
+    const { id: inviteId } = z.object({ id }).parse(req.params);
+    await users.deleteInvite(inviteId);
+    return { ok: true };
   });
 
   // ---------- 后台 ----------
@@ -644,7 +721,7 @@ export async function buildApp(deps: AppDeps) {
 
   // 系统与备份
   const sysInfo = () =>
-    systemInfo({ dbKind: deps.backup?.driver.kind ?? 'pglite', backups, tmdb, images, imageMaxMb: imgOpts.maxMb, settings, tasks });
+    systemInfo({ dbKind: deps.backup?.driver.kind ?? 'pglite', backups, tmdb, images, imageMaxMb: imgOpts.maxMb, settings, tasks, notify });
   app.get('/api/admin/system', () => sysInfo());
   app.post('/api/admin/backups', async (_req, reply) => reply.code(201).send(await backups.run()));
   app.get('/api/admin/backups/:name', async (req, reply) => {
@@ -693,11 +770,11 @@ export async function buildApp(deps: AppDeps) {
   });
 
   // 更新日历
-  app.get('/api/calendar', (req) => {
+  app.get('/api/calendar', async (req) => {
     const q = z
       .object({ scope: z.enum(['following', 'all']).default('following'), offset: z.coerce.number().int().min(-8).max(4).default(0) })
       .parse(req.query);
-    return calendar.week(req.userKey, q.scope, q.offset);
+    return calendar.week(req.userKey, q.scope, q.offset, await users.timezone(req.userKey));
   });
 
   // 海报 / 背景图代理

@@ -3,3 +3,4 @@ export * from './playurl.ts';
 export * from './title.ts';
 export * from './types.ts';
 export * from './hls.ts';
+export * from './tz.ts';

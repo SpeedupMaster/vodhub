@@ -2,6 +2,8 @@ import {
   episodeKey,
   escapeLike,
   normalizeTitle,
+  serverTimeZone,
+  zonedDate,
   type Category,
   type HistoryEntry,
   type HomeData,
@@ -48,18 +50,18 @@ export type CardRow = Omit<VideoCard, 'updatedAt'> & { updatedAt: Date };
 
 export const toCard = (r: CardRow): VideoCard => ({ ...r, updatedAt: r.updatedAt.toISOString() });
 
-/** 下一集的播出日期（TMDB 排期里第一个今天及以后、且比当前更新集数大的） */
-export function nextAir(airDates: { ep: number; date: string }[] | null, latestEp: number | null, finished: boolean, now = new Date()) {
+/** 下一集的播出日期（TMDB 排期里第一个今天及以后、且比当前更新集数大的）；tz 为用户时区 */
+export function nextAir(
+  airDates: { ep: number; date: string }[] | null,
+  latestEp: number | null,
+  finished: boolean,
+  now = new Date(),
+  tz: string = serverTimeZone(),
+) {
   if (!airDates?.length || finished) return null;
-  const today = localDate(now);
+  const today = zonedDate(now.getTime(), tz);
   const next = airDates.find((a) => a.date >= today && (latestEp == null || a.ep > latestEp));
   return next ? { date: next.date, ep: next.ep } : null;
-}
-
-/** 服务器本地时区的 YYYY-MM-DD */
-export function localDate(d: Date) {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
 const toHistory = (h: typeof watchHistory.$inferSelect): HistoryEntry => ({
@@ -82,7 +84,13 @@ export class CatalogService {
     private readonly proxy: HlsProxy,
     private readonly health: HealthService,
     private readonly follows: FollowService,
+    /** 用户时区（下一集播出日期按它算“今天”） */
+    private readonly tzOf: (userKey: string) => Promise<string> = async () => serverTimeZone(),
   ) {}
+
+  private timezone(userKey: string) {
+    return this.tzOf(userKey);
+  }
 
   async categories(): Promise<Category[]> {
     return this.db.select({ id: categories.id, slug: categories.slug, name: categories.name }).from(categories).orderBy(asc(categories.sort));
@@ -242,7 +250,7 @@ export class CatalogService {
         description: v.description || v.tmdbOverview,
         rating: v.rating,
         backdrop: row.backdrop,
-        nextAir: nextAir(v.airDates, v.latestEp, v.isFinished),
+        nextAir: nextAir(v.airDates, v.latestEp, v.isFinished, new Date(), await this.timezone(userKey)),
         category: cat ? { id: cat.id, slug: cat.slug, name: cat.name } : null,
       },
       lines: lineInfos,

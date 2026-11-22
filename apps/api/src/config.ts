@@ -29,6 +29,8 @@ export interface AppConfig {
   databaseUrl: string;
   /** 站点访问密码；为空时只允许在开发环境运行（不鉴权） */
   sitePassword: string;
+  /** 启动时清除站长在数据库里的密码（忘记密码时临时打开） */
+  resetOwnerPassword: boolean;
   cookieSecret: string;
   /** 只通过 HTTPS 发送登录 Cookie；默认生产环境开启，局域网 http 访问时设 COOKIE_SECURE=false */
   cookieSecure: boolean;
@@ -70,6 +72,7 @@ export function loadConfig(): AppConfig {
     port: Number(env.PORT ?? 8787),
     databaseUrl: env.DATABASE_URL || `pglite:${resolve(here, '../../../data/pglite')}`,
     sitePassword,
+    resetOwnerPassword: env.RESET_OWNER_PASSWORD === 'true' || env.RESET_OWNER_PASSWORD === '1',
     cookieSecret: cookieSecret || randomBytes(32).toString('hex'),
     cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : isProd,
     runScheduler: env.RUN_SCHEDULER !== 'false',

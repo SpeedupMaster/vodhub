@@ -11,6 +11,7 @@ await seed(handle.db);
 const app = await buildApp({
   db: handle.db,
   sitePassword: config.sitePassword,
+  resetOwnerPassword: config.resetOwnerPassword,
   cookieSecret: config.cookieSecret,
   cookieSecure: config.cookieSecure,
   webDist: config.webDist,
@@ -23,7 +24,7 @@ const app = await buildApp({
   backup: { driver: handle, dir: config.backupDir, keep: config.backupKeep, hour: config.backupHour },
 });
 
-if (!config.sitePassword) app.log.warn('未设置 SITE_PASSWORD：当前不需要登录，仅限本机开发使用');
+if (!config.sitePassword) app.log.warn('未设置 SITE_PASSWORD：站长没有在后台设置密码时不需要登录，仅限本机开发使用');
 if (!process.env.COOKIE_SECRET) app.log.warn('未设置 COOKIE_SECRET：推送渠道配置用开发密钥加密，生产环境请务必设置');
 if (!config.webDist) app.log.info('未找到前端构建产物，只提供 API（开发时请用 Vite 开发服务器访问前端）');
 app.log.info({ database: handle.kind }, '数据库已就绪');

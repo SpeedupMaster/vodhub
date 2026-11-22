@@ -9,7 +9,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://vodhub:${POSTGRES_PASSWORD:-vodhub}@db:5432/vodhub
-      # 免打扰时段和每日汇总按这个时区计算
+      # 服务器时区：用户没在“账号”里设置时区时，免打扰和每日汇总按它计算；备份时间也按它
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
       # 每日备份（/data/backups）和海报缓存（/data/image-cache）

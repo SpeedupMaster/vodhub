@@ -43,6 +43,13 @@
       "when": 1795338080669,
       "tag": "0005_m5_polish",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795339666198,
+      "tag": "0006_m6_users",
+      "breakpoints": true
     }
   ]
 }

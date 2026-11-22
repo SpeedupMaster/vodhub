@@ -1,4 +1,5 @@
-import type { NotificationItem, NotificationList, NotifyKind, NotifyPrefs, PushChannelInfo, PushChannelKind, PushSetup } from '@vodhub/shared';
+import type { NotificationItem, NotificationList, NotifyKind, NotifyPrefs, PushChannelInfo, PushChannelKind, PushSetup, SmtpInfo, SmtpSecurity } from '@vodhub/shared';
+import { addDays, serverTimeZone, zonedDate, zonedMinutes, zonedTimeToUtc } from '@vodhub/shared';
 import { posterUrl } from '../services/catalog.ts';
 import { randomBytes } from 'node:crypto';
 import { and, asc, count, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
@@ -16,11 +17,13 @@ import {
   sendToChannel,
   telegramApi,
   type ChannelConfig,
+  type EmailConfig,
   type PushMessage,
   type SendContext,
   type TelegramConfig,
   type WebPushConfig,
 } from './channels.ts';
+import { EMAIL_RE, renderMail, smtpTransport, type MailTransportFactory, type SmtpConfig } from './mail.ts';
 import { fingerprint, Sealer } from './secrets.ts';
 
 export const DEFAULT_PREFS: NotifyPrefs = {
@@ -47,30 +50,36 @@ const hm = (s: string) => {
   return (h ?? 0) * 60 + (m ?? 0);
 };
 
-/** 免打扰时段（服务器本地时间），支持跨午夜，如 23:00–08:00 */
-export function inQuietHours(prefs: Pick<NotifyPrefs, 'quietEnabled' | 'quietStart' | 'quietEnd'>, now: number): boolean {
+/** 免打扰时段（按用户的时区，默认服务器时区），支持跨午夜，如 23:00–08:00 */
+export function inQuietHours(
+  prefs: Pick<NotifyPrefs, 'quietEnabled' | 'quietStart' | 'quietEnd'>,
+  now: number,
+  tz: string = serverTimeZone(),
+): boolean {
   if (!prefs.quietEnabled) return false;
-  const d = new Date(now);
-  const m = d.getHours() * 60 + d.getMinutes();
+  const m = zonedMinutes(now, tz);
   const s = hm(prefs.quietStart);
   const e = hm(prefs.quietEnd);
   if (s === e) return false;
   return s < e ? m >= s && m < e : m >= s || m < e;
 }
 
-/** 最近一次（≤ now）的每日汇总时间点 */
-export function latestDigestDue(digestTime: string, now: number): number {
-  const d = new Date(now);
+/** 最近一次（≤ now）的每日汇总时间点（按用户的时区） */
+export function latestDigestDue(digestTime: string, now: number, tz: string = serverTimeZone()): number {
   const mins = hm(digestTime);
-  d.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
-  let t = d.getTime();
-  if (t > now) {
-    const prev = new Date(t);
-    prev.setDate(prev.getDate() - 1);
-    t = prev.getTime();
-  }
-  return t;
+  const today = zonedDate(now, tz);
+  const t = zonedTimeToUtc(today, mins, tz);
+  return t <= now ? t : zonedTimeToUtc(addDays(today, -1), mins, tz);
 }
+
+/** 账号信息（时区、管理员），由 UsersService 提供 */
+export interface UserDirectory {
+  timezone(userKey: string): Promise<string>;
+  adminKeys(): Promise<string[]>;
+}
+
+/** 每个用户最多绑定几个邮箱 */
+const MAX_EMAILS = 3;
 
 type NotificationRow = typeof notifications.$inferSelect;
 
@@ -102,6 +111,9 @@ export interface NotifyDeps {
   fetch?: FetchLike;
   now?: () => number;
   log?: Logger;
+  users?: UserDirectory;
+  /** 发邮件（测试注入），默认 nodemailer SMTP */
+  mailTransport?: MailTransportFactory;
 }
 
 /**
@@ -149,8 +161,18 @@ export class NotifyService {
     return prefs;
   }
 
-  /** 打开了某个开关的用户（熔断提醒、系统告警用）。默认开启的开关也包括没改过设置、但追剧或绑定过推送的用户 */
+  /**
+   * 打开了某个开关的管理员（熔断提醒、系统告警用）。
+   * 没有账号信息时：默认开启的开关也包括没改过设置、但追剧或绑定过推送的用户。
+   */
   async usersWith(flag: 'lineAlert' | 'systemAlert'): Promise<string[]> {
+    if (this.deps.users) {
+      const admins = await this.deps.users.adminKeys();
+      if (!admins.length) return [];
+      const rows = await this.db.select().from(notifyPrefs).where(inArray(notifyPrefs.userKey, admins));
+      const saved = new Map(rows.map((r) => [r.userKey, { ...DEFAULT_PREFS, ...r.prefs }]));
+      return admins.filter((k) => (saved.get(k) ?? DEFAULT_PREFS)[flag]);
+    }
     const rows = await this.db.select().from(notifyPrefs);
     const out = new Set(rows.filter((r) => ({ ...DEFAULT_PREFS, ...r.prefs })[flag]).map((r) => r.userKey));
     if (DEFAULT_PREFS[flag]) {
@@ -264,10 +286,11 @@ export class NotifyService {
     let pushed = 0;
     for (const [userKey, list] of byUser) {
       const prefs = await this.prefs(userKey);
+      const tz = await this.timezone(userKey);
       const now = this.now();
-      if (inQuietHours(prefs, now)) continue;
+      if (inQuietHours(prefs, now, tz)) continue;
       // 每日汇总：追剧消息等到汇总时间点一起推；线路告警和测试消息不等
-      const due = prefs.mode === 'digest' ? latestDigestDue(prefs.digestTime, now) : Infinity;
+      const due = prefs.mode === 'digest' ? latestDigestDue(prefs.digestTime, now, tz) : Infinity;
       const immediate = (r: NotificationRow) => r.kind === 'line' || r.kind === 'system' || r.kind === 'test';
       const release = list.filter((r) => immediate(r) || r.createdAt.getTime() <= due);
       if (release.length === 0) continue;
@@ -297,13 +320,108 @@ export class NotifyService {
     return `${this.publicUrl}${path ?? '/following'}`;
   }
 
+  private timezone(userKey: string) {
+    return this.deps.users ? this.deps.users.timezone(userKey) : Promise.resolve(serverTimeZone());
+  }
+
   private async sendContext(): Promise<SendContext> {
     const tg = await this.settings.telegram();
+    const smtp = await this.smtpConfig();
     return {
       fetch: this.fetchImpl,
       telegramToken: tg.tokenEnc ? this.sealer.open<string>(tg.tokenEnc) : null,
       vapid: await this.vapidKeys(),
+      mail: smtp ? (to, subject, text, html) => this.sendMail(smtp, to, subject, text, html) : null,
     };
+  }
+
+  // ---------------------------------------------------------------- 邮件（SMTP）
+
+  /** 解密后的 SMTP 配置；没配置时为 null */
+  private async smtpConfig(): Promise<SmtpConfig | null> {
+    const s = await this.settings.smtp();
+    if (!s.host || !s.from) return null;
+    const pass = s.passEnc ? (this.sealer.open<string>(s.passEnc) ?? '') : '';
+    return { host: s.host, port: s.port, security: s.security, user: s.user, pass, from: s.from };
+  }
+
+  private async sendMail(cfg: SmtpConfig, to: string, subject: string, text: string, html: string) {
+    const transport = (this.deps.mailTransport ?? smtpTransport)(cfg);
+    try {
+      await transport.sendMail({ from: cfg.from, to, subject, text, html });
+      if ((await this.settings.smtp()).lastError) await this.settings.setSmtp({ lastError: null });
+    } catch (err) {
+      await this.settings.setSmtp({ lastError: err instanceof Error ? err.message : String(err) });
+      throw err;
+    }
+  }
+
+  async smtpInfo(): Promise<SmtpInfo> {
+    const s = await this.settings.smtp();
+    return {
+      configured: !!(s.host && s.from),
+      host: s.host,
+      port: s.port,
+      security: s.security,
+      user: s.user,
+      hasPassword: !!s.passEnc,
+      from: s.from,
+      lastError: s.lastError,
+    };
+  }
+
+  /** 保存 SMTP；pass 不传表示不改，传空串表示清除 */
+  async saveSmtp(input: { host: string; port: number; security: SmtpSecurity; user: string; pass?: string; from: string }): Promise<SmtpInfo> {
+    const host = input.host.trim();
+    const from = input.from.trim();
+    if (!/^[a-z0-9.-]+$/i.test(host)) throw new NotifyError('SMTP 服务器地址不对');
+    const addr = /<([^>]+)>\s*$/.exec(from)?.[1] ?? from;
+    if (!EMAIL_RE.test(addr)) throw new NotifyError('发件人应为邮箱地址，如 VodHub <bot@example.com>');
+    await this.settings.setSmtp({
+      host,
+      port: input.port,
+      security: input.security,
+      user: input.user.trim(),
+      from,
+      lastError: null,
+      ...(input.pass === undefined ? {} : { passEnc: input.pass ? this.sealer.seal(input.pass) : null }),
+    });
+    return this.smtpInfo();
+  }
+
+  async clearSmtp(): Promise<SmtpInfo> {
+    await this.settings.setSmtp({ host: '', user: '', passEnc: null, from: '', lastError: null });
+    return this.smtpInfo();
+  }
+
+  /** 后台“发送测试邮件” */
+  async testSmtp(to: string) {
+    const address = to.trim();
+    if (!EMAIL_RE.test(address)) throw new NotifyError('收件地址不对');
+    const cfg = await this.smtpConfig();
+    if (!cfg) throw new NotifyError('先保存 SMTP 设置');
+    const body = renderMail({ title: 'VodHub 测试邮件', body: 'SMTP 设置正确，用户可以在“推送设置”里添加邮件提醒了。', url: this.absolute('/settings') });
+    try {
+      await this.sendMail(cfg, address, 'VodHub 测试邮件', body.text, body.html);
+    } catch (err) {
+      throw new NotifyError(`发送失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+    return { ok: true };
+  }
+
+  /** 用户添加邮件渠道 */
+  async addEmailChannel(userKey: string, address: string): Promise<PushChannelInfo> {
+    const a = address.trim();
+    if (!EMAIL_RE.test(a)) throw new NotifyError('邮箱地址不对');
+    if (!(await this.smtpConfig())) throw new NotifyError('站长还没有配置邮件服务（SMTP）');
+    const fp = fingerprint(`email:${a.toLowerCase()}`);
+    const mine = await this.db
+      .select({ fp: pushChannels.fingerprint })
+      .from(pushChannels)
+      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.kind, 'email')));
+    if (mine.length >= MAX_EMAILS && !mine.some((m) => m.fp === fp)) throw new NotifyError(`最多添加 ${MAX_EMAILS} 个邮箱`);
+    const config: EmailConfig = { address: a };
+    return this.saveChannel(userKey, 'email', '', config, fp);
   }
 
   /** 推到用户所有启用的渠道，返回成功的渠道名 */
@@ -423,6 +541,8 @@ export class NotifyService {
       channels: await this.channels(userKey),
       telegram: { configured: !!tg.tokenEnc, botUsername: tg.botUsername },
       webpush: { publicKey: (await this.vapidKeys()).publicKey },
+      email: { configured: (await this.smtpConfig()) !== null },
+      timezone: await this.timezone(userKey),
       publicUrl: this.publicUrl,
     };
   }

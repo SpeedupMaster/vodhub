@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AdminTask, SystemInfo } from '@vodhub/shared';
+import type { AdminTask, SmtpInfo, SmtpSecurity, SystemInfo } from '@vodhub/shared';
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { api } from '../../api.ts';
 import AdminNav from '../../components/AdminNav.vue';
@@ -29,7 +29,10 @@ async function refresh() {
 
 onMounted(async () => {
   await refresh();
-  if (info.value) Object.assign(tmdbForm, { apiBase: info.value.tmdb.apiBase, language: info.value.tmdb.language });
+  if (info.value) {
+    Object.assign(tmdbForm, { apiBase: info.value.tmdb.apiBase, language: info.value.tmdb.language });
+    fillSmtp(info.value.smtp);
+  }
   pollTimer = setInterval(() => {
     if (info.value?.tasks.some((t) => t.running)) void refresh();
   }, 3000);
@@ -93,6 +96,52 @@ async function clearTmdbKey() {
   });
 }
 
+// ---------- 邮件（SMTP） ----------
+const smtpForm = reactive({ host: '', port: 465, security: 'tls' as SmtpSecurity, user: '', pass: '', from: '' });
+const smtpError = ref('');
+const testTo = ref('');
+function fillSmtp(s: SmtpInfo) {
+  Object.assign(smtpForm, { host: s.host, port: s.port, security: s.security, user: s.user, pass: '', from: s.from });
+}
+/** 常用端口对应的加密方式 */
+function onSecurity() {
+  const def: Record<SmtpSecurity, number> = { tls: 465, starttls: 587, none: 25 };
+  if ([465, 587, 25].includes(Number(smtpForm.port))) smtpForm.port = def[smtpForm.security];
+}
+async function saveSmtp() {
+  smtpError.value = '';
+  busy.value = 'smtp';
+  try {
+    const r = await api.admin.saveSmtp({
+      host: smtpForm.host.trim(),
+      port: Number(smtpForm.port),
+      security: smtpForm.security,
+      user: smtpForm.user.trim(),
+      from: smtpForm.from.trim(),
+      ...(smtpForm.pass ? { pass: smtpForm.pass } : {}),
+    });
+    fillSmtp(r);
+    flash('SMTP 设置已保存，可以发一封测试邮件试试');
+    await refresh();
+  } catch (e) {
+    smtpError.value = (e as Error).message;
+  } finally {
+    busy.value = null;
+  }
+}
+async function clearSmtp() {
+  if (!confirm('移除 SMTP 设置？用户的邮件提醒会停止发送。')) return;
+  await act('smtp-clear', async () => {
+    fillSmtp(await api.admin.clearSmtp());
+    return '已移除 SMTP 设置';
+  });
+}
+const testSmtp = () =>
+  act('smtp-test', async () => {
+    await api.admin.testSmtp(testTo.value.trim());
+    return `测试邮件已发送到 ${testTo.value.trim()}`;
+  });
+
 // ---------- 图片缓存 ----------
 async function clearImages() {
   if (!confirm('清空海报缓存？之后的访问会重新从资源站拉取。')) return;
@@ -114,7 +163,7 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
     <div class="head">
       <div>
         <h1 class="title-serif">系统与备份</h1>
-        <p class="faint">数据库备份、TMDB 元数据、海报缓存和后台任务。任务失败时会给打开了“系统告警”的用户发站内信和推送。</p>
+        <p class="faint">数据库备份、TMDB 元数据、海报缓存和后台任务。任务失败时会给打开了“系统告警”的管理员发站内信和推送。</p>
       </div>
     </div>
 
@@ -191,6 +240,61 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
         </form>
       </section>
 
+      <!-- 邮件 -->
+      <section class="card pad" aria-labelledby="smtp-title">
+        <div class="sh">
+          <h2 id="smtp-title">邮件服务（SMTP）</h2>
+          <span class="badge" :class="info.smtp.configured ? 'ok' : ''">{{ info.smtp.configured ? '已配置' : '未配置' }}</span>
+        </div>
+        <p class="faint small">配置后，用户可以在“推送设置”里添加邮箱接收追剧提醒。QQ 邮箱、163、Gmail 等需要在邮箱设置里开启 SMTP 并使用授权码作为密码。</p>
+        <p v-if="info.smtp.lastError" class="error-box small">上次发送失败：{{ info.smtp.lastError }}</p>
+        <form class="form" @submit.prevent="saveSmtp">
+          <div class="two">
+            <label class="field">
+              服务器
+              <input v-model="smtpForm.host" class="input mono" required placeholder="smtp.example.com" autocomplete="off" spellcheck="false" />
+            </label>
+            <label class="field">
+              端口
+              <input v-model.number="smtpForm.port" class="input mono" type="number" min="1" max="65535" required />
+            </label>
+          </div>
+          <label class="field">
+            加密方式
+            <select v-model="smtpForm.security" class="input" @change="onSecurity">
+              <option value="tls">SSL/TLS（通常是 465 端口）</option>
+              <option value="starttls">STARTTLS（通常是 587 端口）</option>
+              <option value="none">不加密（只用于内网中继）</option>
+            </select>
+          </label>
+          <div class="half">
+            <label class="field">
+              用户名
+              <input v-model="smtpForm.user" class="input mono" autocomplete="off" spellcheck="false" placeholder="通常是完整邮箱地址" />
+            </label>
+            <label class="field">
+              {{ info.smtp.hasPassword ? '密码 / 授权码（留空不变）' : '密码 / 授权码' }}
+              <input v-model="smtpForm.pass" class="input mono" type="password" autocomplete="new-password" maxlength="500" />
+            </label>
+          </div>
+          <label class="field">
+            发件人
+            <input v-model="smtpForm.from" class="input mono" required placeholder="VodHub &lt;bot@example.com&gt;" spellcheck="false" />
+          </label>
+          <p class="faint hint">多数邮箱要求发件人和登录用户名是同一个地址。</p>
+          <p v-if="smtpError" class="error-box" role="alert">{{ smtpError }}</p>
+          <div class="row end">
+            <button v-if="info.smtp.configured" type="button" class="btn small ghost danger" :disabled="busy === 'smtp-clear'" @click="clearSmtp">移除</button>
+            <button type="submit" class="btn small primary" :disabled="busy === 'smtp'">{{ busy === 'smtp' ? '保存中…' : '保存' }}</button>
+          </div>
+        </form>
+        <form v-if="info.smtp.configured" class="test-row" @submit.prevent="testSmtp">
+          <label class="sr-only" for="smtp-to">测试收件地址</label>
+          <input id="smtp-to" v-model="testTo" class="input" type="email" required placeholder="收件地址" autocomplete="email" />
+          <button type="submit" class="btn small" :disabled="busy === 'smtp-test' || !testTo.trim()">{{ busy === 'smtp-test' ? '发送中…' : '发送测试邮件' }}</button>
+        </form>
+      </section>
+
       <!-- 图片缓存 -->
       <section class="card pad" aria-labelledby="img-title">
         <div class="sh">
@@ -262,6 +366,12 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
 .form { display: grid; gap: 12px; }
 .field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
 .two { display: grid; grid-template-columns: 1fr 120px; gap: 12px; }
+.half { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.test-row { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.test-row .input { flex: 1; min-width: 0; min-height: 36px; }
+@media (max-width: 520px) {
+  .half { grid-template-columns: 1fr; }
+}
 .hint { font-size: 12px; }
 .row.end { justify-content: flex-end; gap: 8px; }
 .meter { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
