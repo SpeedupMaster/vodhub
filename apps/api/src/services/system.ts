@@ -4,6 +4,7 @@ import type { NotifyService } from '../notify/service.ts';
 import type { ImageService } from '../meta/images.ts';
 import type { TmdbService } from '../meta/tmdb.ts';
 import type { BackupService } from './backups.ts';
+import type { OffsiteService } from './offsite.ts';
 import type { SettingsService } from './settings.ts';
 
 /** “系统与备份”页的汇总信息 */
@@ -16,8 +17,9 @@ export async function systemInfo(d: {
   settings: SettingsService;
   tasks: TaskRunner;
   notify: NotifyService;
+  offsite: OffsiteService;
 }): Promise<SystemInfo> {
-  const [files, unavailable, tmdbSettings, configured, counts, imgStats, webp, smtp] = await Promise.all([
+  const [files, unavailable, tmdbSettings, configured, counts, imgStats, webp, smtp, offsite] = await Promise.all([
     d.backups.list(),
     d.backups.unavailable(),
     d.settings.tmdb(),
@@ -26,6 +28,7 @@ export async function systemInfo(d: {
     d.images.stats(),
     d.images.sharpAvailable(),
     d.notify.smtpInfo(),
+    d.offsite.info(),
   ]);
   return {
     db: d.dbKind,
@@ -40,6 +43,7 @@ export async function systemInfo(d: {
     tmdb: { configured, apiBase: tmdbSettings.apiBase, language: tmdbSettings.language, counts, lastError: tmdbSettings.lastError },
     images: { enabled: d.images.enabled, dir: d.images.dir, files: imgStats.files, bytes: imgStats.bytes, maxMb: d.imageMaxMb, webp },
     smtp,
+    offsite,
     tasks: d.tasks.list(),
   };
 }

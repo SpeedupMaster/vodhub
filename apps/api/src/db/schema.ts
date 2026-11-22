@@ -357,6 +357,8 @@ export const pushChannels = pgTable(
     enabled: boolean('enabled').notNull().default(true),
     lastOkAt: timestamp('last_ok_at', { withTimezone: true }),
     lastError: text('last_error'),
+    /** 邮件渠道要输入验证码后才会推送（M8）；其他渠道创建时即视为已验证 */
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('push_channels_user_fp_idx').on(t.userKey, t.fingerprint)],
@@ -479,6 +481,19 @@ export const invites = pgTable('invites', {
 
 // ---------------------------------------------------------------- M7 收藏与观看统计
 
+/** 收藏分组（M8） */
+export const favoriteFolders = pgTable(
+  'favorite_folders',
+  {
+    id: serial('id').primaryKey(),
+    userKey: text('user_key').notNull(),
+    name: text('name').notNull(),
+    sort: integer('sort').notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('favorite_folders_user_name_uq').on(t.userKey, t.name)],
+);
+
 export const favorites = pgTable(
   'favorites',
   {
@@ -486,6 +501,9 @@ export const favorites = pgTable(
     videoId: integer('video_id')
       .notNull()
       .references(() => videos.id, { onDelete: 'cascade' }),
+    /** 所在分组；为空表示未分组 */
+    folderId: integer('folder_id').references(() => favoriteFolders.id, { onDelete: 'set null' }),
+    note: text('note').notNull().default(''),
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.userKey, t.videoId] }), index('favorites_user_created_idx').on(t.userKey, t.createdAt.desc())],
@@ -511,4 +529,23 @@ export const watchDays = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.userKey, t.day, t.videoId] }), index('watch_days_user_day_idx').on(t.userKey, t.day)],
+);
+
+/**
+ * 邮件验证码（M8）：verify = 验证邮件推送渠道，reset = 找回密码。
+ * 只存哈希；每个验证码最多试 5 次，过期或用掉后删除。
+ */
+export const emailCodes = pgTable(
+  'email_codes',
+  {
+    id: serial('id').primaryKey(),
+    userKey: text('user_key').notNull(),
+    purpose: text('purpose').$type<'verify' | 'reset'>().notNull(),
+    channelId: integer('channel_id').references(() => pushChannels.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('email_codes_user_idx').on(t.userKey, t.purpose)],
 );

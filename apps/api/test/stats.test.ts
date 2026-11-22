@@ -6,7 +6,7 @@ import { buildApp } from '../src/app.ts';
 import { openDb, type DbHandle } from '../src/db/client.ts';
 import { categories, favorites, sources, users, videoSources, videos, watchDays } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
-import { FRESH_CAP_SEC, creditFor, streaks } from '../src/services/stats.ts';
+import { FRESH_CAP_SEC, creditFor, csvCell, streaks } from '../src/services/stats.ts';
 import { VideosAdminService } from '../src/services/videos-admin.ts';
 
 let handle: DbHandle;
@@ -179,13 +179,13 @@ describe('收藏', () => {
     expect((await call('GET', `/api/videos/${tv}`)).body.favorite).toBe(true);
 
     await play(anime, 'n3', 300);
-    const list = (await call('GET', '/api/favorites')).body;
+    const list = (await call('GET', '/api/favorites')).body.items;
     expect(list.map((f: { video: { id: number } }) => f.video.id)).toEqual([anime, tv]);
     expect(list[0].history).toMatchObject({ epLabel: '第3集', positionSec: 300 });
     expect(list[1]).toMatchObject({ history: null, following: false });
 
     expect((await call('DELETE', `/api/favorites/${tv}`)).body).toEqual({ favorite: false });
-    expect((await call('GET', '/api/favorites')).body).toHaveLength(1);
+    expect((await call('GET', '/api/favorites')).body.items).toHaveLength(1);
   });
 
   it('合并影片时收藏和统计跟着转过去', async () => {
@@ -229,5 +229,89 @@ describe('片库偏好：隐藏分类', () => {
     await call('PATCH', '/api/account', { hiddenCategories: [] });
     const all = (await call('GET', `/api/search?q=${encodeURIComponent('长河')}`)).body;
     expect(all.items.map((v: { id: number }) => v.id).sort()).toEqual([tv, anime].sort());
+  });
+});
+
+describe('收藏分组与备注', () => {
+  it('建分组、放进分组、写备注；校验；删除分组后收藏回到未分组', async () => {
+    await call('PUT', `/api/favorites/${tv}`);
+    expect((await call('POST', '/api/favorite-folders', { name: '  ' })).status).toBe(400);
+    expect((await call('POST', '/api/favorite-folders', { name: '很长'.repeat(11) })).status).toBe(400);
+    const a = await call('POST', '/api/favorite-folders', { name: '周末补' });
+    expect(a.status).toBe(201);
+    expect((await call('POST', '/api/favorite-folders', { name: '周末补' })).status).toBe(400); // 重名
+    const folderId = a.body.id as number;
+
+    expect((await call('PATCH', `/api/favorites/${tv}`, { folderId, note: '  第二季开始好看  ' })).status).toBe(200);
+    expect((await call('PATCH', `/api/favorites/${tv}`, { note: 'x'.repeat(201) })).status).toBe(400);
+    expect((await call('PATCH', `/api/favorites/${tv}`, { folderId: 999999 })).status).toBe(400);
+    expect((await call('PATCH', '/api/favorites/999999', { note: 'a' })).status).toBe(404);
+
+    let data = (await call('GET', '/api/favorites')).body;
+    expect(data.folders).toEqual([{ id: folderId, name: '周末补', count: 1 }]);
+    expect(data.items.find((f: { video: { id: number } }) => f.video.id === tv)).toMatchObject({ folderId, note: '第二季开始好看' });
+
+    expect((await call('PATCH', `/api/favorite-folders/${folderId}`, { name: '下饭' })).status).toBe(200);
+    expect((await call('GET', '/api/favorites')).body.folders[0].name).toBe('下饭');
+
+    expect((await call('DELETE', `/api/favorite-folders/${folderId}`)).status).toBe(200);
+    data = (await call('GET', '/api/favorites')).body;
+    expect(data.folders).toEqual([]);
+    expect(data.items.find((f: { video: { id: number } }) => f.video.id === tv)).toMatchObject({ folderId: null, note: '第二季开始好看' });
+  });
+});
+
+describe('年度回顾与导出', () => {
+  it('按年汇总：月份、最多的一天、新剧、连续天数', async () => {
+    await handle.db.delete(watchDays);
+    await handle.db.insert(watchDays).values([
+      { userKey: 'owner', day: '2024-12-30', videoId: tv, seconds: 600, episodes: ['n1'] },
+      { userKey: 'owner', day: '2025-01-02', videoId: tv, seconds: 1200, episodes: ['n2'], completed: 1 },
+      { userKey: 'owner', day: '2025-01-03', videoId: anime, seconds: 3000, episodes: ['n1', 'n2'], completed: 2 },
+      { userKey: 'owner', day: '2025-01-04', videoId: anime, seconds: 900, episodes: ['n3'] },
+      { userKey: 'owner', day: '2025-03-10', videoId: anime, seconds: 30, episodes: ['n4'] },
+    ]);
+    const r = (await call('GET', '/api/stats/year?year=2025')).body;
+    expect(r.year).toBe(2025);
+    expect(r.years).toEqual([2025, 2024]);
+    expect(r.totals).toEqual({ seconds: 5130, videos: 2, episodes: 5, completed: 3, activeDays: 3 });
+    expect(r.longestStreak).toBe(3);
+    expect(r.monthly[0]).toBe(5100);
+    expect(r.monthly[2]).toBe(30);
+    expect(r.busiestDay).toEqual({ date: '2025-01-03', seconds: 3000 });
+    expect(r.busiestMonth).toBe(1);
+    expect(r.top.map((t: { video: { id: number } }) => t.video.id)).toEqual([anime, tv]);
+    expect(r.firstWatch).toMatchObject({ date: '2025-01-02', video: { id: tv } });
+    expect(r.newShows).toBe(1); // 长河 2024 年就看过
+    expect((await call('GET', '/api/stats/year?year=1999')).status).toBe(400);
+
+    const empty = (await call('GET', '/api/stats/year?year=2023')).body;
+    expect(empty.totals.seconds).toBe(0);
+    expect(empty.busiestDay).toBeNull();
+    expect(empty.firstWatch).toBeNull();
+  });
+
+  it('导出 CSV：带 BOM、按日期排序、可直接用 Excel 打开', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/stats/export.csv' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toMatch('text/csv');
+    expect(res.headers['content-disposition']).toMatch(/attachment; filename="vodhub-stats-\d{8}\.csv"/);
+    const text = res.body;
+    expect(text.charCodeAt(0)).toBe(0xfeff);
+    const lines = text.slice(1).trim().split('\r\n');
+    expect(lines[0]).toBe('日期,影片ID,片名,分类,观看分钟,观看秒数,看过的集,看完集数');
+    expect(lines).toHaveLength(6);
+    expect(lines[1]).toBe(`2024-12-30,${tv},长河,电视剧,10.0,600,n1,0`);
+    expect(lines[3]).toBe(`2025-01-03,${anime},长河少年,动漫,50.0,3000,n1 n2,2`);
+  });
+
+  it('CSV 单元格转义，防公式注入', () => {
+    expect(csvCell('普通')).toBe('普通');
+    expect(csvCell('a,b')).toBe('"a,b"');
+    expect(csvCell('a"b')).toBe('"a""b"');
+    expect(csvCell('=HYPERLINK("x")')).toBe(`"'=HYPERLINK(""x"")"`);
+    expect(csvCell('@SUM(A1)')).toBe("'@SUM(A1)");
+    expect(csvCell('-12.5')).toBe('-12.5');
+    expect(csvCell('-x')).toBe("'-x");
   });
 });

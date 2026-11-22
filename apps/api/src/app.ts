@@ -5,6 +5,8 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyServerOptions } from 'fastify';
 import { z, ZodError } from 'zod';
 import { registerAuth } from './auth.ts';
+import { RecoveryService } from './services/recovery.ts';
+import { OffsiteError, OffsiteService } from './services/offsite.ts';
 import type { FetchLike } from './collector/applecms.ts';
 import { Collector, SourceBusyError } from './collector/collector.ts';
 import type { Db } from './db/client.ts';
@@ -17,7 +19,7 @@ import { DEV_SECRET_KEY } from './config.ts';
 import { wireBreakerAlerts } from './notify/alerts.ts';
 import { NotifyError, NotifyService } from './notify/service.ts';
 import { AdsAdminService } from './services/ads-admin.ts';
-import { CatalogService } from './services/catalog.ts';
+import { CatalogService, FavoriteError } from './services/catalog.ts';
 import { DashboardService } from './services/dashboard.ts';
 import { SettingsService } from './services/settings.ts';
 import { VideoAdminError, VideosAdminService } from './services/videos-admin.ts';
@@ -69,6 +71,8 @@ export interface AppDeps {
   notifyFetch?: FetchLike;
   /** TMDB 接口用的 fetch（测试注入） */
   tmdbFetch?: FetchLike;
+  /** 异地备份用的 fetch（测试注入） */
+  offsiteFetch?: (url: string, init?: RequestInit & { duplex?: 'half' }) => Promise<Response>;
   /** TMDB 请求之间的间隔（毫秒），默认 250 */
   tmdbDelayMs?: number;
   /** 图片代理：不传时不缓存、直接跳转原图 */
@@ -192,6 +196,7 @@ export async function buildApp(deps: AppDeps) {
     now: deps.now,
     log: app.log,
   });
+  const offsite = new OffsiteService(settings, backups, { secretKey: deps.secretKey ?? DEV_SECRET_KEY, fetch: deps.offsiteFetch, now: deps.now });
   const calendar = new CalendarService(deps.db, deps.now);
 
   const tasks = new TaskRunner(app.log);
@@ -212,7 +217,7 @@ export async function buildApp(deps: AppDeps) {
     },
   });
   registerFollowTasks(tasks, { follow, notify });
-  registerPolishTasks(tasks, { tmdb, merges, backups: deps.backup ? backups : null });
+  registerPolishTasks(tasks, { tmdb, merges, backups: deps.backup ? backups : null, offsite });
   wireTaskAlerts(tasks, notify);
   app.decorate('tasks', tasks);
   app.addHook('onClose', async () => tasks.stop());
@@ -224,7 +229,7 @@ export async function buildApp(deps: AppDeps) {
   const adsAdmin = new AdsAdminService(deps.db, settings, proxy, fingerprints);
 
   await app.register(cookie, { secret: deps.cookieSecret });
-  registerAuth(app, users, deps.cookieSecure);
+  registerAuth(app, users, deps.cookieSecure, new RecoveryService(users, notify, app.log));
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) {
@@ -239,7 +244,9 @@ export async function buildApp(deps: AppDeps) {
       err instanceof NotifyError ||
       err instanceof FollowError ||
       err instanceof FingerprintError ||
-      err instanceof BackupError
+      err instanceof BackupError ||
+      err instanceof OffsiteError ||
+      err instanceof FavoriteError
     )
       return reply.code(400).send({ error: err.message });
     if (err instanceof UserError) return reply.code(err.status).send({ error: err.message });
@@ -429,6 +436,15 @@ export async function buildApp(deps: AppDeps) {
     const { id: channelId } = z.object({ id }).parse(req.params);
     await notify.deleteChannel(req.userKey, channelId);
     return { ok: true };
+  });
+  app.post('/api/push/channels/:id/verify', (req) => {
+    const { id: channelId } = z.object({ id }).parse(req.params);
+    const body = z.object({ code: z.string().max(20) }).parse(req.body);
+    return notify.verifyEmail(req.userKey, channelId, body.code);
+  });
+  app.post('/api/push/channels/:id/resend', (req) => {
+    const { id: channelId } = z.object({ id }).parse(req.params);
+    return notify.resendVerify(req.userKey, channelId);
   });
   app.post('/api/push/channels/:id/test', (req) => {
     const { id: channelId } = z.object({ id }).parse(req.params);
@@ -723,7 +739,7 @@ export async function buildApp(deps: AppDeps) {
 
   // 系统与备份
   const sysInfo = () =>
-    systemInfo({ dbKind: deps.backup?.driver.kind ?? 'pglite', backups, tmdb, images, imageMaxMb: imgOpts.maxMb, settings, tasks, notify });
+    systemInfo({ dbKind: deps.backup?.driver.kind ?? 'pglite', backups, tmdb, images, imageMaxMb: imgOpts.maxMb, settings, tasks, notify, offsite });
   app.get('/api/admin/system', () => sysInfo());
   app.post('/api/admin/backups', async (_req, reply) => reply.code(201).send(await backups.run()));
   app.get('/api/admin/backups/:name', async (req, reply) => {
@@ -743,6 +759,38 @@ export async function buildApp(deps: AppDeps) {
     const { name } = z.object({ name: z.string().max(80) }).parse(req.params);
     await backups.remove(name);
     return { ok: true };
+  });
+  // 异地备份
+  app.get('/api/admin/offsite', () => offsite.info());
+  app.put('/api/admin/offsite', (req) => {
+    const s = z.string().max(500);
+    const body = z
+      .object({
+        kind: z.enum(['none', 's3', 'webdav']),
+        keep: z.number().int().min(1).max(100),
+        s3: z
+          .object({
+            endpoint: s,
+            region: z.string().max(50),
+            bucket: z.string().max(63),
+            prefix: z.string().max(200),
+            accessKey: z.string().max(200),
+            secretKey: s.optional(),
+            pathStyle: z.boolean(),
+          })
+          .optional(),
+        webdav: z.object({ url: s, user: z.string().max(200), password: s.optional() }).optional(),
+      })
+      .parse(req.body);
+    return offsite.save(body);
+  });
+  app.post('/api/admin/offsite/test', () => offsite.test());
+  // 大文件上传可能要几分钟：后台进行，页面轮询状态
+  app.post('/api/admin/offsite/upload', async (_req, reply) => {
+    if (!(await offsite.enabled())) throw new OffsiteError('先配置并保存异地备份');
+    if (!(await backups.list()).length) throw new OffsiteError('还没有本地备份，先点“立即备份”');
+    offsite.upload(true).catch((err) => app.log.warn({ err }, '异地备份上传失败'));
+    return reply.code(202).send({ started: true });
   });
   app.delete('/api/admin/images/cache', async () => ({ removed: imgOpts.enabled ? await images.clear() : 0 }));
 
@@ -788,6 +836,31 @@ export async function buildApp(deps: AppDeps) {
     return { favorite: true };
   });
 
+  app.patch('/api/favorites/:id', async (req, reply) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    const body = z.object({ folderId: z.number().int().positive().nullable().optional(), note: z.string().max(400).optional() }).parse(req.body);
+    if (!(await catalog.updateFavorite(req.userKey, videoId, body))) return reply.code(404).send({ error: '没有收藏这部影片' });
+    return { ok: true };
+  });
+
+  app.post('/api/favorite-folders', async (req, reply) => {
+    const body = z.object({ name: z.string().max(100) }).parse(req.body);
+    return reply.code(201).send(await catalog.createFolder(req.userKey, body.name));
+  });
+
+  app.patch('/api/favorite-folders/:id', async (req) => {
+    const { id: folderId } = z.object({ id }).parse(req.params);
+    const body = z.object({ name: z.string().max(100) }).parse(req.body);
+    await catalog.renameFolder(req.userKey, folderId, body.name);
+    return { ok: true };
+  });
+
+  app.delete('/api/favorite-folders/:id', async (req) => {
+    const { id: folderId } = z.object({ id }).parse(req.params);
+    await catalog.deleteFolder(req.userKey, folderId);
+    return { ok: true };
+  });
+
   app.delete('/api/favorites/:id', async (req) => {
     const { id: videoId } = z.object({ id }).parse(req.params);
     await catalog.removeFavorite(req.userKey, videoId);
@@ -800,6 +873,21 @@ export async function buildApp(deps: AppDeps) {
       .object({ range: z.coerce.number().pipe(z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(365), z.literal(0)])).default(30) })
       .parse(req.query);
     return stats.summary(req.userKey, q.range);
+  });
+
+  app.get('/api/stats/year', (req) => {
+    const q = z.object({ year: z.coerce.number().int().min(2000).max(2100).optional() }).parse(req.query);
+    return stats.year(req.userKey, q.year);
+  });
+
+  app.get('/api/stats/export.csv', async (req, reply) => {
+    const csv = await stats.exportCsv(req.userKey);
+    const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    return reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="vodhub-stats-${day}.csv"`)
+      .header('cache-control', 'no-store')
+      .send(csv);
   });
 
   app.delete('/api/stats', async (req) => {

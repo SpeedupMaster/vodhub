@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { api, ApiError } from '../api.ts';
+import { loadMe } from '../lib/session.ts';
 
 const LAST_USER = 'vodhub:lastUser';
 
@@ -10,6 +11,10 @@ const username = ref(localStorage.getItem(LAST_USER) ?? '');
 const password = ref('');
 const error = ref('');
 const busy = ref(false);
+const recovery = ref(false);
+onMounted(async () => {
+  recovery.value = (await loadMe().catch(() => null))?.recovery ?? false;
+});
 
 /** 只接受站内路径，防止登录后跳到别的网站 */
 function safeNext(v: unknown) {
@@ -57,6 +62,7 @@ async function submit() {
       </label>
       <p v-if="error" class="error-box" role="alert">{{ error }}</p>
       <button class="btn primary" type="submit" :disabled="busy || !password">{{ busy ? '登录中…' : '登录' }}</button>
+      <p v-if="recovery" class="faint small"><RouterLink to="/forgot" class="link">忘记密码？</RouterLink></p>
       <p class="faint small">收到了邀请码？<RouterLink to="/register" class="link">注册账号</RouterLink></p>
     </form>
   </div>

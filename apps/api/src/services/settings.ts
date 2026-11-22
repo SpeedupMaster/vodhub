@@ -1,4 +1,4 @@
-import type { AdFilterSettings, SmtpSecurity } from '@vodhub/shared';
+import type { AdFilterSettings, OffsiteKind, SmtpSecurity } from '@vodhub/shared';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { settings } from '../db/schema.ts';
@@ -79,6 +79,15 @@ export class SettingsService {
     return next;
   }
 
+  /** 异地备份：S3 Secret Key / WebDAV 密码加密保存 */
+  offsite() {
+    return this.get<OffsiteSettings>('offsite', DEFAULT_OFFSITE);
+  }
+
+  async setOffsite(value: OffsiteSettings) {
+    await this.set('offsite', value);
+  }
+
   /** 疑似重复扫描的进度：扫描过的最大影片 ID */
   async mergeScanCursor() {
     return (await this.get<{ lastId: number }>('mergeScan', { lastId: 0 })).lastId;
@@ -108,6 +117,29 @@ export interface SmtpSettings {
 }
 
 export const DEFAULT_SMTP: SmtpSettings = { host: '', port: 465, security: 'tls', user: '', passEnc: null, from: '', lastError: null };
+
+export interface OffsiteSettings {
+  kind: OffsiteKind;
+  s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; secretEnc: string | null; pathStyle: boolean };
+  webdav: { url: string; user: string; passEnc: string | null };
+  /** 远端保留几份 */
+  keep: number;
+  lastUploadAt: string | null;
+  lastFile: string | null;
+  lastError: string | null;
+  remoteCount: number | null;
+}
+
+export const DEFAULT_OFFSITE: OffsiteSettings = {
+  kind: 'none',
+  s3: { endpoint: '', region: 'us-east-1', bucket: '', prefix: 'vodhub/', accessKey: '', secretEnc: null, pathStyle: false },
+  webdav: { url: '', user: '', passEnc: null },
+  keep: 14,
+  lastUploadAt: null,
+  lastFile: null,
+  lastError: null,
+  remoteCount: null,
+};
 
 export interface TelegramSettings {
   tokenEnc: string | null;

@@ -1,7 +1,11 @@
 import type {
-  FavoriteItem,
+  OffsiteInfo,
+  OffsiteInput,
+  FavoriteFolder,
+  FavoritesData,
   StatsRange,
   WatchStats,
+  YearReview,
   AuthMe,
   InviteCheck,
   SessionUser,
@@ -65,7 +69,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   });
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
     // 已经在登录 / 注册页时不再跳转，否则 next 会一层层套下去
-    if (!['/login', '/register'].includes(location.pathname)) {
+    if (!['/login', '/register', '/forgot'].includes(location.pathname)) {
       location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
     }
     throw new ApiError(401, '未登录');
@@ -133,6 +137,9 @@ export interface AdDebugInput {
 export const api = {
   me: () => request<AuthMe>('GET', '/api/auth/me'),
   login: (username: string, password: string) => request<{ ok: true }>('POST', '/api/auth/login', { username, password }),
+  forgot: (login: string) => request<{ ok: true }>('POST', '/api/auth/forgot', { login }),
+  resetPassword: (login: string, code: string, password: string) =>
+    request<{ ok: true }>('POST', '/api/auth/reset', { login, code, password }),
   logout: () => request<{ ok: true }>('POST', '/api/auth/logout'),
   inviteCheck: (code: string) => request<InviteCheck>('GET', `/api/auth/invite/${encodeURIComponent(code)}`),
   register: (body: { code: string; username: string; password: string; displayName?: string }) =>
@@ -180,11 +187,18 @@ export const api = {
 
   calendar: (scope: 'following' | 'all', offset = 0) => request<CalendarWeek>('GET', `/api/calendar${qs({ scope, offset })}`),
 
-  favorites: () => request<FavoriteItem[]>('GET', '/api/favorites'),
+  favorites: () => request<FavoritesData>('GET', '/api/favorites'),
+  updateFavorite: (videoId: number, patch: { folderId?: number | null; note?: string }) =>
+    request<{ ok: true }>('PATCH', `/api/favorites/${videoId}`, patch),
+  createFolder: (name: string) => request<FavoriteFolder>('POST', '/api/favorite-folders', { name }),
+  renameFolder: (id: number, name: string) => request<{ ok: true }>('PATCH', `/api/favorite-folders/${id}`, { name }),
+  deleteFolder: (id: number) => request<{ ok: true }>('DELETE', `/api/favorite-folders/${id}`),
   favorite: (videoId: number) => request<{ favorite: boolean }>('PUT', `/api/favorites/${videoId}`, {}),
   unfavorite: (videoId: number) => request<{ favorite: boolean }>('DELETE', `/api/favorites/${videoId}`),
 
   stats: (range: StatsRange) => request<WatchStats>('GET', `/api/stats${qs({ range })}`),
+  statsYear: (year?: number) => request<YearReview>('GET', `/api/stats/year${qs({ year })}`),
+  statsCsvUrl: '/api/stats/export.csv',
   clearStats: () => request<{ ok: true }>('DELETE', '/api/stats'),
 
   notifications: () => request<NotificationList>('GET', '/api/notifications'),
@@ -201,6 +215,8 @@ export const api = {
     testChannel: (id: number) => request<{ ok: boolean; error: string | null }>('POST', `/api/push/channels/${id}/test`, {}),
     testInbox: () => request<{ id: number }>('POST', '/api/push/inbox/test', {}),
     addEmail: (address: string) => request<PushChannelInfo>('POST', '/api/push/email', { address }),
+    verifyEmail: (id: number, code: string) => request<PushChannelInfo>('POST', `/api/push/channels/${id}/verify`, { code }),
+    resendEmail: (id: number) => request<PushChannelInfo>('POST', `/api/push/channels/${id}/resend`, {}),
     subscribeWebPush: (subscription: PushSubscriptionJSON, name: string) =>
       request<PushChannelInfo>('POST', '/api/push/webpush', { subscription, name }),
     unsubscribeWebPush: (endpoint: string) => request<{ ok: true }>('DELETE', '/api/push/webpush', { endpoint }),
@@ -270,6 +286,9 @@ export const api = {
       request<{ tmdb: TmdbMatch | null }>('POST', `/api/admin/videos/${id}/tmdb`, body),
     backup: () => request<BackupFile>('POST', '/api/admin/backups'),
     deleteBackup: (name: string) => request<{ ok: true }>('DELETE', `/api/admin/backups/${encodeURIComponent(name)}`),
+    saveOffsite: (input: OffsiteInput) => request<OffsiteInfo>('PUT', '/api/admin/offsite', input),
+    testOffsite: () => request<{ ok: true; files: number }>('POST', '/api/admin/offsite/test'),
+    uploadOffsite: () => request<{ started: true }>('POST', '/api/admin/offsite/upload'),
     clearImageCache: () => request<{ removed: number }>('DELETE', '/api/admin/images/cache'),
 
     videos: (q: string, page = 1) => request<Paged<AdminVideoRow>>('GET', `/api/admin/videos${qs({ q, page })}`),

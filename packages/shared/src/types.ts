@@ -351,7 +351,33 @@ export interface SystemInfo {
   };
   images: { enabled: boolean; dir: string; files: number; bytes: number; maxMb: number; webp: boolean };
   smtp: SmtpInfo;
+  offsite: OffsiteInfo;
   tasks: AdminTask[];
+}
+
+/** 异地备份（M8） */
+export type OffsiteKind = 'none' | 's3' | 'webdav';
+
+export interface OffsiteInfo {
+  kind: OffsiteKind;
+  s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; pathStyle: boolean; hasSecret: boolean };
+  webdav: { url: string; user: string; hasPassword: boolean };
+  keep: number;
+  lastUploadAt: string | null;
+  lastFile: string | null;
+  lastError: string | null;
+  /** 上次上传后远端的备份份数 */
+  remoteCount: number | null;
+  uploading: boolean;
+}
+
+export interface OffsiteInput {
+  kind: OffsiteKind;
+  keep: number;
+  /** secretKey 不传表示不改 */
+  s3?: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; secretKey?: string; pathStyle: boolean };
+  /** password 不传表示不改 */
+  webdav?: { url: string; user: string; password?: string };
 }
 
 export type SmtpSecurity = 'tls' | 'starttls' | 'none';
@@ -505,6 +531,8 @@ export interface PushChannelInfo {
   lastOkAt: string | null;
   lastError: string | null;
   createdAt: string;
+  /** 邮件渠道输入验证码后才会推送（M8）；其他渠道总是 true */
+  verified: boolean;
 }
 
 export interface NotifyPrefs {
@@ -591,6 +619,8 @@ export interface AuthMe {
   /** false：免密码模式，所有访问者都是站长 */
   authRequired: boolean;
   user: SessionUser | null;
+  /** 可以用邮箱验证码找回密码（登录模式且配置了 SMTP，M8） */
+  recovery: boolean;
 }
 
 export interface InviteCheck {
@@ -652,6 +682,21 @@ export interface FavoriteItem {
   /** 看到哪了；没看过为 null */
   history: { epLabel: string; positionSec: number; durationSec: number; updatedAt: string } | null;
   following: boolean;
+  /** 所在分组（M8）；未分组为 null */
+  folderId: number | null;
+  /** 备注（M8） */
+  note: string;
+}
+
+export interface FavoriteFolder {
+  id: number;
+  name: string;
+  count: number;
+}
+
+export interface FavoritesData {
+  items: FavoriteItem[];
+  folders: FavoriteFolder[];
 }
 
 /** 统计范围（天）；0 表示全部 */
@@ -689,4 +734,26 @@ export interface WatchStats {
   categories: { slug: string | null; name: string; seconds: number }[];
   /** 周一到周日的观看时长 */
   weekdays: number[];
+}
+
+/** 年度回顾（M8） */
+export interface YearReview {
+  year: number;
+  /** 有观看统计的年份，新到旧 */
+  years: number[];
+  timezone: string;
+  totals: { seconds: number; videos: number; episodes: number; completed: number; activeDays: number };
+  /** 这一年里最长连续观看天数 */
+  longestStreak: number;
+  /** 1–12 月的观看秒数 */
+  monthly: number[];
+  busiestDay: { date: string; seconds: number } | null;
+  /** 看得最多的月份（1–12） */
+  busiestMonth: number | null;
+  top: WatchStatsTop[];
+  categories: { slug: string | null; name: string; seconds: number }[];
+  /** 这一年第一次看的剧 */
+  firstWatch: { date: string; video: VideoCard } | null;
+  /** 这一年开始看的新剧（以前没看过） */
+  newShows: number;
 }

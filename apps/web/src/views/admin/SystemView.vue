@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AdminTask, SmtpInfo, SmtpSecurity, SystemInfo } from '@vodhub/shared';
+import type { AdminTask, OffsiteInfo, OffsiteKind, SmtpInfo, SmtpSecurity, SystemInfo } from '@vodhub/shared';
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { api } from '../../api.ts';
 import AdminNav from '../../components/AdminNav.vue';
@@ -32,9 +32,10 @@ onMounted(async () => {
   if (info.value) {
     Object.assign(tmdbForm, { apiBase: info.value.tmdb.apiBase, language: info.value.tmdb.language });
     fillSmtp(info.value.smtp);
+    fillOffsite(info.value.offsite);
   }
   pollTimer = setInterval(() => {
-    if (info.value?.tasks.some((t) => t.running)) void refresh();
+    if (info.value?.tasks.some((t) => t.running) || info.value?.offsite.uploading) void refresh();
   }, 3000);
 });
 onBeforeUnmount(() => {
@@ -70,6 +71,64 @@ async function removeBackup(name: string) {
     return '备份已删除';
   });
 }
+
+// ---------- 异地备份 ----------
+const osForm = reactive({
+  kind: 'none' as OffsiteKind,
+  keep: 14,
+  endpoint: '',
+  region: 'us-east-1',
+  bucket: '',
+  prefix: 'vodhub/',
+  accessKey: '',
+  secretKey: '',
+  pathStyle: false,
+  url: '',
+  user: '',
+  password: '',
+});
+const osError = ref('');
+function fillOffsite(o: OffsiteInfo) {
+  Object.assign(osForm, { kind: o.kind, keep: o.keep, ...o.s3, url: o.webdav.url, user: o.webdav.user, secretKey: '', password: '' });
+}
+async function saveOffsite() {
+  osError.value = '';
+  busy.value = 'offsite';
+  try {
+    const f = osForm;
+    const o = await api.admin.saveOffsite({
+      kind: f.kind,
+      keep: Number(f.keep),
+      s3: {
+        endpoint: f.endpoint,
+        region: f.region,
+        bucket: f.bucket,
+        prefix: f.prefix,
+        accessKey: f.accessKey,
+        pathStyle: f.pathStyle,
+        ...(f.secretKey ? { secretKey: f.secretKey } : {}),
+      },
+      webdav: { url: f.url, user: f.user, ...(f.password ? { password: f.password } : {}) },
+    });
+    fillOffsite(o);
+    flash(o.kind === 'none' ? '已关闭异地备份' : '已保存，可以点“测试连接”确认');
+    await refresh();
+  } catch (e) {
+    osError.value = (e as Error).message;
+  } finally {
+    busy.value = null;
+  }
+}
+const testOffsite = () =>
+  act('offsite-test', async () => {
+    const r = await api.admin.testOffsite();
+    return `连接正常：可以上传、列出和删除文件，远端现有 ${r.files} 份备份`;
+  });
+const uploadOffsite = () =>
+  act('offsite-up', async () => {
+    await api.admin.uploadOffsite();
+    return '开始上传最新的本地备份，完成后这里会更新';
+  });
 
 // ---------- TMDB ----------
 const tmdbForm = reactive({ key: '', apiBase: 'https://api.themoviedb.org/3', language: 'zh-CN' });
@@ -198,6 +257,124 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
           </li>
           <li v-if="!info.backups.files.length" class="faint small">还没有备份</li>
         </ul>
+      </section>
+
+      <!-- 异地备份 -->
+      <section class="card pad" aria-labelledby="os-title">
+        <div class="sh">
+          <h2 id="os-title">异地备份</h2>
+          <span class="badge" :class="info.offsite.kind !== 'none' && !info.offsite.lastError ? 'ok' : ''">
+            {{ info.offsite.kind === 's3' ? 'S3' : info.offsite.kind === 'webdav' ? 'WebDAV' : '未启用' }}
+          </span>
+        </div>
+        <p class="faint small">
+          每天的本地备份完成后，自动上传一份到 S3 兼容存储（AWS S3、Cloudflare R2、MinIO、Backblaze B2 等）或 WebDAV（Nextcloud、坚果云等），服务器硬盘坏了也能恢复。
+        </p>
+        <div v-if="info.offsite.kind !== 'none'" class="stats" role="status">
+          <span v-if="info.offsite.uploading">上传中…</span>
+          <span v-else-if="info.offsite.lastUploadAt">上次上传 <strong>{{ ago(info.offsite.lastUploadAt) }}</strong></span>
+          <span v-else class="faint">还没有上传过</span>
+          <span v-if="info.offsite.lastFile" class="mono">{{ info.offsite.lastFile }}</span>
+          <span v-if="info.offsite.remoteCount !== null">远端 <strong class="mono">{{ info.offsite.remoteCount }}</strong> 份</span>
+        </div>
+        <p v-if="info.offsite.lastError" class="error-box small">上次上传失败：{{ info.offsite.lastError }}</p>
+        <p v-if="!info.backups.available" class="warn-box small">本地备份不可用，异地备份也不会运行。</p>
+        <form class="form" @submit.prevent="saveOffsite">
+          <div class="two">
+            <label class="field">
+              存储类型
+              <select v-model="osForm.kind" class="input">
+                <option value="none">不启用</option>
+                <option value="s3">S3 兼容存储</option>
+                <option value="webdav">WebDAV</option>
+              </select>
+            </label>
+            <label class="field">
+              远端保留
+              <input v-model.number="osForm.keep" class="input mono" type="number" min="1" max="100" required :disabled="osForm.kind === 'none'" />
+            </label>
+          </div>
+          <template v-if="osForm.kind === 's3'">
+            <label class="field">
+              服务地址（Endpoint）
+              <input v-model="osForm.endpoint" class="input mono" required placeholder="https://s3.us-east-1.amazonaws.com" spellcheck="false" autocomplete="off" />
+            </label>
+            <div class="half">
+              <label class="field">
+                存储桶
+                <input v-model="osForm.bucket" class="input mono" required spellcheck="false" autocomplete="off" />
+              </label>
+              <label class="field">
+                区域
+                <input v-model="osForm.region" class="input mono" placeholder="us-east-1（R2 填 auto）" spellcheck="false" autocomplete="off" />
+              </label>
+            </div>
+            <label class="field">
+              路径前缀
+              <input v-model="osForm.prefix" class="input mono" placeholder="vodhub/" spellcheck="false" autocomplete="off" />
+            </label>
+            <div class="half">
+              <label class="field">
+                Access Key
+                <input v-model="osForm.accessKey" class="input mono" required spellcheck="false" autocomplete="off" />
+              </label>
+              <label class="field">
+                {{ info.offsite.s3.hasSecret ? 'Secret Key（留空不变）' : 'Secret Key' }}
+                <input v-model="osForm.secretKey" class="input mono" type="password" autocomplete="new-password" :required="!info.offsite.s3.hasSecret" maxlength="500" />
+              </label>
+            </div>
+            <label class="check">
+              <input v-model="osForm.pathStyle" type="checkbox" />
+              路径风格地址（MinIO 等自建服务通常要勾选）
+            </label>
+          </template>
+          <template v-else-if="osForm.kind === 'webdav'">
+            <label class="field">
+              目录地址
+              <input v-model="osForm.url" class="input mono" required placeholder="https://dav.example.com/remote.php/dav/files/me/vodhub/" spellcheck="false" autocomplete="off" />
+            </label>
+            <div class="half">
+              <label class="field">
+                用户名
+                <input v-model="osForm.user" class="input mono" spellcheck="false" autocomplete="off" />
+              </label>
+              <label class="field">
+                {{ info.offsite.webdav.hasPassword ? '密码 / 应用密码（留空不变）' : '密码 / 应用密码' }}
+                <input v-model="osForm.password" class="input mono" type="password" autocomplete="new-password" maxlength="500" />
+              </label>
+            </div>
+          </template>
+          <p class="faint hint">密钥加密后保存在数据库里，用 COOKIE_SECRET 派生的密钥；换了 COOKIE_SECRET 需要重新填写。建议给 VodHub 单独开一个只能访问这个桶 / 目录的账号。</p>
+          <p v-if="osError" class="error-box" role="alert">{{ osError }}</p>
+          <div class="row end">
+            <button v-if="info.offsite.kind !== 'none'" type="button" class="btn small ghost" :disabled="busy === 'offsite-test'" @click="testOffsite">
+              {{ busy === 'offsite-test' ? '测试中…' : '测试连接' }}
+            </button>
+            <button
+              v-if="info.offsite.kind !== 'none'"
+              type="button"
+              class="btn small ghost"
+              :disabled="busy === 'offsite-up' || info.offsite.uploading || !info.backups.files.length"
+              @click="uploadOffsite"
+            >
+              {{ info.offsite.uploading ? '上传中…' : '立即上传' }}
+            </button>
+            <button type="submit" class="btn small primary" :disabled="busy === 'offsite'">{{ busy === 'offsite' ? '保存中…' : '保存' }}</button>
+          </div>
+        </form>
+        <details class="guide">
+          <summary>从异地备份恢复</summary>
+          <ol class="small">
+            <li>从存储桶 / 网盘下载最新的 <span class="mono">vodhub-日期-时间</span> 文件到服务器。</li>
+            <li>停掉 VodHub（<span class="mono">docker compose stop</span> 或结束进程）。</li>
+            <li>
+              PGlite（<span class="mono">.tar.gz</span>）：把原来的 <span class="mono">data/pglite</span> 改名留底，解压备份得到新的
+              <span class="mono">pglite</span> 目录放回原处。
+            </li>
+            <li>Postgres（<span class="mono">.dump</span>）：<span class="mono">pg_restore --clean --if-exists -d &lt;库&gt; 文件</span>。</li>
+            <li>用原来的 <span class="mono">COOKIE_SECRET</span> 启动，否则加密保存的推送渠道和密钥要重新填写。</li>
+          </ol>
+        </details>
       </section>
 
       <!-- TMDB -->
@@ -373,6 +550,9 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
   .half { grid-template-columns: 1fr; }
 }
 .hint { font-size: 12px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.guide summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
+.guide ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; color: var(--text-2); }
 .row.end { justify-content: flex-end; gap: 8px; }
 .meter { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--accent); }

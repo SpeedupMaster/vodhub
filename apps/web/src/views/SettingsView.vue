@@ -16,6 +16,8 @@ const saving = ref(false);
 const notes = reactive<Record<string, { ok: boolean; text: string } | undefined>>({});
 const busy = reactive<Record<string, boolean>>({});
 const urls = reactive({ bark: '', webhook: '' });
+/** 邮箱验证码输入框（按渠道 id） */
+const codes = reactive<Record<number, string>>({});
 const emailAddr = ref('');
 const tgToken = ref('');
 const tgBind = ref<{ code: string; link: string } | null>(null);
@@ -87,10 +89,20 @@ const addUrl = (kind: 'bark' | 'webhook') =>
 
 const addEmail = () =>
   act('email', async () => {
-    await api.push.addEmail(emailAddr.value);
+    const c = await api.push.addEmail(emailAddr.value);
     emailAddr.value = '';
-    return '已添加，可以点“发送测试”看看能不能收到';
+    if (c.verified) return '这个邮箱已经验证过了';
+    return c.lastError ? undefined : '验证码已发到这个邮箱，填进下面的输入框完成验证';
   });
+
+const verifyEmail = (c: PushChannelInfo) =>
+  act(`ch${c.id}`, async () => {
+    await api.push.verifyEmail(c.id, (codes[c.id] ?? '').trim());
+    codes[c.id] = '';
+    return '验证成功：可以收到邮件提醒，也可以用它找回密码';
+  });
+
+const resendEmail = (c: PushChannelInfo) => act(`ch${c.id}`, async () => (await api.push.resendEmail(c.id), '已重新发送验证码'));
 
 const enablePush = () =>
   act('webpush', async () => {
@@ -149,6 +161,7 @@ function reset() {
 }
 
 function state(c: PushChannelInfo) {
+  if (!c.verified) return { cls: 'warn', text: c.lastError ? `待验证 · ${c.lastError}` : '待验证：输入邮件里的 6 位验证码' };
   if (!c.enabled) return { cls: 'faint', text: '已停用' };
   if (c.lastError) return { cls: 'bad', text: `上次失败：${c.lastError}` };
   if (c.lastOkAt) return { cls: 'ok', text: `${ago(c.lastOkAt)}送达` };
@@ -333,14 +346,29 @@ const RULES = computed(() => ALL_RULES.filter((r) => !r.admin || isAdmin.value))
               <template v-if="isAdmin">在后台 <RouterLink to="/admin/system" class="link">系统与备份</RouterLink> 里配置 SMTP 后即可使用。</template>
               <template v-else>站长配置好邮件服务（SMTP）之后就可以添加邮箱。</template>
             </p>
-            <p v-else class="faint small">适合不常用手机推送的人；每日汇总模式下每天最多一封。</p>
+            <p v-else class="faint small">适合不常用手机推送的人；每日汇总模式下每天最多一封。添加后要输入邮件里的验证码，验证过的邮箱也可以用来找回密码。</p>
             <ul v-if="byKind('email').length" class="list">
               <li v-for="c in byKind('email')" :key="c.id">
                 <span class="li-main">
                   <span :class="{ faint: !c.enabled }">{{ c.summary }}</span>
                   <span class="xs" :class="state(c).cls">{{ state(c).text }}</span>
                 </span>
-                <span class="li-ops">
+                <form v-if="!c.verified" class="li-ops verify" @submit.prevent="verifyEmail(c)">
+                  <label class="sr-only" :for="`code-${c.id}`">{{ c.summary }} 的验证码</label>
+                  <input
+                    :id="`code-${c.id}`"
+                    v-model="codes[c.id]"
+                    class="input code"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    maxlength="6"
+                    placeholder="验证码"
+                  />
+                  <button type="submit" class="btn small" :disabled="busy[`ch${c.id}`] || (codes[c.id] ?? '').trim().length !== 6">验证</button>
+                  <button type="button" class="btn ghost small" :disabled="busy[`ch${c.id}`] || !setup.email.configured" @click="resendEmail(c)">重新发送</button>
+                  <button type="button" class="btn ghost small" :aria-label="`删除 ${c.summary}`" @click="removeChannel(c)">删除</button>
+                </form>
+                <span v-else class="li-ops">
                   <button type="button" class="btn small" :disabled="busy[`ch${c.id}`] || !c.enabled || !setup.email.configured" @click="testChannel(c)">发送测试</button>
                   <button type="button" class="btn ghost small" :aria-pressed="c.enabled" @click="toggleChannel(c)">{{ c.enabled ? '停用' : '启用' }}</button>
                   <button type="button" class="btn ghost small" :aria-label="`删除 ${c.summary}`" @click="removeChannel(c)">删除</button>
@@ -445,6 +473,9 @@ code { font-family: var(--mono); font-size: 12px; padding: 0 4px; border-radius:
 .li-ops { display: flex; gap: 6px; flex-wrap: wrap; }
 .full { flex-basis: 100%; }
 .inline { display: flex; gap: 8px; }
+.verify { flex-wrap: wrap; }
+.verify .code { width: 7.5em; min-height: 32px; font-family: var(--mono); letter-spacing: 0.15em; }
+.warn { color: var(--warn); }
 .inline .input { min-height: 36px; font-size: 14px; }
 .bind { display: grid; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
 .link { color: var(--accent); text-decoration: underline; }

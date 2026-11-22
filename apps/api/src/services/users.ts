@@ -6,6 +6,8 @@ import { and, count, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
   categories,
+  emailCodes,
+  favoriteFolders,
   favorites,
   invites,
   keywordSubs,
@@ -151,6 +153,11 @@ export class UsersService {
     return (await this.all()).get(key) ?? null;
   }
 
+  /** 按用户名找账号（找回密码用） */
+  findByUsername(name: string) {
+    return this.byUsername(name);
+  }
+
   private async byUsername(name: string): Promise<UserRow | null> {
     const u = name.trim().toLowerCase();
     for (const row of (await this.all()).values()) if (row.username === u) return row;
@@ -275,6 +282,12 @@ export class UsersService {
       .returning({ v: users.sessionVersion });
     this.invalidate();
     return row!.v;
+  }
+
+  /** 找回密码：验证码校验通过后直接设新密码，返回新的 sessionVersion */
+  async resetPassword(key: string, password: string): Promise<number> {
+    validPassword(password);
+    return this.setPassword(key, password);
   }
 
   /** 退出所有设备：旧 cookie 全部失效，返回新的 sessionVersion */
@@ -468,7 +481,7 @@ export class UsersService {
   async adminDelete(actorKey: string, key: string) {
     await this.target(actorKey, key);
     await this.db.transaction(async (tx) => {
-      for (const t of [watchHistory, videoPrefs, subscriptions, keywordSubs, notifications, pushChannels, notifyPrefs, favorites, watchDays]) {
+      for (const t of [watchHistory, videoPrefs, subscriptions, keywordSubs, notifications, emailCodes, pushChannels, notifyPrefs, favorites, favoriteFolders, watchDays]) {
         await tx.delete(t).where(eq(t.userKey, key));
       }
       await tx.delete(users).where(eq(users.key, key));

@@ -57,6 +57,13 @@
       "when": 1795340889003,
       "tag": "0007_m7_library",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795341901238,
+      "tag": "0008_m8_recovery_folders",
+      "breakpoints": true
     }
   ]
 }

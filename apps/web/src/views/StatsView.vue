@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
 import MyTabs from '../components/MyTabs.vue';
+import { WEEKDAYS, dateLong, daysBetween, dur, durText, monthDay, weekdayOf } from '../lib/duration.ts';
 
 const route = useRoute();
 const router = useRouter();
@@ -50,29 +51,15 @@ async function clearAll() {
 
 // ---------------------------------------------------------------- 格式化
 
-/** 时长：不到 1 小时显示分钟，否则显示小时 */
-function dur(sec: number): { n: string; unit: string } {
-  if (sec < 3600) return { n: String(Math.round(sec / 60)), unit: '分钟' };
-  const h = sec / 3600;
-  return { n: h >= 100 ? String(Math.round(h)) : h.toFixed(1), unit: '小时' };
-}
-const durText = (sec: number) => {
-  const d = dur(sec);
-  return `${d.n} ${d.unit}`;
-};
-
-const WD = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-const parse = (d: string) => new Date(`${d}T00:00:00Z`);
-const weekdayOf = (d: string) => (parse(d).getUTCDay() + 6) % 7; // 0 = 周一
-const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
-const dateLong = (d: string) => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日 ${WD[weekdayOf(d)]}`;
+const WD = WEEKDAYS;
+const md = monthDay;
 
 const rangeDays = computed(() => {
   const d = data.value;
   if (!d) return 0;
   if (d.range > 0) return d.range;
   if (!d.since) return 0;
-  return Math.round((parse(d.today).getTime() - parse(d.since).getTime()) / 86400_000) + 1;
+  return daysBetween(d.since, d.today) + 1;
 });
 const hasAny = computed(() => !!data.value?.since);
 const perDay = computed(() => (data.value && rangeDays.value ? data.value.totals.seconds / rangeDays.value : 0));
@@ -163,7 +150,10 @@ const pct = (v: number, max: number) => `${Math.max(v > 0 ? 1.5 : 0, (v / max) *
           {{ r.label }}
         </button>
       </div>
-      <span v-if="data" class="faint small">按 <span class="mono">{{ data.timezone }}</span> 时区计算日期</span>
+      <div class="filter-side">
+        <span v-if="data" class="faint small">按 <span class="mono">{{ data.timezone }}</span> 时区计算日期</span>
+        <RouterLink v-if="hasAny" to="/stats/year" class="btn small">年度回顾</RouterLink>
+      </div>
     </div>
 
     <p v-if="error" class="error-box" role="alert">{{ error }}</p>
@@ -336,6 +326,7 @@ const pct = (v: number, max: number) => `${Math.max(v > 0 ? 1.5 : 0, (v / max) *
 
       <p class="foot faint small">
         统计从 {{ data.since }} 开始。删除观看记录不影响统计。
+        <a :href="api.statsCsvUrl" class="btn ghost small" download>导出 CSV</a>
         <button type="button" class="btn ghost small danger" @click="clearAll">清空统计</button>
       </p>
     </div>
@@ -351,6 +342,7 @@ h2 { margin: 0; font-size: 16px; }
 .blank p { margin: 4px 0; }
 
 .filters { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.filter-side { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text-2); cursor: pointer; font: inherit; font-size: 14px; }
 .chip[aria-pressed='true'] { background: var(--surface-2); color: var(--accent); border-color: transparent; }

@@ -2,7 +2,7 @@ import type { NotificationItem, NotificationList, NotifyKind, NotifyPrefs, PushC
 import { addDays, serverTimeZone, zonedDate, zonedMinutes, zonedTimeToUtc } from '@vodhub/shared';
 import { posterUrl } from '../services/catalog.ts';
 import { randomBytes } from 'node:crypto';
-import { and, asc, count, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import * as webpush from 'web-push';
 import type { FetchLike } from '../collector/applecms.ts';
 import type { Logger } from '../collector/collector.ts';
@@ -25,6 +25,7 @@ import {
 } from './channels.ts';
 import { EMAIL_RE, renderMail, smtpTransport, type MailTransportFactory, type SmtpConfig } from './mail.ts';
 import { fingerprint, Sealer } from './secrets.ts';
+import { CodeCooldownError, EmailCodes } from '../services/codes.ts';
 
 export const DEFAULT_PREFS: NotifyPrefs = {
   mode: 'realtime',
@@ -127,6 +128,8 @@ export class NotifyService {
   /** flush 串行执行，避免同一条消息被推两次 */
   private chain: Promise<unknown> = Promise.resolve();
   private readonly bindCodes = new Map<string, { userKey: string; expires: number }>();
+  /** 邮件验证码（验证邮箱、找回密码） */
+  readonly codes: EmailCodes;
 
   constructor(
     private readonly db: Db,
@@ -137,6 +140,7 @@ export class NotifyService {
     this.fetchImpl = deps.fetch ?? ((url, init) => fetch(url, init));
     this.nowFn = deps.now ?? Date.now;
     this.publicUrl = deps.publicUrl ?? null;
+    this.codes = new EmailCodes(db, deps.secretKey, this.nowFn);
   }
 
   now() {
@@ -420,8 +424,110 @@ export class NotifyService {
       .from(pushChannels)
       .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.kind, 'email')));
     if (mine.length >= MAX_EMAILS && !mine.some((m) => m.fp === fp)) throw new NotifyError(`最多添加 ${MAX_EMAILS} 个邮箱`);
+    // 已经验证过的同一个地址：保持验证状态
+    const [same] = await this.db
+      .select()
+      .from(pushChannels)
+      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.fingerprint, fp)));
+    if (same?.verifiedAt) return this.toChannel(same);
     const config: EmailConfig = { address: a };
-    return this.saveChannel(userKey, 'email', '', config, fp);
+    const ch = await this.saveChannel(userKey, 'email', '', config, fp, false);
+    try {
+      await this.sendVerifyCode(userKey, ch.id, a);
+    } catch (err) {
+      // 渠道先留着（未验证），可以稍后“重新发送”
+      const msg = err instanceof Error ? err.message : String(err);
+      await this.db.update(pushChannels).set({ lastError: msg }).where(eq(pushChannels.id, ch.id));
+      return { ...ch, lastError: msg };
+    }
+    return ch;
+  }
+
+  private async sendVerifyCode(userKey: string, channelId: number, address: string) {
+    const cfg = await this.smtpConfig();
+    if (!cfg) throw new NotifyError('站长还没有配置邮件服务（SMTP）');
+    let code: string;
+    try {
+      code = await this.codes.issue(userKey, 'verify', channelId);
+    } catch (err) {
+      if (err instanceof CodeCooldownError) throw new NotifyError(err.message);
+      throw err;
+    }
+    const mail = renderMail({
+      title: `邮箱验证码：${code}`,
+      body: `你在 VodHub 添加了这个邮箱用于接收追剧提醒和找回密码。\n请在“推送设置”里输入验证码 ${code}，15 分钟内有效。\n如果不是你本人操作，忽略这封邮件即可。`,
+      url: null,
+      footer: '这封邮件由 VodHub 自动发送，请勿回复。',
+    });
+    try {
+      await this.sendMail(cfg, address, `VodHub 邮箱验证码 ${code}`, mail.text, mail.html);
+    } catch (err) {
+      throw new NotifyError(`验证码邮件发送失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private async emailChannel(userKey: string, id: number) {
+    const [c] = await this.db
+      .select()
+      .from(pushChannels)
+      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.id, id), eq(pushChannels.kind, 'email')));
+    if (!c) throw new NotifyError('邮件渠道不存在');
+    return c;
+  }
+
+  /** 重新发送邮箱验证码 */
+  async resendVerify(userKey: string, id: number) {
+    const c = await this.emailChannel(userKey, id);
+    if (c.verifiedAt) return this.toChannel(c);
+    const cfg = this.sealer.open<EmailConfig>(c.configEnc);
+    if (!cfg) throw new NotifyError('渠道配置无法读取，请删除后重新添加');
+    await this.sendVerifyCode(userKey, id, cfg.address);
+    const [row] = await this.db.update(pushChannels).set({ lastError: null }).where(eq(pushChannels.id, id)).returning();
+    return this.toChannel(row!);
+  }
+
+  /** 输入邮箱验证码 */
+  async verifyEmail(userKey: string, id: number, code: string) {
+    const c = await this.emailChannel(userKey, id);
+    if (c.verifiedAt) return this.toChannel(c);
+    if (!(await this.codes.consume(userKey, 'verify', id, code))) throw new NotifyError('验证码不对或已过期');
+    const [row] = await this.db
+      .update(pushChannels)
+      .set({ verifiedAt: new Date(this.now()), lastError: null })
+      .where(eq(pushChannels.id, id))
+      .returning();
+    return this.toChannel(row!);
+  }
+
+  /** 邮件服务是否可用（找回密码依赖它） */
+  async mailConfigured() {
+    return (await this.smtpConfig()) !== null;
+  }
+
+  /** 用户验证过的邮箱地址 */
+  async verifiedEmails(userKey: string): Promise<string[]> {
+    const rows = await this.db
+      .select({ enc: pushChannels.configEnc })
+      .from(pushChannels)
+      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.kind, 'email'), isNotNull(pushChannels.verifiedAt)));
+    return rows.map((r) => this.sealer.open<EmailConfig>(r.enc)?.address).filter((a): a is string => !!a);
+  }
+
+  /** 按验证过的邮箱找用户；多个账号用同一个邮箱时返回 null（要求输入用户名） */
+  async userByEmail(address: string): Promise<string | null> {
+    const rows = await this.db
+      .selectDistinct({ userKey: pushChannels.userKey })
+      .from(pushChannels)
+      .where(and(eq(pushChannels.fingerprint, fingerprint(`email:${address.trim().toLowerCase()}`)), eq(pushChannels.kind, 'email'), isNotNull(pushChannels.verifiedAt)));
+    return rows.length === 1 ? rows[0]!.userKey : null;
+  }
+
+  /** 发系统邮件（验证码等），不走用户的推送规则 */
+  async sendSystemMail(to: string, subject: string, msg: { title: string; body: string }) {
+    const cfg = await this.smtpConfig();
+    if (!cfg) throw new NotifyError('站长还没有配置邮件服务（SMTP）');
+    const mail = renderMail({ ...msg, url: null, footer: '这封邮件由 VodHub 自动发送，请勿回复。' });
+    await this.sendMail(cfg, to, subject, mail.text, mail.html);
   }
 
   /** 推到用户所有启用的渠道，返回成功的渠道名 */
@@ -429,7 +535,7 @@ export class NotifyService {
     const channels = await this.db
       .select()
       .from(pushChannels)
-      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.enabled, true)));
+      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.enabled, true), isNotNull(pushChannels.verifiedAt)));
     if (channels.length === 0) return [];
     const ctx = await this.sendContext();
     const results = await Promise.all(channels.map((c) => this.sendOne(ctx, c, msg)));
@@ -469,6 +575,7 @@ export class NotifyService {
       lastOkAt: c.lastOkAt?.toISOString() ?? null,
       lastError: c.lastError,
       createdAt: c.createdAt.toISOString(),
+      verified: c.verifiedAt != null,
     };
   }
 
@@ -477,8 +584,17 @@ export class NotifyService {
     return rows.map((c) => this.toChannel(c));
   }
 
-  private async saveChannel(userKey: string, kind: PushChannelKind, name: string, config: ChannelConfig, fp: string) {
-    const values = { userKey, kind, name: name || CHANNEL_LABEL[kind], configEnc: this.sealer.seal(config), fingerprint: fp, enabled: true, lastError: null };
+  private async saveChannel(userKey: string, kind: PushChannelKind, name: string, config: ChannelConfig, fp: string, verified = true) {
+    const values = {
+      userKey,
+      kind,
+      name: name || CHANNEL_LABEL[kind],
+      configEnc: this.sealer.seal(config),
+      fingerprint: fp,
+      enabled: true,
+      lastError: null,
+      verifiedAt: verified ? new Date(this.now()) : null,
+    };
     const [row] = await this.db
       .insert(pushChannels)
       .values(values)
@@ -516,6 +632,7 @@ export class NotifyService {
       .from(pushChannels)
       .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.id, id)));
     if (!c) throw new NotifyError('推送渠道不存在');
+    if (!c.verifiedAt) throw new NotifyError('先输入邮件里的验证码，完成验证后才能发送');
     const path = '/following';
     const ok = await this.sendOne(await this.sendContext(), c, {
       title: 'VodHub 测试消息',

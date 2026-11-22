@@ -4,6 +4,7 @@ import Hls, { ErrorDetails, ErrorTypes, Events } from 'hls.js';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { api, type HistoryInput } from '../api.ts';
+import { measure, speedText, type SpeedResult } from '../lib/speedtest.ts';
 
 /** 首帧超时：超过这个时间还没加载出画面，就换下一条线路 */
 const FIRST_FRAME_TIMEOUT_MS = 15_000;
@@ -71,6 +72,10 @@ const adInfo = ref<AdInfo | null>(null);
 const rawFallback = ref(new Set<number>());
 const toast = ref('');
 const skipBusy = ref(false);
+/** 线路测速结果（按 lineId）；'pending' 表示正在测 */
+const speed = ref<Record<number, SpeedResult | 'pending'>>({});
+const speedBusy = ref(false);
+let speedCtl: AbortController | null = null;
 
 let firstFrameTimer: ReturnType<typeof setTimeout> | undefined;
 let saveTimer: ReturnType<typeof setInterval> | undefined;
@@ -96,6 +101,48 @@ const episodeLine = computed(() => {
   return d.lines.find((l) => l.id === current.value?.lineId) ?? d.lines.reduce((a, b) => (b.episodes.length > a.episodes.length ? b : a), d.lines[0]!);
 });
 const skip = computed(() => info.value?.skip ?? { introSec: null, outroSec: null });
+/** 测速最快的线路 */
+const fastest = computed(() => {
+  let best: { lineId: number; bps: number } | null = null;
+  for (const c of info.value?.candidates ?? []) {
+    const r = speed.value[c.lineId];
+    if (r && r !== 'pending' && r.ok && (!best || r.bytesPerSec > best.bps)) best = { lineId: c.lineId, bps: r.bytesPerSec };
+  }
+  return best?.lineId ?? null;
+});
+function speedLabel(r: SpeedResult | 'pending') {
+  if (r === 'pending') return '测速中…';
+  return r.ok ? `${speedText(r.bytesPerSec)} · ${r.latencyMs} ms` : (r.error ?? '失败');
+}
+
+function cancelSpeed() {
+  speedCtl?.abort();
+  speedCtl = null;
+  speedBusy.value = false;
+}
+
+/** 依次测每条线路（并发会互相抢带宽，测不准）；用的是播放器实际会请求的地址 */
+async function speedTest() {
+  const list = info.value?.candidates ?? [];
+  if (!list.length) return;
+  cancelSpeed();
+  const ctl = new AbortController();
+  speedCtl = ctl;
+  speedBusy.value = true;
+  speed.value = {};
+  for (const [i, c] of list.entries()) {
+    speed.value = { ...speed.value, [c.lineId]: 'pending' };
+    const r = await measure(usesProxy(i) ? c.url : c.rawUrl, ctl.signal);
+    if (ctl.signal.aborted) return;
+    speed.value = { ...speed.value, [c.lineId]: r };
+  }
+  speedBusy.value = false;
+  speedCtl = null;
+  const best = list.find((c) => c.lineId === fastest.value);
+  if (!best) showToast('所有线路都测不通');
+  else if (best.lineId === current.value?.lineId) showToast('当前线路就是最快的');
+  else showToast(`最快：${candName(best)}，点它就能切换`);
+}
 
 watch(prefs, (p) => localStorage.setItem(PREFS_KEY, JSON.stringify(p)));
 
@@ -263,6 +310,8 @@ function start(i: number, startAt: number) {
 async function load() {
   const seq = ++loadSeq;
   teardown();
+  cancelSpeed();
+  speed.value = {};
   error.value = '';
   failures.value = [];
   switchedNotice.value = '';
@@ -401,6 +450,7 @@ onBeforeUnmount(() => {
   clearTimeout(toastTimer);
   window.removeEventListener('pagehide', saveOnUnload);
   teardown();
+  cancelSpeed();
   document.title = 'VodHub';
 });
 </script>
@@ -464,7 +514,20 @@ onBeforeUnmount(() => {
               {{ candName(c) }}
               <span class="sr-only">（{{ candTitle(c) }}）</span>
               <span v-if="c.demoted" class="weak-tag" aria-hidden="true">不稳定</span>
+              <span v-if="speed[c.lineId]" class="spd mono" :class="{ bad: speed[c.lineId] !== 'pending' && !(speed[c.lineId] as SpeedResult).ok }">
+                {{ speedLabel(speed[c.lineId]!) }}
+              </span>
+              <span v-if="fastest === c.lineId && !speedBusy" class="fast-tag">最快</span>
             </button>
+            <button
+              type="button"
+              class="btn ghost small speed-btn"
+              :title="'依次下载每条线路的一小段视频，比较速度（会占用一些流量）'"
+              @click="speedBusy ? cancelSpeed() : speedTest()"
+            >
+              {{ speedBusy ? '停止测速' : '测速' }}
+            </button>
+            <span class="sr-only" role="status">{{ speedBusy ? '正在测速' : fastest !== null ? '测速完成' : '' }}</span>
           </div>
 
           <section v-if="info" class="tools card" aria-label="播放设置">
@@ -553,6 +616,10 @@ onBeforeUnmount(() => {
 .hdot.degraded { background: var(--warn); }
 .hdot.down { background: var(--bad); }
 .weak-tag { font-size: 11px; color: var(--warn); }
+.spd { font-size: 11px; color: var(--text-2); }
+.spd.bad { color: var(--bad); }
+.fast-tag { padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 600; }
+.speed-btn { margin-left: 4px; }
 .tools { margin-top: 14px; padding: 12px 14px; display: grid; gap: 10px; }
 .toggles { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .switch { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; cursor: pointer; }

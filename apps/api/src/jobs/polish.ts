@@ -2,6 +2,7 @@ import type { TmdbService } from '../meta/tmdb.ts';
 import type { NotifyService } from '../notify/service.ts';
 import type { BackupService } from '../services/backups.ts';
 import type { MergeService } from '../services/merges.ts';
+import type { OffsiteService } from '../services/offsite.ts';
 import type { TaskRunner } from './runner.ts';
 
 export interface PolishTaskDeps {
@@ -9,6 +10,8 @@ export interface PolishTaskDeps {
   merges: MergeService;
   /** 没有配置备份时为 null（不注册备份任务） */
   backups: BackupService | null;
+  /** 异地备份（只在有本地备份时注册） */
+  offsite?: OffsiteService | null;
 }
 
 /** M5 的后台任务：TMDB 补全（30 分钟）、待合并扫描（每小时）、每日备份（每小时检查是否到点） */
@@ -46,6 +49,21 @@ export function registerPolishTasks(runner: TaskRunner, d: PolishTaskDeps) {
         if (!(await backups.due())) return `今天已备份或未到 ${backups.opts.hour} 点`;
         const f = await backups.run();
         return `已备份 ${f.name}（${(f.size / 1024 / 1024).toFixed(1)} MB）`;
+      },
+    });
+  }
+
+  const offsite = d.offsite;
+  if (backups && offsite) {
+    // 每 30 分钟看一次：有新的本地备份还没传就传；失败会抛错，触发系统告警
+    runner.register({
+      name: 'offsite',
+      label: '异地备份',
+      intervalMin: 30,
+      firstDelayMs: 8 * 60_000,
+      async run() {
+        if (!(await offsite.enabled())) return '未配置异地备份，跳过';
+        return offsite.upload();
       },
     });
   }

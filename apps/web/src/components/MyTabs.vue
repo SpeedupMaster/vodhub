@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router';
 /** “我的”各页面顶部的标签导航 */
 defineProps<{ followCount?: number | null }>();
 const route = useRoute();
+const active = (to: string) => route.path === to || route.path.startsWith(`${to}/`);
 
 const TABS = [
   { to: '/following', label: '追剧' },
@@ -22,8 +23,8 @@ const TABS = [
       :key="t.to"
       :to="t.to"
       class="tab"
-      :class="{ on: route.path === t.to }"
-      :aria-current="route.path === t.to ? 'page' : undefined"
+      :class="{ on: active(t.to) }"
+      :aria-current="active(t.to) ? 'page' : undefined"
     >
       {{ t.label }}
       <span v-if="t.to === '/following' && followCount != null" class="mono">{{ followCount }}</span>

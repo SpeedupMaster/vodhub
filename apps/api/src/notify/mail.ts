@@ -46,8 +46,9 @@ export function maskEmail(address: string) {
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** 通知邮件正文：纯文本 + 简单 HTML */
-export function renderMail(msg: { title: string; body: string; url: string | null }) {
-  const text = [msg.body, msg.url ? `打开：${msg.url}` : '', '—— VodHub 追剧提醒（可在“推送设置”里关闭邮件提醒）']
+export function renderMail(msg: { title: string; body: string; url: string | null; footer?: string }) {
+  const footer = msg.footer ?? '可在 VodHub 的“推送设置”里停用或删除邮件提醒。';
+  const text = [msg.body, msg.url ? `打开：${msg.url}` : '', `—— ${footer}`]
     .filter(Boolean)
     .join('\n\n');
   const lines = msg.body
@@ -60,7 +61,7 @@ export function renderMail(msg: { title: string; body: string; url: string | nul
 <h1 style="font-size:19px;line-height:1.4;margin:8px 0 12px">${escapeHtml(msg.title)}</h1>
 ${lines ? `<p style="font-size:15px;line-height:1.7;margin:0 0 18px;color:#3a3733">${lines}</p>` : ''}
 ${msg.url ? `<a href="${escapeHtml(msg.url)}" style="display:inline-block;padding:10px 18px;border-radius:6px;background:#1c1a17;color:#fff;text-decoration:none;font-size:14px">去看看</a>` : ''}
-<p style="font-size:12px;color:#8b8680;margin:22px 0 0">可在 VodHub 的“推送设置”里停用或删除邮件提醒。</p>
+<p style="font-size:12px;color:#8b8680;margin:22px 0 0">${escapeHtml(footer)}</p>
 </div></body></html>`;
   return { text, html };
 }

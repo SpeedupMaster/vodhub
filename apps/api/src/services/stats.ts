@@ -1,6 +1,6 @@
-import type { StatsRange, WatchStats } from '@vodhub/shared';
+import type { StatsRange, WatchStats, WatchStatsTop, YearReview } from '@vodhub/shared';
 import { addDays, isoWeekday, serverTimeZone, zonedDate } from '@vodhub/shared';
-import { and, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { categories, videos, watchDays } from '../db/schema.ts';
 import { cardColumns, toCard, type CardRow } from './catalog.ts';
@@ -130,9 +130,7 @@ export class StatsService {
       .sort((a, b) => b[1].seconds - a[1].seconds)
       .slice(0, TOP_N)
       .map(([id]) => id);
-    const cards = topIds.length
-      ? new Map(((await this.db.select(cardColumns).from(videos).where(inArray(videos.id, topIds))) as CardRow[]).map((c) => [c.id, toCard(c)]))
-      : new Map();
+    const cards = await this.cards(topIds);
     const top = topIds
       .filter((id) => cards.has(id))
       .map((id) => {
@@ -171,6 +169,161 @@ export class StatsService {
       weekdays: weekdays.map(Math.round),
     };
   }
+
+  /** 影片卡片（按 id 批量查） */
+  private async cards(ids: number[]) {
+    if (!ids.length) return new Map<number, ReturnType<typeof toCard>>();
+    const rows = (await this.db.select(cardColumns).from(videos).where(inArray(videos.id, ids))) as CardRow[];
+    return new Map(rows.map((c) => [c.id, toCard(c)]));
+  }
+
+  /** 年度回顾；year 不传时取今年（今年没有记录就取最近有记录的一年） */
+  async year(userKey: string, year?: number): Promise<YearReview> {
+    const tz = await this.tzOf(userKey);
+    const thisYear = Number(zonedDate(this.now(), tz).slice(0, 4));
+    const years = (
+      await this.db
+        .selectDistinct({ y: sql<number>`extract(year from ${watchDays.day})::int` })
+        .from(watchDays)
+        .where(eq(watchDays.userKey, userKey))
+    )
+      .map((r) => Number(r.y))
+      .sort((a, b) => b - a);
+    const y = year ?? (years.includes(thisYear) ? thisYear : (years[0] ?? thisYear));
+    const from = `${y}-01-01`;
+    const to = `${y}-12-31`;
+
+    const rows = await this.db
+      .select({
+        day: watchDays.day,
+        videoId: watchDays.videoId,
+        seconds: watchDays.seconds,
+        episodes: watchDays.episodes,
+        completed: watchDays.completed,
+        catSlug: categories.slug,
+        catName: categories.name,
+      })
+      .from(watchDays)
+      .innerJoin(videos, eq(videos.id, watchDays.videoId))
+      .leftJoin(categories, eq(categories.id, videos.categoryId))
+      .where(and(eq(watchDays.userKey, userKey), gte(watchDays.day, from), lte(watchDays.day, to)))
+      .orderBy(asc(watchDays.day), asc(watchDays.updatedAt));
+
+    const byVideo = new Map<number, { seconds: number; eps: Set<string>; lastDay: string }>();
+    const byCat = new Map<string, { slug: string | null; name: string; seconds: number }>();
+    const byDay = new Map<string, number>();
+    const monthly = Array.from({ length: 12 }, () => 0);
+    let seconds = 0;
+    let completed = 0;
+    for (const r of rows) {
+      seconds += r.seconds;
+      completed += r.completed;
+      monthly[Number(r.day.slice(5, 7)) - 1]! += r.seconds;
+      byDay.set(r.day, (byDay.get(r.day) ?? 0) + r.seconds);
+      const v = byVideo.get(r.videoId) ?? { seconds: 0, eps: new Set<string>(), lastDay: r.day };
+      v.seconds += r.seconds;
+      for (const e of r.episodes) v.eps.add(e);
+      if (r.day > v.lastDay) v.lastDay = r.day;
+      byVideo.set(r.videoId, v);
+      const ck = r.catSlug ?? '';
+      const c = byCat.get(ck) ?? { slug: r.catSlug, name: r.catName ?? '未分类', seconds: 0 };
+      c.seconds += r.seconds;
+      byCat.set(ck, c);
+    }
+
+    // 以前看过的剧：这一年之前就有记录
+    const ids = [...byVideo.keys()];
+    const before = ids.length
+      ? new Set(
+          (
+            await this.db
+              .selectDistinct({ id: watchDays.videoId })
+              .from(watchDays)
+              .where(and(eq(watchDays.userKey, userKey), lt(watchDays.day, from), inArray(watchDays.videoId, ids)))
+          ).map((r) => r.id),
+        )
+      : new Set<number>();
+
+    const topIds = [...byVideo.entries()]
+      .sort((a, b) => b[1].seconds - a[1].seconds)
+      .slice(0, 5)
+      .map(([id]) => id);
+    const firstId = rows[0]?.videoId;
+    const cards = await this.cards(firstId != null ? [...new Set([...topIds, firstId])] : topIds);
+    const top: WatchStatsTop[] = topIds
+      .filter((id) => cards.has(id))
+      .map((id) => {
+        const v = byVideo.get(id)!;
+        return { video: cards.get(id)!, seconds: Math.round(v.seconds), episodes: v.eps.size, lastDay: v.lastDay };
+      });
+
+    let busiestDay: YearReview['busiestDay'] = null;
+    for (const [date, sec] of byDay) if (!busiestDay || sec > busiestDay.seconds) busiestDay = { date, seconds: sec };
+    const maxMonth = Math.max(...monthly);
+    const active = [...byDay.entries()].filter(([, sec]) => sec >= ACTIVE_SEC).map(([d]) => d);
+
+    return {
+      year: y,
+      years,
+      timezone: tz,
+      totals: {
+        seconds: Math.round(seconds),
+        videos: byVideo.size,
+        episodes: [...byVideo.values()].reduce((n, v) => n + v.eps.size, 0),
+        completed,
+        activeDays: active.length,
+      },
+      longestStreak: streaks(active, to).longest,
+      monthly: monthly.map(Math.round),
+      busiestDay: busiestDay ? { date: busiestDay.date, seconds: Math.round(busiestDay.seconds) } : null,
+      busiestMonth: maxMonth > 0 ? monthly.indexOf(maxMonth) + 1 : null,
+      top,
+      categories: [...byCat.values()].map((c) => ({ ...c, seconds: Math.round(c.seconds) })).sort((a, b) => b.seconds - a.seconds),
+      firstWatch: firstId != null && cards.has(firstId) ? { date: rows[0]!.day, video: cards.get(firstId)! } : null,
+      newShows: ids.filter((id) => !before.has(id)).length,
+    };
+  }
+
+  /** 导出全部观看统计（CSV，带 BOM 方便 Excel 打开） */
+  async exportCsv(userKey: string): Promise<string> {
+    const rows = await this.db
+      .select({
+        day: watchDays.day,
+        videoId: watchDays.videoId,
+        title: videos.title,
+        cat: categories.name,
+        seconds: watchDays.seconds,
+        episodes: watchDays.episodes,
+        completed: watchDays.completed,
+      })
+      .from(watchDays)
+      .innerJoin(videos, eq(videos.id, watchDays.videoId))
+      .leftJoin(categories, eq(categories.id, videos.categoryId))
+      .where(eq(watchDays.userKey, userKey))
+      .orderBy(asc(watchDays.day), asc(videos.title));
+    const lines = [['日期', '影片ID', '片名', '分类', '观看分钟', '观看秒数', '看过的集', '看完集数']];
+    for (const r of rows) {
+      lines.push([
+        r.day,
+        String(r.videoId),
+        r.title,
+        r.cat ?? '未分类',
+        (r.seconds / 60).toFixed(1),
+        String(Math.round(r.seconds)),
+        r.episodes.join(' '),
+        String(r.completed),
+      ]);
+    }
+    return BOM + lines.map((l) => l.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  }
+}
+
+const BOM = String.fromCharCode(0xfeff);
+
+/** CSV 单元格：含逗号、引号、换行时加引号；以 = + - @ 开头的文本前加单引号，防止表格软件当公式执行 */
+export function csvCell(v: string): string {
+  const safe = /^[=+\-@\t\r]/.test(v) && !/^-?\d+(\.\d+)?$/.test(v) ? `'${v}` : v;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 /** 连续观看天数：今天还没看时，从昨天往前数也算“当前连续” */

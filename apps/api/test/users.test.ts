@@ -251,7 +251,24 @@ describe('多用户', () => {
     expect((await call('POST', '/api/push/email', { cookie: ownerCookie, body: { address: 'not mail' } })).status).toBe(400);
     const ch = await call('POST', '/api/push/email', { cookie: ownerCookie, body: { address: 'owner@example.com' } });
     expect(ch.status).toBe(201);
-    expect(ch.body).toMatchObject({ kind: 'email', summary: 'o***@example.com' });
+    expect(ch.body).toMatchObject({ kind: 'email', summary: 'o***@example.com', verified: false });
+    // 添加后先发验证码，验证前不能发测试、也不推送
+    const mail = sent.at(-1)!;
+    expect(mail.to).toBe('owner@example.com');
+    const code = /(\d{6})/.exec(mail.subject)![1]!;
+    expect(mail.text).toContain(code);
+    expect((await call('POST', `/api/push/channels/${ch.body.id}/test`, { cookie: ownerCookie, body: {} })).status).toBe(400);
+    expect((await call('POST', `/api/push/channels/${ch.body.id}/resend`, { cookie: ownerCookie, body: {} })).status).toBe(400); // 1 分钟内不能重发
+    const wrong = code === '000000' ? '111111' : '000000';
+    expect((await call('POST', `/api/push/channels/${ch.body.id}/verify`, { cookie: ownerCookie, body: { code: wrong } })).status).toBe(400);
+    const ok = await call('POST', `/api/push/channels/${ch.body.id}/verify`, { cookie: ownerCookie, body: { code } });
+    expect(ok.body).toMatchObject({ id: ch.body.id, verified: true });
+    // 别人的渠道不能验证
+    expect((await call('POST', `/api/push/channels/${ch.body.id}/verify`, { body: { code } })).status).toBe(401);
+    // 同一个已验证邮箱再添加一次，直接返回已有渠道
+    const again = await call('POST', '/api/push/email', { cookie: ownerCookie, body: { address: 'Owner@Example.com' } });
+    expect(again.body).toMatchObject({ id: ch.body.id, verified: true });
+
     const test = await call('POST', `/api/push/channels/${ch.body.id}/test`, { cookie: ownerCookie, body: {} });
     expect(test.body).toEqual({ ok: true, error: null });
     expect(sent.at(-1)!.to).toBe('owner@example.com');
@@ -269,6 +286,55 @@ describe('多用户', () => {
     const erin = (await call('POST', '/api/auth/register', { body: { code: memberInv, username: 'erin', password: 'erin-pass-12' } })).cookie!;
     expect((await call('PUT', '/api/admin/smtp', { cookie: erin, body: {} })).status).toBe(403);
     expect((await call('GET', '/api/push/setup', { cookie: erin })).body.email.configured).toBe(true);
+  });
+
+  it('找回密码：验证码发到验证过的邮箱，重置后其他设备退出', async () => {
+    let ip = 0;
+    /** 每次换一个 IP，避免撞上登录失败限流 */
+    const anon = async (url: string, payload: object, remoteAddress = `10.0.0.${++ip}`) => {
+      const res = await app.inject({ method: 'POST', url, payload, remoteAddress });
+      return { status: res.statusCode, body: res.json(), cookie: res.cookies.find((c) => c.name === 'vh_session')?.value };
+    };
+    expect((await call('GET', '/api/auth/me')).body.recovery).toBe(true);
+
+    // 不存在的账号、没验证邮箱的账号：同样返回 ok，但不发邮件
+    const before = sent.length;
+    expect((await anon('/api/auth/forgot', { login: 'nobody' })).body).toEqual({ ok: true });
+    expect((await anon('/api/auth/forgot', { login: 'erin' })).body).toEqual({ ok: true });
+    expect((await anon('/api/auth/forgot', { login: 'someone@example.com' })).body).toEqual({ ok: true });
+    expect(sent.length).toBe(before);
+
+    // 用邮箱找回
+    expect((await anon('/api/auth/forgot', { login: 'OWNER@example.com' })).body).toEqual({ ok: true });
+    expect(sent.length).toBe(before + 1);
+    const mail = sent.at(-1)!;
+    expect(mail.to).toBe('owner@example.com');
+    expect(mail.text).toContain('owner');
+    const code = /(\d{6})/.exec(mail.subject)![1]!;
+    // 1 分钟内再申请不重复发
+    await anon('/api/auth/forgot', { login: 'owner' });
+    expect(sent.length).toBe(before + 1);
+
+    const wrong = code === '000000' ? '111111' : '000000';
+    const bad = await anon('/api/auth/reset', { login: 'owner', code: wrong, password: 'brand-new-pass' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toMatch('验证码');
+    expect((await anon('/api/auth/reset', { login: 'owner', code, password: 'short' })).status).toBe(400);
+    // 验证码属于站长，拿去重置别人的账号不行
+    expect((await anon('/api/auth/reset', { login: 'erin', code, password: 'brand-new-pass' })).status).toBe(400);
+
+    const done = await anon('/api/auth/reset', { login: 'owner', code, password: 'brand-new-pass' });
+    expect(done.status).toBe(200);
+    expect(done.cookie).toBeTruthy();
+    expect((await call('GET', '/api/home', { cookie: ownerCookie })).status).toBe(401); // 旧 cookie 失效
+    expect((await call('GET', '/api/auth/me', { cookie: done.cookie })).body.user.key).toBe('owner');
+    expect((await anon('/api/auth/reset', { login: 'owner', code, password: 'another-pass-1' })).status).toBe(400); // 用过就失效
+    expect((await anon('/api/auth/login', { username: 'owner', password: 'brand-new-pass' })).status).toBe(200);
+    ownerCookie = done.cookie!;
+
+    // 每次申请都计入 IP 限流
+    for (let i = 0; i < 5; i++) await anon('/api/auth/forgot', { login: 'nobody' }, '10.9.9.9');
+    expect((await anon('/api/auth/forgot', { login: 'nobody' }, '10.9.9.9')).status).toBe(429);
   });
 });
 
