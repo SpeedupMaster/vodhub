@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import type { HomeData, RecommendItem } from '@vodhub/shared';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { api } from '../api.ts';
 import PosterCard from '../components/PosterCard.vue';
+import { fitRows } from '../lib/gridRows.ts';
 
 const data = ref<HomeData | null>(null);
 const error = ref('');
 /** 为你推荐（M10）：单独加载，算得慢也不耽误首页 */
 const picks = ref<RecommendItem[]>([]);
+const pickRows = computed(() => fitRows(picks.value));
 
 onMounted(async () => {
   void api
@@ -48,7 +50,7 @@ onMounted(async () => {
           <h2>继续观看</h2>
           <RouterLink to="/history" class="faint">全部记录</RouterLink>
         </div>
-        <div class="grid-posters">
+        <div class="grid-posters one-row">
           <PosterCard
             v-for="h in data.continueWatching"
             :key="h.videoId"
@@ -65,8 +67,8 @@ onMounted(async () => {
           <h2 id="h-picks">为你推荐</h2>
           <span class="faint small">根据你看过、在追和收藏的剧</span>
         </div>
-        <div class="grid-posters">
-          <PosterCard v-for="p in picks" :key="p.video.id" :video="p.video" :sub="p.reason" />
+        <div class="grid-posters" :class="{ 'one-row': pickRows.oneRow }">
+          <PosterCard v-for="p in pickRows.items" :key="p.video.id" :video="p.video" :sub="p.reason" />
         </div>
       </section>
 

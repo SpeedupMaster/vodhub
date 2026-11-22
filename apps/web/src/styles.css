@@ -39,8 +39,15 @@ img { display: block; }
 .section-head h2 { margin: 0; font-family: var(--serif); font-size: 22px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.grid-posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 22px 16px; }
-@media (max-width: 640px) { .grid-posters { grid-template-columns: repeat(3, 1fr); gap: 14px 10px; } }
+/*
+ * 海报网格用固定列数 6 / 4 / 3：首页每块、推荐、相似都是 12 部，搜索每页 24、分类每页 36，
+ * 都能被这几个数整除，最后一行总是满的。自动列数（auto-fill）在常见宽度下是 7 列，会留半行空白。
+ */
+.grid-posters { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 22px 16px; }
+@media (max-width: 960px) { .grid-posters { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .grid-posters { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; } }
+/* 只占一行的块（继续观看；不足 12 部的推荐、相似，见 lib/gridRows.ts）：4 列时只显示前 4 部 */
+@media (min-width: 601px) and (max-width: 960px) { .grid-posters.one-row > :nth-child(n + 5) { display: none; } }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;

@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router';
 import { api } from '../api.ts';
 import EpisodeGrid from '../components/EpisodeGrid.vue';
 import PosterCard from '../components/PosterCard.vue';
+import { fitRows } from '../lib/gridRows.ts';
 
 const route = useRoute();
 const detail = ref<VideoDetail | null>(null);
@@ -91,6 +92,7 @@ watch(
 );
 
 const line = computed(() => detail.value?.lines[lineIdx.value]);
+const similarRows = computed(() => fitRows(similar.value));
 const plainDesc = computed(() => {
   const raw = detail.value?.video.description ?? '';
   return new DOMParser().parseFromString(raw, 'text/html').body.textContent?.trim() ?? '';
@@ -233,8 +235,8 @@ const playTo = computed(() => {
           <h2 id="h-similar">相似影片</h2>
           <span class="faint small">类型、主创或系列相近</span>
         </div>
-        <div class="grid-posters">
-          <PosterCard v-for="v in similar" :key="v.id" :video="v" />
+        <div class="grid-posters" :class="{ 'one-row': similarRows.oneRow }">
+          <PosterCard v-for="v in similarRows.items" :key="v.id" :video="v" />
         </div>
       </section>
     </template>

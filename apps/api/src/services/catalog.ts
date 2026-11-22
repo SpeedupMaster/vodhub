@@ -402,7 +402,8 @@ export class CatalogService {
     const hidden = new Set(await this.people.hiddenCategories(userKey));
     const cats = (await this.categories()).filter((c) => !hidden.has(c.slug));
     const [continueWatching, followUpdates, ...latest] = await Promise.all([
-      this.history(userKey, 8),
+      // 6 部：宽屏一行（6 列）、手机两行（3 列）；4 列时前端只显示 4 部
+      this.history(userKey, 6),
       this.follows.homeUpdates(userKey),
       ...cats.map((c) => this.list({ category: c.slug, page: 1, pageSize: 12 }).then((p) => ({ category: c, items: p.items }))),
     ]);
