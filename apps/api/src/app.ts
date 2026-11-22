@@ -13,7 +13,7 @@ import type { Db } from './db/client.ts';
 import { FollowError, FollowService } from './follow/service.ts';
 import { HealthService } from './health/service.ts';
 import { HlsProxy, ProxyError } from './hls/proxy.ts';
-import { AdminService } from './services/admin.ts';
+import { AdminService, PurgeError } from './services/admin.ts';
 import { registerDefaultTasks, registerFollowTasks, TaskBusyError, TaskRunner } from './jobs/runner.ts';
 import { DEV_SECRET_KEY } from './config.ts';
 import { wireBreakerAlerts } from './notify/alerts.ts';
@@ -260,7 +260,8 @@ export async function buildApp(deps: AppDeps) {
       err instanceof FingerprintError ||
       err instanceof BackupError ||
       err instanceof OffsiteError ||
-      err instanceof FavoriteError
+      err instanceof FavoriteError ||
+      err instanceof PurgeError
     )
       return reply.code(400).send({ error: err.message });
     if (err instanceof UserError) return reply.code(err.status).send({ error: err.message });
@@ -617,6 +618,13 @@ export async function buildApp(deps: AppDeps) {
     const items = z.array(z.object({ remoteTypeId: z.number().int(), categoryId: z.number().int().positive().nullable() })).max(500).parse(req.body);
     await admin.setSourceCategories(sourceId, items);
     return { ok: true };
+  });
+
+  // 改成“不采集”后，把这些分类下已经采到的条目一并移除
+  app.post('/api/admin/sources/:id/categories/purge', async (req) => {
+    const { id: sourceId } = z.object({ id }).parse(req.params);
+    const { remoteTypeIds } = z.object({ remoteTypeIds: z.array(z.number().int()).min(1).max(500) }).parse(req.body);
+    return admin.purgeCategories(sourceId, remoteTypeIds);
   });
 
   app.post('/api/admin/sources/:id/collect', async (req, reply) => {

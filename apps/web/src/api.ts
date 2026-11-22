@@ -1,4 +1,5 @@
 import type {
+  CategoryPurgeResult,
   SpeedBook,
   SpeedSync,
   OffsiteInfo,
@@ -256,6 +257,8 @@ export const api = {
     refreshCategories: (id: number) => request<{ count: number }>('POST', `/api/admin/sources/${id}/categories/refresh`),
     saveCategories: (id: number, items: { remoteTypeId: number; categoryId: number | null }[]) =>
       request<{ ok: true }>('PUT', `/api/admin/sources/${id}/categories`, items),
+    purgeCategories: (id: number, remoteTypeIds: number[]) =>
+      request<CategoryPurgeResult>('POST', `/api/admin/sources/${id}/categories/purge`, { remoteTypeIds }),
     collect: (id: number, mode: 'full' | 'incremental', hours?: number) =>
       request<{ runId: number }>('POST', `/api/admin/sources/${id}/collect`, { mode, hours }),
     sourceHealth: (id: number) => request<SourceHealthDetail>('GET', `/api/admin/sources/${id}/health`),

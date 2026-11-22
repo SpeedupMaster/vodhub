@@ -149,6 +149,18 @@ export interface SourceCategory {
   remoteName: string;
   remoteParentId: number | null;
   categoryId: number | null;
+  /** 这个源在这个分类下已经采集到的条目数（改成不采集后可以一并移除） */
+  collected: number;
+}
+
+/** 移除不采集分类下已采集的条目 */
+export interface CategoryPurgeResult {
+  /** 删掉的源条目（连同它的线路和剧集） */
+  entries: number;
+  /** 只来自这些条目、没有其他来源而整部删除的影片 */
+  videosDeleted: number;
+  /** 其他源也有、只去掉了这个源线路的影片 */
+  videosKept: number;
 }
 
 export interface CollectRun {

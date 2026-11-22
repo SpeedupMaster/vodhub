@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { openDb, type DbHandle } from '../src/db/client.ts';
-import { lineSpeeds } from '../src/db/schema.ts';
+import { categories, episodes, lineSpeeds, playLines, sourceCategories, sources, videos, videoSources, watchHistory } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
 
 const MB = 1024 * 1024;
@@ -106,5 +106,75 @@ describe('线路测速记录同步', () => {
     expect((await call('DELETE', `/api/admin/users/${key}`, { cookie: owner })).status).toBe(200);
     expect(await handle.db.select().from(lineSpeeds).where(eq(lineSpeeds.userKey, key))).toHaveLength(0);
     expect(await handle.db.select().from(lineSpeeds)).toHaveLength(1);
+  });
+});
+
+describe('不采集分类：移除已采集的条目', () => {
+  let a = 0;
+  let b = 0;
+  let owner = '';
+  const vid: Record<string, number> = {};
+
+  beforeAll(async () => {
+    const [tv] = await handle.db.select().from(categories).where(eq(categories.slug, 'tv'));
+    a = (await handle.db.insert(sources).values({ name: '源甲', apiUrl: 'http://a.invalid/api' }).returning({ id: sources.id }))[0]!.id;
+    b = (await handle.db.insert(sources).values({ name: '源乙', apiUrl: 'http://b.invalid/api' }).returning({ id: sources.id }))[0]!.id;
+    await handle.db.insert(sourceCategories).values([
+      { sourceId: a, remoteTypeId: 42, remoteName: 'AI漫剧', categoryId: null },
+      { sourceId: a, remoteTypeId: 26, remoteName: '国产剧', categoryId: tv!.id },
+    ]);
+    const add = async (key: string, entries: [number, number | null][]) => {
+      const [v] = await handle.db
+        .insert(videos)
+        .values({ title: key, titleNorm: key, categoryId: tv!.id })
+        .returning({ id: videos.id });
+      vid[key] = v!.id;
+      for (const [sourceId, remoteTypeId] of entries) {
+        const [vs] = await handle.db
+          .insert(videoSources)
+          .values({ videoId: v!.id, sourceId, remoteVodId: `${key}-${sourceId}`, remoteTitle: key, remoteTypeId })
+          .returning({ id: videoSources.id });
+        const [line] = await handle.db.insert(playLines).values({ videoSourceId: vs!.id, name: 'm3u8' }).returning({ id: playLines.id });
+        await handle.db.insert(episodes).values({ lineId: line!.id, sort: 0, label: '第1集', url: `http://x.invalid/${key}.m3u8` });
+      }
+    };
+    await add('只有甲的漫剧', [[a, 42]]);
+    await add('甲乙都有', [[a, 42], [b, 26]]);
+    await add('甲的国产剧', [[a, 26]]);
+    await handle.db.insert(watchHistory).values({ userKey: 'owner', videoId: vid['只有甲的漫剧']!, epKey: 'n1', epLabel: '第1集', positionSec: 10, durationSec: 100 });
+    owner = (await call('POST', '/api/auth/login', { body: { password: 'owner-pass-1' } })).cookie!;
+  });
+
+  it('分类列表带已采集条数', async () => {
+    const list = (await call('GET', `/api/admin/sources/${a}/categories`, { cookie: owner })).body;
+    const byType = Object.fromEntries(list.map((c: { remoteTypeId: number; collected: number }) => [c.remoteTypeId, c.collected]));
+    expect(byType).toEqual({ 26: 1, 42: 2 });
+  });
+
+  it('还绑定着分类的、不存在的分类不能移除', async () => {
+    const bound = await call('POST', `/api/admin/sources/${a}/categories/purge`, { cookie: owner, body: { remoteTypeIds: [26] } });
+    expect(bound.status).toBe(400);
+    expect(bound.body.error).toContain('不采集');
+    expect((await call('POST', `/api/admin/sources/${a}/categories/purge`, { cookie: owner, body: { remoteTypeIds: [99] } })).status).toBe(400);
+    expect((await call('POST', `/api/admin/sources/${a}/categories/purge`, { cookie: owner, body: { remoteTypeIds: [] } })).status).toBe(400);
+  });
+
+  it('只来自这个分类的影片整部删除，其他源也有的只去掉这个源', async () => {
+    const r = await call('POST', `/api/admin/sources/${a}/categories/purge`, { cookie: owner, body: { remoteTypeIds: [42] } });
+    expect(r.body).toEqual({ entries: 2, videosDeleted: 1, videosKept: 1 });
+
+    const left = await handle.db.select({ id: videos.id }).from(videos);
+    const ids = new Set(left.map((v) => v.id));
+    expect(ids.has(vid['只有甲的漫剧']!)).toBe(false);
+    expect(ids.has(vid['甲乙都有']!)).toBe(true);
+    expect(ids.has(vid['甲的国产剧']!)).toBe(true);
+    // 留下的影片只剩源乙的条目；观看记录、线路、剧集随外键删除
+    const kept = await handle.db.select().from(videoSources).where(eq(videoSources.videoId, vid['甲乙都有']!));
+    expect(kept.map((k) => k.sourceId)).toEqual([b]);
+    expect(await handle.db.select().from(watchHistory).where(eq(watchHistory.videoId, vid['只有甲的漫剧']!))).toHaveLength(0);
+    expect(await handle.db.select().from(playLines)).toHaveLength(2);
+
+    const list = (await call('GET', `/api/admin/sources/${a}/categories`, { cookie: owner })).body;
+    expect(list.find((c: { remoteTypeId: number }) => c.remoteTypeId === 42).collected).toBe(0);
   });
 });

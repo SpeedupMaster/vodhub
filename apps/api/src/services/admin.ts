@@ -1,6 +1,6 @@
-import { parsePlayData, type CollectRun, type SourceCategory, type SourceSummary, type SourceTestResult } from '@vodhub/shared';
+import { parsePlayData, type CategoryPurgeResult, type CollectRun, type SourceCategory, type SourceSummary, type SourceTestResult } from '@vodhub/shared';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import type { Collector } from '../collector/collector.ts';
+import { SourceBusyError, type Collector } from '../collector/collector.ts';
 import type { HealthService } from '../health/service.ts';
 import type { Db } from '../db/client.ts';
 import { collectRuns, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
@@ -16,6 +16,9 @@ export interface SourceInput {
   adFilter: boolean;
   backupUrls: string[];
 }
+
+/** 移除分类条目时的参数问题（400） */
+export class PurgeError extends Error {}
 
 export class AdminService {
   constructor(
@@ -119,6 +122,7 @@ export class AdminService {
         remoteName: sourceCategories.remoteName,
         remoteParentId: sourceCategories.remoteParentId,
         categoryId: sourceCategories.categoryId,
+        collected: sql<number>`(select count(*)::int from ${videoSources} vs where vs.source_id = "source_categories"."source_id" and vs.remote_type_id = "source_categories"."remote_type_id")`,
       })
       .from(sourceCategories)
       .where(eq(sourceCategories.sourceId, id))
@@ -133,6 +137,36 @@ export class AdminService {
           .set({ categoryId: it.categoryId })
           .where(and(eq(sourceCategories.sourceId, id), eq(sourceCategories.remoteTypeId, it.remoteTypeId)));
       }
+    });
+  }
+
+  /**
+   * 移除某些“不采集”分类下已经采集到的条目：删掉这个源的条目（线路、剧集随外键删除），
+   * 删完没有任何来源的影片整部删除（观看记录、收藏等随外键删除），其他源也有的影片保留。
+   * 还绑定着本站分类的不能移除：下次采集又会采回来。
+   */
+  async purgeCategories(id: number, remoteTypeIds: number[]): Promise<CategoryPurgeResult> {
+    if (this.collector.isRunning(id)) throw new SourceBusyError();
+    const types = [...new Set(remoteTypeIds)];
+    const rows = await this.db
+      .select({ remoteTypeId: sourceCategories.remoteTypeId, categoryId: sourceCategories.categoryId })
+      .from(sourceCategories)
+      .where(and(eq(sourceCategories.sourceId, id), inArray(sourceCategories.remoteTypeId, types)));
+    if (rows.length !== types.length) throw new PurgeError('分类不存在');
+    if (rows.some((r) => r.categoryId != null)) throw new PurgeError('只能移除设为“不采集”的分类，先保存绑定');
+    return this.db.transaction(async (tx) => {
+      const removed = await tx
+        .delete(videoSources)
+        .where(and(eq(videoSources.sourceId, id), inArray(videoSources.remoteTypeId, types)))
+        .returning({ videoId: videoSources.videoId });
+      const affected = [...new Set(removed.map((r) => r.videoId))];
+      const deleted = affected.length
+        ? await tx
+            .delete(videos)
+            .where(and(inArray(videos.id, affected), sql`not exists (select 1 from ${videoSources} vs where vs.video_id = ${videos.id})`))
+            .returning({ id: videos.id })
+        : [];
+      return { entries: removed.length, videosDeleted: deleted.length, videosKept: affected.length - deleted.length };
     });
   }
 

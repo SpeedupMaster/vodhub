@@ -259,6 +259,15 @@ async function reloadRemoteCategories() {
   }
 }
 
+function confirmPurge(rows: SourceCategory[]) {
+  const list = rows.map((r) => `· ${r.remoteName}：${r.collected} 条`).join('\n');
+  return confirm(
+    `这些分类设为“不采集”，但之前采到的条目还在片库里：\n${list}\n\n` +
+      '要一并移除吗？只来自这个源的影片会整部删除（观看记录、收藏也会删除）；其他源也有的影片只去掉这个源的线路。此操作不能撤销。\n\n' +
+      '选“取消”只保存绑定，已有的条目保留。',
+  );
+}
+
 async function saveCategories() {
   if (!catSource.value) return;
   catSaving.value = true;
@@ -267,9 +276,20 @@ async function saveCategories() {
       catSource.value,
       catRows.value.map((r) => ({ remoteTypeId: r.remoteTypeId, categoryId: r.categoryId })),
     );
-    flash('分类绑定已保存，下次采集生效');
+    const id = catSource.value;
+    // 设为“不采集”但之前已经采到条目的分类：问要不要一并移除，不然它们会一直留在片库里
+    const leftover = catRows.value.filter((r) => r.categoryId == null && r.collected > 0);
     catSource.value = null;
+    if (leftover.length && confirmPurge(leftover)) {
+      const r = await api.admin.purgeCategories(id, leftover.map((x) => x.remoteTypeId));
+      flash(
+        `分类绑定已保存；移除了 ${r.entries} 条已采集的条目，删除 ${r.videosDeleted} 部影片` +
+          (r.videosKept ? `，${r.videosKept} 部其他源也有，只去掉了这个源的线路` : ''),
+      );
+    } else flash('分类绑定已保存，下次采集生效');
     await refresh();
+  } catch (e) {
+    flash((e as Error).message);
   } finally {
     catSaving.value = false;
   }
@@ -528,10 +548,13 @@ const duration = (r: CollectRun) => {
           <h2 id="cat-title" class="title-serif">{{ catName }} · 分类绑定</h2>
           <button type="button" class="btn small ghost" @click="reloadRemoteCategories">重新拉取分类</button>
         </div>
-        <p class="faint">只有绑定了本站分类的源分类才会被采集。已按名称自动猜测，伦理、福利类默认不采集。</p>
+        <p class="faint">只有绑定了本站分类的源分类才会被采集。已按名称自动猜测，伦理、福利类默认不采集。改成不采集后，之前采到的条目保存时可以一并移除。</p>
         <div class="cat-list">
           <label v-for="r in catRows" :key="r.remoteTypeId" class="cat-row">
-            <span :class="{ child: r.remoteParentId }">{{ r.remoteName }} <span class="faint mono">#{{ r.remoteTypeId }}</span></span>
+            <span :class="{ child: r.remoteParentId }">
+              {{ r.remoteName }} <span class="faint mono">#{{ r.remoteTypeId }}</span>
+              <span v-if="r.collected" class="collected mono" :class="{ warn: r.categoryId == null }" :title="r.categoryId == null ? '已设为不采集，保存时可以一并移除' : undefined">已采集 {{ r.collected }}</span>
+            </span>
             <select v-model="r.categoryId" class="input">
               <option :value="null">不采集</option>
               <option v-for="c in siteCategories" :key="c.id" :value="c.id">{{ c.name }}</option>
@@ -581,6 +604,8 @@ code { font-family: var(--mono); color: var(--accent); }
 .cat-list { display: grid; gap: 6px; }
 .cat-row { display: grid; grid-template-columns: 1fr 160px; align-items: center; gap: 12px; font-size: 14px; }
 .cat-row .child { padding-left: 16px; }
+.cat-row .collected { margin-left: 6px; font-size: 12px; color: var(--text-3); }
+.cat-row .collected.warn { color: var(--warn); }
 
 /* 健康 */
 .badge.warn { color: var(--warn); }
