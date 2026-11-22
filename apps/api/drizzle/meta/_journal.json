@@ -50,6 +50,13 @@
       "when": 1795339666198,
       "tag": "0006_m6_users",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795340889003,
+      "tag": "0007_m7_library",
+      "breakpoints": true
     }
   ]
 }

@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { api, type ListQuery } from '../api.ts';
 import PagerNav from '../components/PagerNav.vue';
 import PosterCard from '../components/PosterCard.vue';
+import { user } from '../lib/session.ts';
 
 const route = useRoute();
 const router = useRouter();
@@ -61,6 +62,9 @@ watch(
 <template>
   <div class="container page">
     <h1 class="title-serif heading">{{ category?.name ?? '片库' }}</h1>
+    <p v-if="user?.hiddenCategories.includes(slug)" class="faint hidden-note">
+      你隐藏了这个分类，首页、顶栏和搜索里不显示。可以在 <RouterLink to="/account" class="link">账号</RouterLink> 里恢复。
+    </p>
 
     <div class="filters card">
       <div class="frow">
@@ -100,6 +104,7 @@ watch(
 </template>
 
 <style scoped>
+.hidden-note { margin: -6px 0 16px; font-size: 13px; }
 .heading { margin: 0 0 18px; font-size: 30px; }
 .filters { padding: 10px 14px; display: grid; gap: 4px; margin-bottom: 18px; }
 .frow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }

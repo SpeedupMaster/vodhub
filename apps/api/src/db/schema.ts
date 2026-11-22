@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { BreakerState, FingerprintStatus, HealthLayer, HealthParts, HealthStatus, NotifyKind, NotifyPrefs, PushChannelKind, UserRole } from '@vodhub/shared';
 import {
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -452,6 +453,8 @@ export const users = pgTable('users', {
   disabled: boolean('disabled').notNull().default(false),
   /** IANA 时区名，为空时用服务器时区 */
   timezone: text('timezone'),
+  /** 隐藏的分类 slug：首页、搜索、全站日历不显示（M7） */
+  hiddenCategories: text('hidden_categories').array().notNull().default(sql`'{}'::text[]`),
   /** 改密码、停用、“退出所有设备”时加一，旧的登录 cookie 随之失效 */
   sessionVersion: integer('session_version').notNull().default(1),
   inviteId: integer('invite_id'),
@@ -473,3 +476,39 @@ export const invites = pgTable('invites', {
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
+
+// ---------------------------------------------------------------- M7 收藏与观看统计
+
+export const favorites = pgTable(
+  'favorites',
+  {
+    userKey: text('user_key').notNull(),
+    videoId: integer('video_id')
+      .notNull()
+      .references(() => videos.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userKey, t.videoId] }), index('favorites_user_created_idx').on(t.userKey, t.createdAt.desc())],
+);
+
+/**
+ * 观看统计：每人每天每部剧一行。播放进度上报时按“进度前进量”累加，
+ * 拖动进度条不计（前进量不能超过两次上报的间隔 × 2 倍速）。day 按用户时区。
+ */
+export const watchDays = pgTable(
+  'watch_days',
+  {
+    userKey: text('user_key').notNull(),
+    day: date('day', { mode: 'string' }).notNull(),
+    videoId: integer('video_id')
+      .notNull()
+      .references(() => videos.id, { onDelete: 'cascade' }),
+    seconds: real('seconds').notNull().default(0),
+    /** 这一天看过的集（epKey） */
+    episodes: text('episodes').array().notNull().default(sql`'{}'::text[]`),
+    /** 这一天看完（进度越过 90%）的集数 */
+    completed: integer('completed').notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userKey, t.day, t.videoId] }), index('watch_days_user_day_idx').on(t.userKey, t.day)],
+);

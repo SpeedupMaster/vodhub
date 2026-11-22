@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
 import { unread, watchUnread } from '../lib/inbox.ts';
@@ -21,6 +21,11 @@ const nav = [
   { to: '/browse/variety', label: '综艺' },
   { to: '/browse/anime', label: '动漫' },
 ];
+/** 隐藏的分类不出现在顶栏（直接打开链接仍然可以看） */
+const visibleNav = computed(() => {
+  const hidden = user.value?.hiddenCategories ?? [];
+  return nav.filter((n) => !hidden.includes(n.to.replace('/browse/', '')));
+});
 
 function submit() {
   const v = q.value.trim();
@@ -41,7 +46,7 @@ async function logout() {
       <RouterLink to="/" class="logo title-serif" aria-label="VodHub 首页">VodHub</RouterLink>
       <nav class="nav" aria-label="主导航">
         <RouterLink
-          v-for="n in nav"
+          v-for="n in visibleNav"
           :key="n.to"
           :to="n.to"
           class="nav-link"
@@ -59,7 +64,7 @@ async function logout() {
         <input id="global-search" v-model="q" type="search" placeholder="片名、拼音首字母、演员" autocomplete="off" />
       </form>
       <div class="tools">
-        <RouterLink to="/following" class="nav-link" :class="{ on: ['/following', '/settings', '/calendar', '/account'].includes(route.path) }">
+        <RouterLink to="/following" class="nav-link" :class="{ on: ['/following', '/favorites', '/stats', '/settings', '/calendar', '/account'].includes(route.path) }">
           我的追剧
           <span v-if="unread" class="dot-count mono" :aria-label="`${unread} 条未读通知`">{{ unread > 99 ? '99+' : unread }}</span>
         </RouterLink>

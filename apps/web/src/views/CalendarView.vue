@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MyTabs from '../components/MyTabs.vue';
 import type { CalendarEntry, CalendarWeek } from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -56,13 +57,7 @@ const tag = { updated: '已更新', aired: '播出', expected: '预计' } as con
   <div class="container page">
     <div class="head">
       <h1 class="title-serif">我的追剧</h1>
-      <nav class="tabs" aria-label="我的">
-        <RouterLink to="/following" class="tab">追剧</RouterLink>
-        <RouterLink to="/calendar" class="tab on" aria-current="page">更新日历</RouterLink>
-        <RouterLink to="/history" class="tab">观看记录</RouterLink>
-        <RouterLink to="/settings" class="tab">推送设置</RouterLink>
-        <RouterLink to="/account" class="tab">账号</RouterLink>
-      </nav>
+      <MyTabs />
     </div>
 
     <div class="toolbar">
@@ -129,9 +124,6 @@ const tag = { updated: '已更新', aired: '播出', expected: '预计' } as con
 <style scoped>
 .head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 h1 { margin: 0; font-size: 28px; }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.tab { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 999px; color: var(--text-2); }
-.tab.on { background: var(--surface-2); color: var(--accent); }
 .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .week-nav { gap: 10px; }
 .week-nav .btn.small { min-width: 44px; min-height: 40px; }

@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import MyTabs from '../components/MyTabs.vue';
+import type { Category } from '@vodhub/shared';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { api, ApiError } from '../api.ts';
 import { browserTimeZone, loadMe, me, setUser, user } from '../lib/session.ts';
 
 type Note = { ok: boolean; text: string } | null;
-const notes = reactive<Record<'profile' | 'tz' | 'pw' | 'others', Note>>({ profile: null, tz: null, pw: null, others: null });
-const busy = reactive({ profile: false, tz: false, pw: false, others: false });
+const notes = reactive<Record<'profile' | 'tz' | 'pw' | 'others' | 'lib', Note>>({ profile: null, tz: null, pw: null, others: null, lib: null });
+const busy = reactive({ profile: false, tz: false, pw: false, others: false, lib: false });
 
 const profile = reactive({ username: '', displayName: '' });
+const cats = ref<Category[]>([]);
+/** 隐藏的分类 slug */
+const hidden = ref<string[]>([]);
 const tz = ref('');
 watch(
   user,
@@ -16,9 +21,24 @@ watch(
     profile.username = u.username;
     profile.displayName = u.displayName === u.username ? '' : u.displayName;
     tz.value = u.timezoneSet ? u.timezone : '';
+    hidden.value = [...u.hiddenCategories];
   },
   { immediate: true },
 );
+
+// ---------- 片库偏好 ----------
+onMounted(async () => {
+  cats.value = await api.categories().catch(() => []);
+});
+const libDirty = computed(() => [...hidden.value].sort().join() !== [...(user.value?.hiddenCategories ?? [])].sort().join());
+function toggleCat(slug: string, show: boolean) {
+  hidden.value = show ? hidden.value.filter((s) => s !== slug) : [...hidden.value, slug];
+}
+const saveLib = () =>
+  run('lib', async () => {
+    setUser(await api.account.update({ hiddenCategories: hidden.value }));
+    return hidden.value.length ? '已保存，首页、搜索和全站日历不再显示隐藏的分类' : '已保存，所有分类都会显示';
+  });
 
 const browserTz = browserTimeZone();
 const zones = (() => {
@@ -92,13 +112,7 @@ const logoutOthers = () =>
   <div class="container page">
     <div class="head">
       <h1 class="title-serif">账号</h1>
-      <nav class="tabs" aria-label="我的">
-        <RouterLink to="/following" class="tab">追剧</RouterLink>
-        <RouterLink to="/calendar" class="tab">更新日历</RouterLink>
-        <RouterLink to="/history" class="tab">观看记录</RouterLink>
-        <RouterLink to="/settings" class="tab">推送设置</RouterLink>
-        <RouterLink to="/account" class="tab on" aria-current="page">账号</RouterLink>
-      </nav>
+      <MyTabs />
     </div>
 
     <p v-if="!user" class="empty">加载中…</p>
@@ -144,6 +158,27 @@ const logoutOthers = () =>
         </div>
       </section>
 
+      <section class="card sec" aria-labelledby="h-lib">
+        <h2 id="h-lib">片库偏好</h2>
+        <p class="faint small">不感兴趣的分类可以隐藏：首页、顶栏、搜索结果和全站更新日历不再显示，追的剧不受影响。只影响你自己的账号。</p>
+        <fieldset class="cats">
+          <legend class="sr-only">显示的分类</legend>
+          <label v-for="c in cats" :key="c.slug" class="cat">
+            <input
+              type="checkbox"
+              :checked="!hidden.includes(c.slug)"
+              :disabled="!hidden.includes(c.slug) && hidden.length >= cats.length - 1"
+              @change="toggleCat(c.slug, ($event.target as HTMLInputElement).checked)"
+            />
+            <span>{{ c.name }}</span>
+          </label>
+        </fieldset>
+        <div class="ops">
+          <button class="btn" type="button" :disabled="busy.lib || !libDirty" @click="saveLib">保存</button>
+          <span v-if="notes.lib" class="small" :class="notes.lib.ok ? 'ok' : 'bad'" role="status">{{ notes.lib.text }}</span>
+        </div>
+      </section>
+
       <form class="card sec" aria-labelledby="h-pw" @submit.prevent="savePassword">
         <h2 id="h-pw">{{ openMode ? '设置密码' : '修改密码' }}</h2>
         <p v-if="openMode" class="faint small">现在是免密码模式，任何能打开网站的人都是站长。设置密码后访问需要登录，也可以邀请其他人注册。</p>
@@ -186,9 +221,6 @@ const logoutOthers = () =>
 <style scoped>
 .head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 h1 { margin: 0; font-size: 28px; }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.tab { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 999px; color: var(--text-2); }
-.tab.on { background: var(--surface-2); color: var(--accent); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; align-items: start; }
 .sec { padding: 20px 22px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .sec .input { width: 100%; min-width: 0; }
@@ -198,6 +230,10 @@ h1 { margin: 0; font-size: 28px; }
 h2 { margin: 0; font-family: var(--serif); font-size: 20px; }
 .badge { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); }
 .badge.admin { color: var(--accent); }
+.cats { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; }
+.cat { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.cat:has(input:checked) { border-color: var(--accent); color: var(--accent); }
+.cat input { accent-color: var(--accent); }
 .ops { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .small { font-size: 13px; }
 .ok { color: var(--ok); }

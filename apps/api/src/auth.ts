@@ -147,6 +147,7 @@ export function registerAuth(app: FastifyInstance, users: UsersService, secureCo
         displayName: z.string().max(40).optional(),
         username: z.string().max(64).optional(),
         timezone: z.string().max(64).nullable().optional(),
+        hiddenCategories: z.array(z.string().max(20)).max(20).optional(),
       })
       .parse(req.body);
     return users.updateProfile(req.userKey, body);

@@ -34,6 +34,21 @@ async function toggleFollow() {
   }
 }
 
+const favBusy = ref(false);
+async function toggleFavorite() {
+  const d = detail.value;
+  if (!d || favBusy.value) return;
+  favBusy.value = true;
+  followError.value = '';
+  try {
+    d.favorite = (d.favorite ? await api.unfavorite(d.video.id) : await api.favorite(d.video.id)).favorite;
+  } catch (e) {
+    followError.value = (e as Error).message;
+  } finally {
+    favBusy.value = false;
+  }
+}
+
 async function toggleNotify() {
   const d = detail.value;
   if (!d?.follow || followBusy.value) return;
@@ -149,6 +164,20 @@ const playTo = computed(() => {
                 <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" /><path d="M10 20a2 2 0 0 0 4 0" />
                 <path v-if="!detail.follow.notify" d="M3 3l18 18" />
               </svg>
+            </button>
+            <button
+              type="button"
+              class="btn"
+              :class="{ following: detail.favorite }"
+              :aria-pressed="detail.favorite"
+              :disabled="favBusy"
+              :title="detail.favorite ? '已收藏，点击取消' : '收藏到“我的收藏”（不会发更新提醒）'"
+              @click="toggleFavorite"
+            >
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" :fill="detail.favorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+                <path d="m12 3.5 2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z" />
+              </svg>
+              {{ detail.favorite ? '已收藏' : '收藏' }}
             </button>
           </div>
           <p v-if="followError" class="error-box">{{ followError }}</p>

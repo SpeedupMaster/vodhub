@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
 import PagerNav from '../components/PagerNav.vue';
 import PosterCard from '../components/PosterCard.vue';
+import { user } from '../lib/session.ts';
 
 const route = useRoute();
 const router = useRouter();
@@ -57,7 +58,12 @@ watch(
     <p v-else-if="error" class="error-box">{{ error }}</p>
     <p v-else-if="loading && !result" class="empty">搜索中…</p>
     <template v-else-if="result">
-      <p class="faint count">找到 <span class="mono">{{ result.total }}</span> 部</p>
+      <p class="faint count">
+        找到 <span class="mono">{{ result.total }}</span> 部
+        <template v-if="user?.hiddenCategories.length">
+          · 已排除你隐藏的分类（<RouterLink to="/account" class="link">修改</RouterLink>）
+        </template>
+      </p>
       <div v-if="result.items.length" class="grid-posters">
         <PosterCard v-for="v in result.items" :key="v.id" :video="v" />
       </div>

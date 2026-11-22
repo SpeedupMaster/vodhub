@@ -5,6 +5,7 @@ import {
   serverTimeZone,
   zonedDate,
   type Category,
+  type FavoriteItem,
   type HistoryEntry,
   type HomeData,
   type LineInfo,
@@ -16,11 +17,31 @@ import {
 } from '@vodhub/shared';
 import { and, asc, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { categories, episodes, playLines, sources, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
+import { categories, episodes, favorites, playLines, sources, subscriptions, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
 import type { FollowService } from '../follow/service.ts';
 import type { HealthService } from '../health/service.ts';
 import type { HlsProxy } from '../hls/proxy.ts';
 import type { SettingsService } from './settings.ts';
+import type { StatsService } from './stats.ts';
+
+/** 目录服务需要的用户信息 */
+export interface UserLookup {
+  /** 生效的时区（下一集播出日期按它算“今天”） */
+  timezone(userKey: string): Promise<string>;
+  /** 隐藏的分类 slug */
+  hiddenCategories(userKey: string): Promise<string[]>;
+}
+
+const NO_USERS: UserLookup = { timezone: async () => serverTimeZone(), hiddenCategories: async () => [] };
+
+/** 排除隐藏分类的条件（没有分类的影片不受影响） */
+export const notHidden = (hidden: string[]): SQL | undefined =>
+  hidden.length
+    ? sql`(${videos.categoryId} is null or ${videos.categoryId} not in (select id from ${categories} where slug in (${sql.join(
+        hidden.map((h) => sql`${h}`),
+        sql`, `,
+      )})))`
+    : undefined;
 
 /**
  * 海报走本站图片代理（/api/img/poster/:id）：防盗链、失效时回退 TMDB 海报、缓存成 WebP。
@@ -84,12 +105,13 @@ export class CatalogService {
     private readonly proxy: HlsProxy,
     private readonly health: HealthService,
     private readonly follows: FollowService,
-    /** 用户时区（下一集播出日期按它算“今天”） */
-    private readonly tzOf: (userKey: string) => Promise<string> = async () => serverTimeZone(),
+    private readonly people: UserLookup = NO_USERS,
+    /** 观看统计；为空时不记录 */
+    private readonly stats: StatsService | null = null,
   ) {}
 
   private timezone(userKey: string) {
-    return this.tzOf(userKey);
+    return this.people.timezone(userKey);
   }
 
   async categories(): Promise<Category[]> {
@@ -160,7 +182,7 @@ export class CatalogService {
   }
 
   /** 搜索：片名（规范化）、全拼、首字母前缀、别名、演员 */
-  async search(raw: string, page: number, pageSize: number): Promise<Paged<VideoCard>> {
+  async search(raw: string, page: number, pageSize: number, hidden: string[] = []): Promise<Paged<VideoCard>> {
     const q = raw.trim();
     if (!q) return { items: [], total: 0, page, pageSize };
     const norm = normalizeTitle(q);
@@ -171,7 +193,7 @@ export class CatalogService {
       conds.push(ilike(videos.titleInitials, `${escapeLike(latin)}%`));
       conds.push(ilike(videos.titlePinyin, `%${escapeLike(latin)}%`));
     }
-    const cond = and(hasEnabledSource, or(...conds));
+    const cond = and(hasEnabledSource, or(...conds), notHidden(hidden));
     const rank = sql`case
       when ${videos.titleNorm} = ${norm} then 0
       when ${videos.titleNorm} like ${`${escapeLike(norm)}%`} then 1
@@ -256,6 +278,7 @@ export class CatalogService {
       lines: lineInfos,
       history: h ? toHistory(h) : null,
       follow: await this.follows.status(userKey, videoId),
+      favorite: await this.isFavorite(userKey, videoId),
     };
   }
 
@@ -328,11 +351,18 @@ export class CatalogService {
   }
 
   async saveHistory(userKey: string, body: Omit<HistoryEntry, 'updatedAt'>) {
-    const values = { userKey, ...body, updatedAt: new Date() };
+    const [prev] = this.stats
+      ? await this.db
+          .select({ epKey: watchHistory.epKey, positionSec: watchHistory.positionSec, updatedAt: watchHistory.updatedAt })
+          .from(watchHistory)
+          .where(and(eq(watchHistory.userKey, userKey), eq(watchHistory.videoId, body.videoId)))
+      : [];
+    const values = { userKey, ...body, updatedAt: new Date(this.stats?.now() ?? Date.now()) };
     await this.db
       .insert(watchHistory)
       .values(values)
       .onConflictDoUpdate({ target: [watchHistory.userKey, watchHistory.videoId], set: values });
+    await this.stats?.record(userKey, prev ?? null, body);
   }
 
   async history(userKey: string, limit: number) {
@@ -351,13 +381,57 @@ export class CatalogService {
   }
 
   async home(userKey: string): Promise<HomeData> {
-    const cats = await this.categories();
+    const hidden = new Set(await this.people.hiddenCategories(userKey));
+    const cats = (await this.categories()).filter((c) => !hidden.has(c.slug));
     const [continueWatching, followUpdates, ...latest] = await Promise.all([
       this.history(userKey, 8),
       this.follows.homeUpdates(userKey),
       ...cats.map((c) => this.list({ category: c.slug, page: 1, pageSize: 12 }).then((p) => ({ category: c, items: p.items }))),
     ]);
     return { continueWatching, followUpdates, latest };
+  }
+
+  // ---------------------------------------------------------------- 收藏
+
+  async isFavorite(userKey: string, videoId: number) {
+    const [f] = await this.db
+      .select({ v: favorites.videoId })
+      .from(favorites)
+      .where(and(eq(favorites.userKey, userKey), eq(favorites.videoId, videoId)));
+    return !!f;
+  }
+
+  /** 收藏；影片不存在返回 false */
+  async addFavorite(userKey: string, videoId: number) {
+    const [v] = await this.db.select({ id: videos.id }).from(videos).where(eq(videos.id, videoId));
+    if (!v) return false;
+    await this.db.insert(favorites).values({ userKey, videoId }).onConflictDoNothing();
+    return true;
+  }
+
+  async removeFavorite(userKey: string, videoId: number) {
+    await this.db.delete(favorites).where(and(eq(favorites.userKey, userKey), eq(favorites.videoId, videoId)));
+  }
+
+  /** 收藏列表（最近收藏的在前），附带看到哪了和是否在追 */
+  async favorites(userKey: string): Promise<FavoriteItem[]> {
+    const rows = await this.db
+      .select({ v: cardColumns, addedAt: favorites.createdAt, h: watchHistory, sub: subscriptions.id })
+      .from(favorites)
+      .innerJoin(videos, eq(videos.id, favorites.videoId))
+      .leftJoin(watchHistory, and(eq(watchHistory.userKey, userKey), eq(watchHistory.videoId, favorites.videoId)))
+      .leftJoin(subscriptions, and(eq(subscriptions.userKey, userKey), eq(subscriptions.videoId, favorites.videoId)))
+      .where(eq(favorites.userKey, userKey))
+      .orderBy(desc(favorites.createdAt))
+      .limit(500);
+    return rows.map((r) => ({
+      video: toCard(r.v as CardRow),
+      addedAt: r.addedAt.toISOString(),
+      history: r.h
+        ? { epLabel: r.h.epLabel, positionSec: r.h.positionSec, durationSec: r.h.durationSec, updatedAt: r.h.updatedAt.toISOString() }
+        : null,
+      following: r.sub != null,
+    }));
   }
 
   /** 跳过片头片尾：传 null 表示清除 */

@@ -1,4 +1,7 @@
 import type {
+  FavoriteItem,
+  StatsRange,
+  WatchStats,
   AuthMe,
   InviteCheck,
   SessionUser,
@@ -136,7 +139,8 @@ export const api = {
     request<{ ok: true }>('POST', '/api/auth/register', body),
 
   account: {
-    update: (patch: { displayName?: string; username?: string; timezone?: string | null }) => request<SessionUser>('PATCH', '/api/account', patch),
+    update: (patch: { displayName?: string; username?: string; timezone?: string | null; hiddenCategories?: string[] }) =>
+      request<SessionUser>('PATCH', '/api/account', patch),
     password: (current: string, next: string) => request<{ ok: true }>('POST', '/api/account/password', { current, next }),
     logoutOthers: () => request<{ ok: true }>('POST', '/api/account/logout-others', {}),
   },
@@ -175,6 +179,13 @@ export const api = {
   removeKeyword: (id: number) => request<KeywordSub[]>('DELETE', `/api/following/keywords/${id}`),
 
   calendar: (scope: 'following' | 'all', offset = 0) => request<CalendarWeek>('GET', `/api/calendar${qs({ scope, offset })}`),
+
+  favorites: () => request<FavoriteItem[]>('GET', '/api/favorites'),
+  favorite: (videoId: number) => request<{ favorite: boolean }>('PUT', `/api/favorites/${videoId}`, {}),
+  unfavorite: (videoId: number) => request<{ favorite: boolean }>('DELETE', `/api/favorites/${videoId}`),
+
+  stats: (range: StatsRange) => request<WatchStats>('GET', `/api/stats${qs({ range })}`),
+  clearStats: () => request<{ ok: true }>('DELETE', '/api/stats'),
 
   notifications: () => request<NotificationList>('GET', '/api/notifications'),
   unread: () => request<{ unread: number }>('GET', '/api/notifications/unread'),

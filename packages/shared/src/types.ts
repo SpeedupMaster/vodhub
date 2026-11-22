@@ -70,6 +70,8 @@ export interface VideoDetail {
   history: HistoryEntry | null;
   /** 追剧状态；未追为 null */
   follow: { notify: boolean } | null;
+  /** 是否已收藏 */
+  favorite: boolean;
 }
 
 export interface PlayCandidate {
@@ -580,6 +582,8 @@ export interface SessionUser {
   timezoneSet: boolean;
   /** 是否设置了密码（免密码模式下的站长为 false） */
   hasPassword: boolean;
+  /** 隐藏的分类（slug）：首页、搜索、全站日历不显示 */
+  hiddenCategories: string[];
 }
 
 export interface AuthMe {
@@ -611,6 +615,8 @@ export interface UserAdminItem {
   follows: number;
   history: number;
   channels: number;
+  /** 最近 30 天观看时长（秒） */
+  watch30: number;
 }
 
 export interface InviteItem {
@@ -636,4 +642,51 @@ export interface UsersOverview {
   sitePassword: boolean;
   users: UserAdminItem[];
   invites: InviteItem[];
+}
+
+// ---------------------------------------------------------------- M7 收藏与观看统计
+
+export interface FavoriteItem {
+  video: VideoCard;
+  addedAt: string;
+  /** 看到哪了；没看过为 null */
+  history: { epLabel: string; positionSec: number; durationSec: number; updatedAt: string } | null;
+  following: boolean;
+}
+
+/** 统计范围（天）；0 表示全部 */
+export type StatsRange = 7 | 30 | 90 | 365 | 0;
+
+export interface WatchStatsTop {
+  video: VideoCard;
+  seconds: number;
+  /** 看过的不同集数 */
+  episodes: number;
+  lastDay: string;
+}
+
+export interface WatchStats {
+  range: StatsRange;
+  timezone: string;
+  /** 用户时区的今天，YYYY-MM-DD */
+  today: string;
+  /** 第一条记录的日期；没有记录为 null */
+  since: string | null;
+  totals: {
+    seconds: number;
+    videos: number;
+    episodes: number;
+    /** 看完（播放到 90% 以上）的集数 */
+    completed: number;
+    /** 看了至少 1 分钟的天数 */
+    activeDays: number;
+  };
+  /** 连续观看天数（全部记录） */
+  streak: { current: number; longest: number };
+  /** 每天的观看时长：范围内逐日补零；“全部”时为最近 365 天 */
+  daily: { date: string; seconds: number }[];
+  top: WatchStatsTop[];
+  categories: { slug: string | null; name: string; seconds: number }[];
+  /** 周一到周日的观看时长 */
+  weekdays: number[];
 }

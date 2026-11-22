@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MyTabs from '../components/MyTabs.vue';
 import type { FollowingData, FollowItem, NotificationItem, NotificationList } from '@vodhub/shared';
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -123,13 +124,7 @@ async function readAll() {
   <div class="container page">
     <div class="head">
       <h1 class="title-serif">我的追剧</h1>
-      <nav class="tabs" aria-label="我的">
-        <RouterLink to="/following" class="tab on" aria-current="page">追剧 <span class="mono">{{ data?.items.length ?? '' }}</span></RouterLink>
-        <RouterLink to="/calendar" class="tab">更新日历</RouterLink>
-        <RouterLink to="/history" class="tab">观看记录</RouterLink>
-        <RouterLink to="/settings" class="tab">推送设置</RouterLink>
-        <RouterLink to="/account" class="tab">账号</RouterLink>
-      </nav>
+      <MyTabs :follow-count="data?.items.length ?? null" />
     </div>
 
     <p v-if="error" class="error-box">{{ error }}</p>
@@ -245,9 +240,6 @@ async function readAll() {
 <style scoped>
 .head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 h1 { margin: 0; font-size: 28px; }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.tab { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 999px; color: var(--text-2); }
-.tab.on { background: var(--surface-2); color: var(--accent); }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; align-items: start; }
 .main { display: grid; gap: 28px; min-width: 0; }
 .blank { padding: 28px; text-align: center; }

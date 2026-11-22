@@ -29,6 +29,7 @@ import { Sealer } from './notify/secrets.ts';
 import { BackupError, BackupService, type BackupDriver } from './services/backups.ts';
 import { CalendarService } from './services/calendar.ts';
 import { MergeService } from './services/merges.ts';
+import { StatsService } from './services/stats.ts';
 import { systemInfo } from './services/system.ts';
 import { UserError, UsersService } from './services/users.ts';
 import type { MailTransportFactory } from './notify/mail.ts';
@@ -216,7 +217,8 @@ export async function buildApp(deps: AppDeps) {
   app.decorate('tasks', tasks);
   app.addHook('onClose', async () => tasks.stop());
   const proxy = new HlsProxy(deps.db, settings, deps.cookieSecret, deps.hlsFetch, fingerprints);
-  const catalog = new CatalogService(deps.db, settings, proxy, health, follow, (k) => users.timezone(k));
+  const stats = new StatsService(deps.db, (k) => users.timezone(k), deps.now);
+  const catalog = new CatalogService(deps.db, settings, proxy, health, follow, users, stats);
   const admin = new AdminService(deps.db, collector, health);
   const dashboard = new DashboardService(deps.db, health, admin, tasks, { merges, backups: deps.backup ? backups : null });
   const adsAdmin = new AdsAdminService(deps.db, settings, proxy, fingerprints);
@@ -272,9 +274,9 @@ export async function buildApp(deps: AppDeps) {
     return catalog.filters(q.category);
   });
 
-  app.get('/api/search', (req) => {
+  app.get('/api/search', async (req) => {
     const q = z.object({ q: z.string().max(50).default(''), page, pageSize: z.coerce.number().int().min(1).max(60).default(24) }).parse(req.query);
-    return catalog.search(q.q, q.page, q.pageSize);
+    return catalog.search(q.q, q.page, q.pageSize, await users.hiddenCategories(req.userKey));
   });
 
   app.get('/api/videos/:id', async (req, reply) => {
@@ -774,7 +776,35 @@ export async function buildApp(deps: AppDeps) {
     const q = z
       .object({ scope: z.enum(['following', 'all']).default('following'), offset: z.coerce.number().int().min(-8).max(4).default(0) })
       .parse(req.query);
-    return calendar.week(req.userKey, q.scope, q.offset, await users.timezone(req.userKey));
+    return calendar.week(req.userKey, q.scope, q.offset, await users.timezone(req.userKey), await users.hiddenCategories(req.userKey));
+  });
+
+  // ---------- 收藏 ----------
+  app.get('/api/favorites', (req) => catalog.favorites(req.userKey));
+
+  app.put('/api/favorites/:id', async (req, reply) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    if (!(await catalog.addFavorite(req.userKey, videoId))) return reply.code(404).send({ error: '影片不存在' });
+    return { favorite: true };
+  });
+
+  app.delete('/api/favorites/:id', async (req) => {
+    const { id: videoId } = z.object({ id }).parse(req.params);
+    await catalog.removeFavorite(req.userKey, videoId);
+    return { favorite: false };
+  });
+
+  // ---------- 观看统计 ----------
+  app.get('/api/stats', (req) => {
+    const q = z
+      .object({ range: z.coerce.number().pipe(z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(365), z.literal(0)])).default(30) })
+      .parse(req.query);
+    return stats.summary(req.userKey, q.range);
+  });
+
+  app.delete('/api/stats', async (req) => {
+    await stats.clear(req.userKey);
+    return { ok: true };
   });
 
   // 海报 / 背景图代理

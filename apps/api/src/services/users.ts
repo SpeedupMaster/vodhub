@@ -1,10 +1,12 @@
 import type { InviteCheck, InviteItem, SessionUser, UserAdminItem, UserRole, UsersOverview } from '@vodhub/shared';
-import { isTimeZone, serverTimeZone } from '@vodhub/shared';
+import { addDays, isTimeZone, serverTimeZone, zonedDate } from '@vodhub/shared';
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { and, count, eq, inArray, sql } from 'drizzle-orm';
+import { and, count, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
+  categories,
+  favorites,
   invites,
   keywordSubs,
   notifications,
@@ -13,6 +15,7 @@ import {
   subscriptions,
   users,
   videoPrefs,
+  watchDays,
   watchHistory,
 } from '../db/schema.ts';
 
@@ -171,6 +174,11 @@ export class UsersService {
     return tz && isTimeZone(tz) ? tz : serverTimeZone();
   }
 
+  /** 隐藏的分类 slug */
+  async hiddenCategories(key: string): Promise<string[]> {
+    return (await this.byKey(key))?.hiddenCategories ?? [];
+  }
+
   async adminKeys(): Promise<string[]> {
     return [...(await this.all()).values()].filter((u) => u.role === 'admin' && !u.disabled).map((u) => u.key);
   }
@@ -187,6 +195,7 @@ export class UsersService {
       timezone: u.timezone && isTimeZone(u.timezone) ? u.timezone : serverTimeZone(),
       timezoneSet: !!u.timezone,
       hasPassword: !!u.passwordHash,
+      hiddenCategories: u.hiddenCategories,
     };
   }
 
@@ -213,7 +222,7 @@ export class UsersService {
 
   // ---------------------------------------------------------------- 自己的账号
 
-  async updateProfile(key: string, patch: { displayName?: string; username?: string; timezone?: string | null }) {
+  async updateProfile(key: string, patch: { displayName?: string; username?: string; timezone?: string | null; hiddenCategories?: string[] }) {
     const set: Partial<UserRow> = {};
     if (patch.displayName !== undefined) {
       const d = patch.displayName.trim();
@@ -229,6 +238,13 @@ export class UsersService {
     if (patch.timezone !== undefined) {
       if (patch.timezone !== null && !isTimeZone(patch.timezone)) throw new UserError('时区无效');
       set.timezone = patch.timezone;
+    }
+    if (patch.hiddenCategories !== undefined) {
+      const known = new Set((await this.db.select({ slug: categories.slug }).from(categories)).map((c) => c.slug));
+      const hidden = [...new Set(patch.hiddenCategories)];
+      if (hidden.some((s) => !known.has(s))) throw new UserError('分类不存在');
+      if (known.size > 0 && hidden.length >= known.size) throw new UserError('至少保留一个分类');
+      set.hiddenCategories = hidden;
     }
     if (Object.keys(set).length) await this.db.update(users).set(set).where(eq(users.key, key));
     this.invalidate();
@@ -353,7 +369,18 @@ export class UsersService {
         .groupBy(table.userKey);
       return new Map(rows.map((r) => [r.k, r.n]));
     };
-    const [follows, history, channels] = await Promise.all([countBy(subscriptions), countBy(watchHistory), countBy(pushChannels)]);
+    const since = addDays(zonedDate(this.now(), serverTimeZone()), -29);
+    const [follows, history, channels, watched] = await Promise.all([
+      countBy(subscriptions),
+      countBy(watchHistory),
+      countBy(pushChannels),
+      this.db
+        .select({ k: watchDays.userKey, s: sql<number>`coalesce(sum(${watchDays.seconds}), 0)::float8` })
+        .from(watchDays)
+        .where(and(inArray(watchDays.userKey, keys), gte(watchDays.day, since)))
+        .groupBy(watchDays.userKey)
+        .then((rows) => new Map(rows.map((r) => [r.k, Math.round(Number(r.s))]))),
+    ]);
     const nameOf = (key: string | null) => {
       if (!key) return null;
       const u = all.find((x) => x.key === key);
@@ -374,6 +401,7 @@ export class UsersService {
       follows: follows.get(u.key) ?? 0,
       history: history.get(u.key) ?? 0,
       channels: channels.get(u.key) ?? 0,
+      watch30: watched.get(u.key) ?? 0,
     }));
 
     const inviteRows = await this.db.select().from(invites).orderBy(sql`${invites.id} desc`).limit(100);
@@ -440,7 +468,7 @@ export class UsersService {
   async adminDelete(actorKey: string, key: string) {
     await this.target(actorKey, key);
     await this.db.transaction(async (tx) => {
-      for (const t of [watchHistory, videoPrefs, subscriptions, keywordSubs, notifications, pushChannels, notifyPrefs]) {
+      for (const t of [watchHistory, videoPrefs, subscriptions, keywordSubs, notifications, pushChannels, notifyPrefs, favorites, watchDays]) {
         await tx.delete(t).where(eq(t.userKey, key));
       }
       await tx.delete(users).where(eq(users.key, key));

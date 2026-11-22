@@ -1,8 +1,8 @@
 import type { CalendarDay, CalendarEntry, CalendarWeek, VideoCard } from '@vodhub/shared';
 import { addDays, isoWeekday, serverTimeZone, zonedDate, zonedHm, zonedTimeToUtc } from '@vodhub/shared';
-import { and, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { episodeUpdates, subscriptions, videos } from '../db/schema.ts';
+import { categories, episodeUpdates, subscriptions, videos } from '../db/schema.ts';
 import { cardColumns, toCard } from './catalog.ts';
 
 const DAY = 86400_000;
@@ -23,8 +23,14 @@ export class CalendarService {
     private now: () => number = Date.now,
   ) {}
 
-  /** tz：用户的时区，日期和“今天”都按它算 */
-  async week(userKey: string, scope: 'following' | 'all', offset: number, tz: string = serverTimeZone()): Promise<CalendarWeek> {
+  /** tz：用户的时区，日期和“今天”都按它算；hidden：全站视图里不显示的分类（追的剧除外） */
+  async week(
+    userKey: string,
+    scope: 'following' | 'all',
+    offset: number,
+    tz: string = serverTimeZone(),
+    hidden: string[] = [],
+  ): Promise<CalendarWeek> {
     const now = new Date(this.now());
     const today = zonedDate(now.getTime(), tz);
     const monday = addDays(today, -(isoWeekday(today) - 1) + offset * 7);
@@ -40,7 +46,16 @@ export class CalendarService {
       (await this.db.select({ id: subscriptions.videoId }).from(subscriptions).where(eq(subscriptions.userKey, userKey))).map((r) => r.id),
     );
     if (scope === 'following' && followed.size === 0) return { scope, offset, days };
-    const inScope = scope === 'following' ? inArray(episodeUpdates.videoId, [...followed]) : undefined;
+    const hiddenIds =
+      scope === 'all' && hidden.length
+        ? sql`(select ${videos.id} from ${videos} join ${categories} on ${categories.id} = ${videos.categoryId} where ${categories.slug} in (${sql.join(
+            hidden.map((h) => sql`${h}`),
+            sql`, `,
+          )}))`
+        : null;
+    const visible = (col: typeof videos.id | typeof episodeUpdates.videoId) =>
+      hiddenIds ? (followed.size ? or(inArray(col, [...followed]), sql`${col} not in ${hiddenIds}`) : sql`${col} not in ${hiddenIds}`) : undefined;
+    const inScope = scope === 'following' ? inArray(episodeUpdates.videoId, [...followed]) : visible(episodeUpdates.videoId);
 
     // 1. 已更新：每部剧每天合并成一条（取当天最大集数、最后更新时间）
     const updates = await this.db
@@ -78,6 +93,7 @@ export class CalendarService {
               scope === 'following'
                 ? inArray(videos.id, [...followed])
                 : sql`(${videos.airDates} is not null or ${videos.id} in (select ${episodeUpdates.videoId} from ${episodeUpdates} where ${episodeUpdates.at} >= ${new Date(now.getTime() - PATTERN_WEEKS * 7 * DAY)}))`,
+              scope === 'all' ? visible(videos.id) : undefined,
             ),
           )
       : [];

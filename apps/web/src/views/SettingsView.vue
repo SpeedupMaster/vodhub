@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MyTabs from '../components/MyTabs.vue';
 import type { NotifyPrefs, PushChannelInfo, PushChannelKind, PushSetup } from '@vodhub/shared';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '../api.ts';
@@ -167,13 +168,7 @@ const RULES = computed(() => ALL_RULES.filter((r) => !r.admin || isAdmin.value))
   <div class="container page">
     <div class="head">
       <h1 class="title-serif">通知与推送</h1>
-      <nav class="tabs" aria-label="我的">
-        <RouterLink to="/following" class="tab">追剧</RouterLink>
-        <RouterLink to="/calendar" class="tab">更新日历</RouterLink>
-        <RouterLink to="/history" class="tab">观看记录</RouterLink>
-        <RouterLink to="/settings" class="tab on" aria-current="page">推送设置</RouterLink>
-        <RouterLink to="/account" class="tab">账号</RouterLink>
-      </nav>
+      <MyTabs />
     </div>
 
     <p v-if="error && !setup" class="error-box">{{ error }}</p>
@@ -428,9 +423,6 @@ const RULES = computed(() => ALL_RULES.filter((r) => !r.admin || isAdmin.value))
 <style scoped>
 .head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 h1 { margin: 0; font-size: 28px; }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.tab { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 999px; color: var(--text-2); }
-.tab.on { background: var(--surface-2); color: var(--accent); }
 h2 { margin: 0; font-family: var(--serif); font-size: 20px; }
 .sec-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
 .small { font-size: 13px; }

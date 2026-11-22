@@ -120,6 +120,12 @@ const removeUser = (u: UserAdminItem) =>
     await api.admin.deleteUser(u.key);
     return `已删除 ${u.displayName}`;
   });
+
+/** 观看时长：不到 1 小时显示分钟 */
+function hours(sec: number) {
+  if (sec < 3600) return `${Math.round(sec / 60)} 分钟`;
+  return `${(sec / 3600).toFixed(sec < 36000 ? 1 : 0)} 小时`;
+}
 </script>
 
 <template>
@@ -234,7 +240,7 @@ const removeUser = (u: UserAdminItem) =>
                   <template v-if="u.invitedBy"> · {{ u.invitedBy }} 邀请</template>
                   <template v-if="u.owner && !u.hasPassword"> · {{ data.sitePassword ? '用 SITE_PASSWORD 登录' : '没有设置密码' }}</template>
                 </span>
-                <span class="faint small">追剧 {{ u.follows }} · 观看记录 {{ u.history }} · 推送渠道 {{ u.channels }}{{ u.timezone ? ` · ${u.timezone}` : '' }}</span>
+                <span class="faint small">近 30 天观看 {{ hours(u.watch30) }} · 追剧 {{ u.follows }} · 观看记录 {{ u.history }} · 推送渠道 {{ u.channels }}{{ u.timezone ? ` · ${u.timezone}` : '' }}</span>
               </div>
               <span v-if="editable(u)" class="ops">
                 <template v-if="isOwner">

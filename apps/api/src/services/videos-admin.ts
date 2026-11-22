@@ -2,7 +2,22 @@ import { normalizeTitle, stripVersionSuffix, type AdminVideoDetail, type AdminVi
 import { and, desc, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 import { titlePinyin } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
-import { categories, episodes, episodeUpdates, keywordSubs, notifications, playLines, sources, subscriptions, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
+import {
+  categories,
+  episodes,
+  episodeUpdates,
+  favorites,
+  keywordSubs,
+  notifications,
+  playLines,
+  sources,
+  subscriptions,
+  videoPrefs,
+  videoSources,
+  videos,
+  watchDays,
+  watchHistory,
+} from '../db/schema.ts';
 
 export class VideoAdminError extends Error {}
 
@@ -119,6 +134,19 @@ export class VideosAdminService {
         update ${subscriptions} set video_id = ${targetId}
         where video_id = ${fromId}
           and not exists (select 1 from ${subscriptions} s2 where s2.user_key = "subscriptions".user_key and s2.video_id = ${targetId})`);
+      // 收藏：目标影片没收藏的转过去
+      await tx.execute(sql`
+        update ${favorites} set video_id = ${targetId}
+        where video_id = ${fromId}
+          and not exists (select 1 from ${favorites} f2 where f2.user_key = "favorites".user_key and f2.video_id = ${targetId})`);
+      // 观看统计：同一天两部都看过的合并时长和集数
+      await tx.execute(sql`
+        insert into ${watchDays} (user_key, day, video_id, seconds, episodes, completed, updated_at)
+        select user_key, day, ${targetId}, seconds, episodes, completed, updated_at from ${watchDays} where video_id = ${fromId}
+        on conflict (user_key, day, video_id) do update set
+          seconds = "watch_days".seconds + excluded.seconds,
+          episodes = array(select distinct e from unnest("watch_days".episodes || excluded.episodes) e),
+          completed = "watch_days".completed + excluded.completed`);
       await tx.update(notifications).set({ videoId: targetId }).where(eq(notifications.videoId, fromId));
       await tx.update(keywordSubs).set({ matchedVideoId: targetId }).where(eq(keywordSubs.matchedVideoId, fromId));
       await tx.update(episodeUpdates).set({ videoId: targetId }).where(eq(episodeUpdates.videoId, fromId));
