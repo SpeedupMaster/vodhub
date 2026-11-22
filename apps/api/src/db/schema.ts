@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import type { BreakerState, FingerprintStatus, HealthLayer, HealthParts, HealthStatus, NotifyKind, NotifyPrefs, PushChannelKind, UserRole } from '@vodhub/shared';
+import type { BreakerState, FingerprintStatus, HealthLayer, HealthParts, HealthStatus, NotifyKind, NotifyPrefs, PushChannelKind, SpeedBook, UserRole } from '@vodhub/shared';
 import {
   boolean,
   date,
@@ -577,3 +577,15 @@ export const emailCodes = pgTable(
   },
   (t) => [index('email_codes_user_idx').on(t.userKey, t.purpose)],
 );
+
+/**
+ * 线路测速记录的多设备同步（M11）：每个账号一行，只有打开同步的设备会上传。
+ * book 的 key 是 “源 id:p|d”，只含速度和时间，不含地址。
+ */
+export const lineSpeeds = pgTable('line_speeds', {
+  userKey: text('user_key').primaryKey(),
+  book: jsonb('book').$type<SpeedBook>().notNull().default(sql`'{}'::jsonb`),
+  /** 最近一次清除的时间；比它早的记录合并时丢掉 */
+  clearedAt: timestamp('cleared_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

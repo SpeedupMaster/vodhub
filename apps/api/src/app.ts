@@ -37,6 +37,7 @@ import { UserError, UsersService } from './services/users.ts';
 import { SessionsService } from './services/sessions.ts';
 import { TwoFactorService } from './services/twofactor.ts';
 import { RecommendService } from './services/recommend.ts';
+import { LineSpeedService, speedBookSchema } from './services/linespeeds.ts';
 import type { MailTransportFactory } from './notify/mail.ts';
 
 declare module 'fastify' {
@@ -230,6 +231,7 @@ export async function buildApp(deps: AppDeps) {
   const stats = new StatsService(deps.db, (k) => users.timezone(k), deps.now);
   const catalog = new CatalogService(deps.db, settings, proxy, health, follow, users, stats);
   const recommend = new RecommendService(deps.db, users, deps.now);
+  const lineSpeedSync = new LineSpeedService(deps.db, deps.now);
   const admin = new AdminService(deps.db, collector, health);
   const dashboard = new DashboardService(deps.db, health, admin, tasks, { merges, backups: deps.backup ? backups : null });
   const adsAdmin = new AdsAdminService(deps.db, settings, proxy, fingerprints);
@@ -310,6 +312,14 @@ export async function buildApp(deps: AppDeps) {
     return recommend.similar(videoId, req.userKey);
   });
   app.get('/api/recommend', (req) => recommend.forYou(req.userKey));
+
+  // ---------- 线路测速记录的多设备同步（M11）：只有在设备上打开同步才会调用 ----------
+  app.get('/api/account/line-speeds', (req) => lineSpeedSync.get(req.userKey));
+  app.post('/api/account/line-speeds', (req) => {
+    const { book } = z.object({ book: speedBookSchema }).parse(req.body);
+    return lineSpeedSync.merge(req.userKey, book);
+  });
+  app.delete('/api/account/line-speeds', (req) => lineSpeedSync.clear(req.userKey));
 
   app.get('/api/play/:id', async (req, reply) => {
     const { id: videoId } = z.object({ id }).parse(req.params);

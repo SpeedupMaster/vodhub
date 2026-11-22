@@ -1,5 +1,5 @@
 /**
- * 本机线路速度记录（M9）：前端存在 localStorage，不上传。
+ * 本机线路速度记录（M9）：前端存在 localStorage；打开“在我的设备间同步”后才合并到服务器（M11）。
  * 按“源 + 走代理 / 直连”记录：同一个源换一集，通常还是同一个 CDN；走代理时测的是服务器中转的速度，和直连不是一回事。
  */
 
@@ -78,4 +78,29 @@ export function preferFastest<T>(
   const firstBps = bpsOf(first);
   if (firstBps != null && usable(first) && bestBps < firstBps * SPEED_ADVANTAGE) return { order: cands, moved: null };
   return { order: [best, ...cands.filter((c) => c !== best)], moved: best };
+}
+
+// ---------------------------------------------------------------- 多设备同步（M11）
+
+/** 服务器上同一账号的测速记录：各台设备打开同步后合并到这里 */
+export interface SpeedSync {
+  book: SpeedBook;
+  /** 最近一次“清除测速记录”的时间（毫秒）；比它早的记录不再采用，避免别的设备把清掉的记录又传回来 */
+  clearedAt: number | null;
+}
+
+/**
+ * 合并两份记录：同一条线路取较新的那次（时间相同取样本多的），比 clearedAt 早的丢掉，再按过期 / 数量裁剪。
+ * 满足交换律和幂等，几台设备按任意顺序同步结果都一样。
+ */
+export function mergeSpeeds(a: SpeedBook, b: SpeedBook, now: number, clearedAt: number | null = null): SpeedBook {
+  const out: SpeedBook = {};
+  for (const book of [a, b]) {
+    for (const [k, s] of Object.entries(book)) {
+      if (clearedAt != null && s.at <= clearedAt) continue;
+      const cur = out[k];
+      if (!cur || s.at > cur.at || (s.at === cur.at && (s.n > cur.n || (s.n === cur.n && s.bps > cur.bps)))) out[k] = s;
+    }
+  }
+  return pruneSpeeds(out, now);
 }

@@ -4,11 +4,13 @@ import Hls, { ErrorDetails, ErrorTypes, Events } from 'hls.js';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { api, type HistoryInput } from '../api.ts';
-import { clearSpeeds, loadSpeeds, saveSpeed } from '../lib/linePrefs.ts';
+import { clearSpeeds, loadSpeeds, saveSpeed, setSyncEnabled, syncEnabled, syncIfDue, within } from '../lib/linePrefs.ts';
 import { measure, speedText, type SpeedResult } from '../lib/speedtest.ts';
 
 /** 首帧超时：超过这个时间还没加载出画面，就换下一条线路 */
 const FIRST_FRAME_TIMEOUT_MS = 15_000;
+/** 同步测速记录最多等这么久，慢了就先用本机的记录起播 */
+const SYNC_WAIT_MS = 1_500;
 const SAVE_INTERVAL_MS = 15_000;
 const PREFS_KEY = 'vh.player';
 
@@ -122,10 +124,29 @@ function speedLabel(r: SpeedResult | 'pending') {
   return r.ok ? `${speedText(r.bytesPerSec)} · ${r.latencyMs} ms` : (r.error ?? '失败');
 }
 
-function forgetSpeeds() {
-  clearSpeeds();
+async function forgetSpeeds() {
+  const synced = syncSpeedsOn.value;
   preferred.value = null;
-  showToast('已清除这台设备的测速记录');
+  try {
+    await clearSpeeds();
+    showToast(synced ? '已清除测速记录，其他设备同步后也会清除' : '已清除这台设备的测速记录');
+  } catch {
+    showToast('这台设备的记录已清除，服务器上的没清掉，稍后再试');
+  }
+}
+
+/** 这台设备是否和同一账号的其他设备同步测速记录（M11，默认关） */
+const syncSpeedsOn = ref(syncEnabled());
+async function toggleSpeedSync(e: Event) {
+  const on = (e.target as HTMLInputElement).checked;
+  syncSpeedsOn.value = on;
+  if (!on) {
+    await setSyncEnabled(false);
+    showToast('已停止同步，这台设备的记录只留在本机');
+    return;
+  }
+  const ok = await setSyncEnabled(true);
+  showToast(ok ? `已同步：共 ${Object.keys(loadSpeeds()).length} 条线路的记录` : '同步失败，下次打开播放页时再试');
 }
 
 function cancelSpeed() {
@@ -343,6 +364,8 @@ async function load() {
   state.value = 'idle';
   const ep = typeof route.query.ep === 'string' ? route.query.ep : undefined;
   const line = route.query.line ? Number(route.query.line) : undefined;
+  // 和请求播放信息同时进行；新设备第一次打开也能用上其他设备测出的速度
+  const synced = prefs.preferFast && line == null ? syncIfDue() : null;
   try {
     const [fetched, d] = await Promise.all([
       api.play(videoId.value, ep, line),
@@ -353,6 +376,10 @@ async function load() {
     preferred.value = null;
     // 没有手动指定线路时，把这台设备上明显更快的线路挪到第一位（只影响自己，不改服务器上的排序）
     if (prefs.preferFast && line == null) {
+      if (synced) {
+        await within(synced, SYNC_WAIT_MS);
+        if (seq !== loadSeq) return;
+      }
       const r = preferFastest(
         p.candidates,
         (c) => keyOf(c, prefs.adFilter && c.adFiltered),
@@ -556,7 +583,7 @@ onBeforeUnmount(() => {
                 {{ speedLabel(speed[c.lineId]!) }}
               </span>
               <span v-if="fastest === c.lineId && !speedBusy" class="fast-tag">最快</span>
-              <span v-else-if="preferred === c.lineId" class="pref-tag" title="这台设备上测得这条线路明显更快，所以先用它">本机较快</span>
+              <span v-else-if="preferred === c.lineId" class="pref-tag" :title="syncSpeedsOn ? '测速记录（包括同步过来的）显示这条线路明显更快，所以先用它' : '这台设备上测得这条线路明显更快，所以先用它'">{{ syncSpeedsOn ? '测得较快' : '本机较快' }}</span>
             </button>
             <button
               type="button"
@@ -583,11 +610,18 @@ onBeforeUnmount(() => {
                 <input v-model="prefs.autoNext" type="checkbox" />
                 <span>自动播放下一集</span>
               </label>
-              <label class="switch" title="根据这台设备的测速和播放速度，先用明显更快的线路；记录只存在本机，14 天后过期">
+              <label class="switch" title="根据这台设备的测速和播放速度，先用明显更快的线路；记录 14 天后过期">
                 <input v-model="prefs.preferFast" type="checkbox" />
-                <span>优先用本机较快的线路</span>
+                <span>优先用测得较快的线路</span>
               </label>
-              <button type="button" class="btn ghost small" @click="forgetSpeeds">清除本机测速记录</button>
+              <label
+                class="switch"
+                title="打开后，这台设备的测速记录会和同一账号下也打开了同步的设备合并（存在服务器上，只有线路的源和速度，不含播放地址）；家里和外面网络不同时可以只在常用的设备上打开"
+              >
+                <input type="checkbox" :checked="syncSpeedsOn" @change="toggleSpeedSync" />
+                <span>在我的设备间同步测速记录</span>
+              </label>
+              <button type="button" class="btn ghost small" @click="forgetSpeeds">{{ syncSpeedsOn ? '清除测速记录' : '清除本机测速记录' }}</button>
             </div>
             <div class="skip-row">
               <span class="faint">本剧片头</span>
