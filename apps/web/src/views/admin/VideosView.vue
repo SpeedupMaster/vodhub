@@ -3,7 +3,7 @@ import type { AdminVideoDetail, AdminVideoRow, MergeCandidateItem, MergeCandidat
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../../api.ts';
-import AdminNav from '../../components/AdminNav.vue';
+import { refreshAdminStatus } from '../../lib/adminStatus.ts';
 import PagerNav from '../../components/PagerNav.vue';
 
 const route = useRoute();
@@ -58,8 +58,19 @@ function search() {
 }
 
 watch(() => [route.query.q, route.query.page], loadList);
-onMounted(() => Promise.all([loadList(), loadMerges()]));
-onBeforeUnmount(() => clearTimeout(toastTimer));
+// 从命令面板搜索时页面不会重新挂载，搜索框要跟着地址栏变
+watch(
+  () => route.query.q,
+  (v) => (q.value = typeof v === 'string' ? v : ''),
+);
+onMounted(() => {
+  window.addEventListener('keydown', onMergeKey);
+  return Promise.all([loadList(), loadMerges()]);
+});
+onBeforeUnmount(() => {
+  clearTimeout(toastTimer);
+  window.removeEventListener('keydown', onMergeKey);
+});
 
 const multiOnPage = computed(() => list.value?.items.filter((v) => v.sourceCount > 1).length ?? 0);
 const ago = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -97,11 +108,34 @@ async function previewMerge() {
 
 // ---------- 待确认合并 ----------
 const tab = computed(() => (route.query.tab === 'merge' ? 'merge' : 'all'));
-const setTab = (t: 'all' | 'merge') => router.replace({ query: t === 'merge' ? { tab: 'merge' } : {} });
+const setTab = (t: 'all' | 'merge') => router.replace({ query: t === 'merge' ? { tab: 'merge' } : { q: route.query.q || undefined } });
 const merges = ref<MergeCandidateList | null>(null);
 const skipped = ref(new Set<number>());
 const scanning = ref(false);
 const queue = computed(() => merges.value?.items.filter((i) => !skipped.value.has(i.id)) ?? []);
+/** 当前在右边对比的那一条；处理掉或跳过后自动落到下一条 */
+const curMergeId = ref<number | null>(null);
+const curMerge = computed(() => queue.value.find((i) => i.id === curMergeId.value) ?? queue.value[0] ?? null);
+function skip(i: MergeCandidateItem) {
+  const idx = queue.value.findIndex((x) => x.id === i.id);
+  skipped.value.add(i.id);
+  curMergeId.value = queue.value[idx]?.id ?? queue.value[0]?.id ?? null;
+}
+/** 待确认合并的快捷键：J 跳过、N 不是同一部、S 合并保留新影片、M 合并到已有 */
+function onMergeKey(e: KeyboardEvent) {
+  if (tab.value !== 'merge' || busy.value || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target as HTMLElement | null;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  const i = curMerge.value;
+  if (!i) return;
+  const k = e.key.toLowerCase();
+  if (k === 'j') skip(i);
+  else if (k === 'n') void resolve(i, 'reject');
+  else if (k === 's') void resolve(i, 'merge', 'video');
+  else if (k === 'm') void resolve(i, 'merge');
+  else return;
+  e.preventDefault();
+}
 
 async function loadMerges() {
   try {
@@ -115,7 +149,7 @@ async function scan() {
   try {
     const r = await api.admin.scanMerges();
     flash(r.scanned ? `检查了 ${r.scanned} 部新影片，新增 ${r.found} 条待确认` : '没有新影片需要检查');
-    await loadMerges();
+    await Promise.all([loadMerges(), refreshAdminStatus()]);
   } catch (e) {
     flash((e as Error).message);
   } finally {
@@ -124,13 +158,15 @@ async function scan() {
 }
 async function resolve(item: MergeCandidateItem, action: 'merge' | 'reject', keep: 'target' | 'video' = 'target') {
   busy.value = true;
+  const idx = queue.value.findIndex((x) => x.id === item.id);
   try {
     await api.admin.resolveMerge(item.id, action, keep);
     if (action === 'merge') {
       const [kept, gone] = keep === 'target' ? [item.target, item.video] : [item.video, item.target];
       flash(`已把「${gone.title}」并入 #${kept.id}「${kept.title}」`);
     } else flash('已标记为不是同一部，以后不再提示');
-    await Promise.all([loadMerges(), loadList()]);
+    await Promise.all([loadMerges(), loadList(), refreshAdminStatus()]);
+    curMergeId.value = queue.value[idx]?.id ?? queue.value[0]?.id ?? null;
   } catch (e) {
     flash((e as Error).message);
   } finally {
@@ -200,79 +236,102 @@ async function merge() {
 </script>
 
 <template>
-  <div class="container page">
-    <AdminNav />
-    <div class="head">
+  <div class="a-page">
+    <div class="a-head">
       <div>
-        <h1 class="title-serif">影片管理</h1>
-        <p class="faint">采集时同名同年份的影片会自动合并；自动合并错了可以在这里拆分，漏合并的可以手动合并。</p>
+        <h1>影片与合并</h1>
+        <p class="a-sub">采集时同名同年份的影片会自动合并；自动合并错了可以在这里拆分，漏合并的可以手动合并。</p>
       </div>
       <form class="search" role="search" @submit.prevent="search">
         <label class="sr-only" for="vq">搜索影片</label>
-        <input id="vq" v-model="q" class="input" placeholder="片名、拼音首字母或影片 ID" />
+        <input id="vq" v-model="q" class="input" type="search" placeholder="片名、拼音首字母或影片 ID" />
         <button type="submit" class="btn">搜索</button>
       </form>
     </div>
 
     <p v-if="error" class="error-box">{{ error }}</p>
-    <p v-if="toast" class="toast" role="status">{{ toast }}</p>
+    <p v-if="toast" class="a-toast" role="status">{{ toast }}</p>
 
-    <div class="vtabs" role="tablist" aria-label="影片管理">
-      <button type="button" role="tab" class="chip" :class="{ on: tab === 'all' }" :aria-selected="tab === 'all'" @click="setTab('all')">全部影片</button>
-      <button type="button" role="tab" class="chip" :class="{ on: tab === 'merge' }" :aria-selected="tab === 'merge'" @click="setTab('merge')">
-        待确认合并 <span v-if="merges?.pending" class="count mono">{{ merges.pending }}</span>
+    <div class="utabs" role="tablist" aria-label="影片管理">
+      <button type="button" role="tab" class="utab" :class="{ on: tab === 'all' }" :aria-selected="tab === 'all'" @click="setTab('all')">
+        全部影片 <span v-if="list" class="count">{{ list.total.toLocaleString() }}</span>
+      </button>
+      <button type="button" role="tab" class="utab" :class="{ on: tab === 'merge' }" :aria-selected="tab === 'merge'" @click="setTab('merge')">
+        待确认合并 <span v-if="merges?.pending" class="count hot">{{ merges.pending }}</span>
       </button>
     </div>
 
-    <section v-if="tab === 'merge'" class="mq" aria-label="待确认合并">
-      <div class="row between mq-head">
-        <p class="faint">
-          片名相似但没有被自动合并的影片（繁简不同、错别字、年份差一年、只有豆瓣 ID 相同等）。每次增量采集后自动扫描，也可以立即扫描。
-        </p>
+    <!-- 待确认合并：左边队列，右边逐字段对比 -->
+    <template v-if="tab === 'merge'">
+      <div class="mq-intro">
+        <p class="faint">片名相似但没有被自动合并的影片（繁简不同、错别字、年份差一年、只有豆瓣 ID 相同等）。每次增量采集后自动扫描。</p>
         <button type="button" class="btn small" :disabled="scanning" @click="scan">{{ scanning ? '扫描中…' : '立即扫描' }}</button>
       </div>
-      <div v-if="!queue.length" class="card blank">
+      <div v-if="!queue.length" class="panel panel-b blank">
         <p>{{ merges ? '没有待确认的合并。' : '加载中…' }}</p>
       </div>
-      <article v-for="i in queue" :key="i.id" class="card mq-item">
-        <header class="row between">
-          <div class="row">
-            <span class="score mono" :class="{ high: i.score >= 0.85 }" :title="'综合相似度：片名 60% + 年份 20% + 导演主演 20%'">{{ Math.round(i.score * 100) }}%</span>
+      <div v-else class="cols">
+        <section class="panel col-side mq-list" aria-labelledby="mq-title">
+          <div class="panel-h">
+            <h2 id="mq-title">队列 <span class="count">{{ queue.length }}</span></h2>
+            <span v-if="skipped.size" class="hint">已跳过 {{ skipped.size }}</span>
+          </div>
+          <ul class="lrows">
+            <li v-for="i in queue" :key="i.id">
+              <button type="button" class="mq-row" :class="{ on: curMerge?.id === i.id }" :aria-current="curMerge?.id === i.id ? 'true' : undefined" @click="curMergeId = i.id">
+                <span class="score mono" :class="{ high: i.score >= 0.85 }">{{ Math.round(i.score * 100) }}</span>
+                <span class="grow">
+                  <span class="t">{{ i.target.title }} <span class="faint">↔</span> {{ i.video.title }}</span>
+                  <span class="d">{{ i.reasons.join(' · ') || '片名相似' }} · {{ ago(i.createdAt) }}</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </section>
+
+        <section v-if="curMerge" class="panel col-main cmp-panel" aria-labelledby="cmp-title">
+          <div class="panel-h">
+            <h2 id="cmp-title">
+              相似度 <span class="score mono" :class="{ high: curMerge.score >= 0.85 }" title="综合相似度：片名 60% + 年份 20% + 导演主演 20%">{{ Math.round(curMerge.score * 100) }}%</span>
+            </h2>
             <span class="reasons">
-              <span v-for="r in i.reasons" :key="r" class="badge">{{ r }}</span>
+              <span v-for="r in curMerge.reasons" :key="r" class="badge line">{{ r }}</span>
             </span>
           </div>
-          <span class="faint small">{{ ago(i.createdAt) }}</span>
-        </header>
-        <div class="table-wrap">
-          <table class="table cmp">
-            <thead>
-              <tr>
-                <th scope="col"><span class="sr-only">字段</span></th>
-                <th scope="col">已有 <RouterLink :to="`/v/${i.target.id}`" class="mono faint">#{{ i.target.id }}</RouterLink></th>
-                <th scope="col">新采集 <RouterLink :to="`/v/${i.video.id}`" class="mono faint">#{{ i.video.id }}</RouterLink></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="f in FIELDS" :key="f.key" :class="{ diff: differs(i, f.key) }">
-                <th scope="row" class="faint">{{ f.label }}</th>
-                <td>{{ cell(i.target, f.key) }}</td>
-                <td>{{ cell(i.video, f.key) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <footer class="row end wrap">
-          <button type="button" class="btn small ghost" @click="skipped.add(i.id)">跳过</button>
-          <button type="button" class="btn small ghost" :disabled="busy" @click="resolve(i, 'reject')">不是同一部</button>
-          <button type="button" class="btn small" :disabled="busy" title="合并后保留新采集的影片信息" @click="resolve(i, 'merge', 'video')">合并，保留新影片</button>
-          <button type="button" class="btn small primary" :disabled="busy" @click="resolve(i, 'merge')">合并到 #{{ i.target.id }}</button>
-        </footer>
-      </article>
-    </section>
+          <div class="table-wrap">
+            <table class="table cmp">
+              <thead>
+                <tr>
+                  <th scope="col"><span class="sr-only">字段</span></th>
+                  <th scope="col">已有 <RouterLink :to="`/v/${curMerge.target.id}`" class="mono faint">#{{ curMerge.target.id }}</RouterLink></th>
+                  <th scope="col">新采集 <RouterLink :to="`/v/${curMerge.video.id}`" class="mono faint">#{{ curMerge.video.id }}</RouterLink></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="f in FIELDS" :key="f.key" :class="{ diff: differs(curMerge, f.key) }">
+                  <th scope="row">{{ f.label }}</th>
+                  <td>{{ cell(curMerge.target, f.key) }}</td>
+                  <td>{{ cell(curMerge.video, f.key) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="cmp-foot">
+            <span class="faint diff-note"><i class="sw" aria-hidden="true"></i>黄色是两边不一样的字段</span>
+            <div class="a-actions">
+              <button type="button" class="btn small ghost" @click="skip(curMerge)">跳过 <kbd>J</kbd></button>
+              <button type="button" class="btn small ghost" :disabled="busy" @click="resolve(curMerge, 'reject')">不是同一部 <kbd>N</kbd></button>
+              <button type="button" class="btn small" :disabled="busy" title="合并后保留新采集的影片信息" @click="resolve(curMerge, 'merge', 'video')">合并，保留新信息 <kbd>S</kbd></button>
+              <button type="button" class="btn small primary" :disabled="busy" @click="resolve(curMerge, 'merge')">合并到 #{{ curMerge.target.id }} <kbd>M</kbd></button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </template>
 
-    <div v-else class="layout">
-      <section class="card list" aria-label="影片列表">
+    <!-- 全部影片 -->
+    <div v-else class="cols">
+      <section class="panel col-main list" aria-label="影片列表">
         <div class="table-wrap">
           <table class="table vt">
             <thead>
@@ -297,22 +356,22 @@ async function merge() {
                   </span>
                 </td>
                 <td class="faint">{{ v.category ?? '未分类' }}</td>
-                <td class="c-src"><span class="badge mono" :class="{ accent: v.sourceCount > 1 }">{{ v.sourceCount }}</span></td>
+                <td class="c-src"><span class="badge mono" :class="v.sourceCount > 1 ? 'accent' : 'line'">{{ v.sourceCount }}</span></td>
                 <td class="mono faint c-time">{{ ago(v.updatedAt) }}</td>
               </tr>
               <tr v-if="list && !list.items.length" class="none"><td colspan="5" class="faint">没有找到影片</td></tr>
             </tbody>
           </table>
         </div>
-        <PagerNav v-if="list" :page="list.page" :total="list.total" :page-size="list.pageSize" @go="(p) => router.replace({ query: { ...route.query, page: p } })" />
+        <PagerNav v-if="list" class="pager" :page="list.page" :total="list.total" :page-size="list.pageSize" @go="(p) => router.replace({ query: { ...route.query, page: p } })" />
       </section>
 
-      <aside ref="sideEl" class="card side" aria-live="polite">
+      <aside ref="sideEl" class="panel col-side side" aria-live="polite">
         <template v-if="selected">
           <div class="side-head">
             <div>
               <span class="mono faint">#{{ selected.video.id }}</span>
-              <h2 class="title-serif">{{ selected.video.title }}</h2>
+              <h2>{{ selected.video.title }}</h2>
               <p class="faint meta">
                 {{ selected.video.year ?? '年份未知' }} · {{ selected.video.category ?? '未分类' }}
                 <template v-if="selected.video.latestEp"> · 更新到第 {{ selected.video.latestEp }} 集</template>
@@ -322,13 +381,12 @@ async function merge() {
             <RouterLink :to="`/v/${selected.video.id}`" class="btn small ghost">前台查看</RouterLink>
           </div>
 
-          <h3 class="h3">片源 {{ selected.sources.length }}</h3>
-          <ul class="sources">
-            <li v-for="s in selected.sources" :key="s.id" class="src">
-              <div class="src-main">
-                <strong>{{ s.sourceName }}</strong>
-                <span class="faint">{{ s.remoteTitle }}</span>
-                <span class="faint mono small">远端 ID {{ s.remoteVodId }} · {{ s.lines }} 条线路 · {{ s.episodes }} 集<template v-if="s.remarks"> · {{ s.remarks }}</template></span>
+          <h3 class="h3">片源 <span class="count">{{ selected.sources.length }}</span></h3>
+          <ul class="lrows">
+            <li v-for="s in selected.sources" :key="s.id" class="lrow">
+              <div class="grow">
+                <span class="t">{{ s.sourceName }} <span class="faint">{{ s.remoteTitle }}</span></span>
+                <span class="d mono">远端 ID {{ s.remoteVodId }} · {{ s.lines }} 条线路 · {{ s.episodes }} 集<template v-if="s.remarks"> · {{ s.remarks }}</template></span>
               </div>
               <button
                 type="button"
@@ -416,20 +474,22 @@ async function merge() {
 </template>
 
 <style scoped>
-.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-.head h1 { margin: 0 0 6px; }
-.head p { margin: 0; font-size: 14px; max-width: 640px; }
 .search { display: flex; gap: 8px; flex: 0 1 380px; }
 .search .input { flex: 1; }
-.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; margin: 0; padding: 10px 16px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 20px; align-items: start; }
-.list { padding: 4px 0 8px; overflow: hidden; }
-.vt td { padding: 7px 10px; }
-.vt th:first-child, .vt td:first-child { padding-left: 16px; }
-.vt th:last-child, .vt td:last-child { padding-right: 16px; }
+.count.hot { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.small { font-size: 12px; }
+.row.end { justify-content: flex-end; }
+.row.wrap { flex-wrap: wrap; gap: 6px; }
+.field { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+
+/* 影片列表 */
+.list { overflow: hidden; }
+.vt td { padding: 8px 10px; }
+.vt th:first-child, .vt td:first-child { padding-left: 18px; }
+.vt th:last-child, .vt td:last-child { padding-right: 18px; }
 .vt tbody tr:not(.none) { cursor: pointer; }
-.vt tbody tr:not(.none):hover td { background: rgb(255 255 255 / 0.025); }
-.vt tr.on td { background: var(--surface-2); }
+.vt tbody tr:not(.none):hover td { background: var(--surface-2); }
+.vt tr.on td { background: #1d1a16; }
 .vt tr.on td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .c-id { width: 64px; }
 .c-src { width: 56px; text-align: center; }
@@ -438,54 +498,62 @@ async function merge() {
 .vlink { background: none; border: 0; padding: 2px 0; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
 .vlink:hover, tr.on .vlink { color: var(--accent); }
 .vmeta { margin-left: 8px; font-size: 12px; white-space: nowrap; }
-/* 详情跟着列表滚动时吸顶；内容比屏幕高时自己滚 */
-.side { padding: 18px; position: sticky; top: 76px; display: grid; gap: 12px; max-height: calc(100vh - 92px); overflow-y: auto; overscroll-behavior: contain; }
+.pager { margin: 0; padding: 14px 18px; border-top: 1px solid var(--line-soft); }
+
+/* 详情：跟着列表滚动时吸顶，内容比屏幕高时自己滚 */
+.side { padding: 18px; position: sticky; top: 72px; display: grid; gap: 12px; max-height: calc(100vh - 88px); overflow-y: auto; overscroll-behavior: contain; }
 .side-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
-.side-head h2 { margin: 2px 0 4px; font-size: 22px; }
+.side-head h2 { margin: 2px 0 4px; font-size: 20px; }
 .meta { margin: 0; font-size: 13px; }
-.h3 { margin: 6px 0 0; font-size: 14px; color: var(--text-2); }
-.sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.src { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
-.src-main { display: grid; gap: 2px; min-width: 0; font-size: 14px; }
-.small { font-size: 12px; }
+.h3 { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
 .merge { display: flex; gap: 8px; }
 .merge .input { flex: 1; }
-.preview { padding: 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 14px; display: grid; gap: 10px; }
+.preview { padding: 12px; border-radius: 10px; border: 1px solid var(--line); font-size: 14px; display: grid; gap: 10px; }
 .preview p { margin: 0; }
-.row.end { justify-content: flex-end; }
-.empty-side { display: grid; gap: 12px; font-size: 14px; justify-items: start; }
-.empty-side p { margin: 0; }
-.es-title { margin: 0; font-size: 17px; }
-.es-stats { width: 100%; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); padding-top: 12px; }
-.es-stats div { display: grid; gap: 2px; }
-.es-stats dt { font-size: 12px; color: var(--text-3); }
-.es-stats dd { margin: 0; font-size: 20px; font-weight: 600; }
-.es-stats dd.hot { color: var(--accent); }
-.vtabs { display: flex; gap: 4px; margin-bottom: 16px; }
-.count { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; line-height: 18px; }
-.mq { display: grid; gap: 14px; }
-.mq-head p { margin: 0; font-size: 14px; max-width: 760px; }
-.blank { padding: 20px; }
-.blank p { margin: 0; }
-.mq-item { padding: 14px 16px; display: grid; gap: 10px; }
-.score { min-width: 48px; padding: 2px 8px; border-radius: 6px; background: var(--surface-2); text-align: center; font-weight: 700; color: var(--warn); }
-.score.high { color: var(--ok); }
-.reasons { display: flex; flex-wrap: wrap; gap: 4px; }
-.cmp th[scope='row'] { width: 80px; font-weight: 400; }
-.cmp td { width: 45%; }
-.cmp tr.diff td { color: var(--warn); }
-.row.between { justify-content: space-between; }
-.row.wrap { flex-wrap: wrap; gap: 6px; }
 .tmdb { display: grid; gap: 8px; font-size: 14px; }
 .tmdb p { margin: 0; }
 .tmdb-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tmdb-form { display: grid; grid-template-columns: 90px 1fr 80px auto; gap: 8px; align-items: end; }
-.field { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+.empty-side { display: grid; gap: 12px; font-size: 14px; justify-items: start; }
+.empty-side p { margin: 0; }
+.es-title { margin: 0; font-size: 17px; }
+.es-stats { width: 100%; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line-soft); padding-top: 12px; }
+.es-stats div { display: grid; gap: 2px; }
+.es-stats dt { font-size: 12px; color: var(--text-3); }
+.es-stats dd { margin: 0; font-size: 20px; font-weight: 600; }
+.es-stats dd.hot { color: var(--accent); }
+
+/* 待确认合并 */
+.mq-intro { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mq-intro p { margin: 0; font-size: 13px; max-width: 760px; }
+.blank p { margin: 0; }
+.mq-list { align-self: stretch; max-height: calc(100vh - 220px); display: flex; flex-direction: column; }
+.mq-list .lrows { overflow-y: auto; padding: 6px; }
+.mq-list .lrows > li { border-top: 0; }
+.mq-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.mq-row:hover { background: var(--surface-2); }
+.mq-row.on { background: #1d1a16; box-shadow: inset 3px 0 0 var(--accent); }
+.mq-row .grow { flex: 1 1 auto; min-width: 0; display: grid; line-height: 1.4; }
+.mq-row .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mq-row .d { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.score { flex: none; min-width: 40px; padding: 1px 8px; border-radius: 6px; background: var(--tint-warn); text-align: center; font-weight: 700; font-size: 13px; color: var(--warn); }
+.score.high { background: var(--tint-ok); color: var(--ok-text); }
+.reasons { display: flex; flex-wrap: wrap; gap: 4px; }
+.cmp th[scope='row'] { width: 80px; font-weight: 400; color: var(--text-3); }
+.cmp th:first-child, .cmp td:first-child { padding-left: 18px; }
+.cmp td { width: 45%; }
+.cmp tr.diff td { color: var(--warn); background: rgb(243 211 92 / 0.04); }
+.cmp-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 18px; border-top: 1px solid var(--line-soft); }
+.diff-note { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.sw { width: 10px; height: 10px; border-radius: 2px; background: var(--warn); }
+.cmp-foot .btn kbd { margin-left: 4px; }
+
 @media (max-width: 560px) {
   .tmdb-form { grid-template-columns: 1fr 1fr; }
+  .cmp-foot kbd { display: none; }
 }
 @media (max-width: 960px) {
-  .layout { grid-template-columns: 1fr; }
   .side { position: static; max-height: none; }
+  .mq-list { max-height: 320px; }
 }
 </style>

@@ -2,8 +2,7 @@
 import type { AdminTask, OffsiteInfo, OffsiteKind, SmtpInfo, SmtpSecurity, SystemInfo } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { api } from '../../api.ts';
-import AdminNav from '../../components/AdminNav.vue';
-import SectionLayout, { type SectionItem, type SectionTone } from '../../components/SectionLayout.vue';
+import { refreshAdminStatus } from '../../lib/adminStatus.ts';
 import { ago } from '../../lib/time.ts';
 
 const info = ref<SystemInfo | null>(null);
@@ -48,7 +47,7 @@ async function act(key: string, fn: () => Promise<string>) {
   busy.value = key;
   try {
     flash(await fn());
-    await refresh();
+    await Promise.all([refresh(), refreshAdminStatus()]);
   } catch (e) {
     flash((e as Error).message);
   } finally {
@@ -239,33 +238,80 @@ async function clearImages() {
   await act('img', async () => `已删除 ${(await api.admin.clearImageCache()).removed} 个缓存文件`);
 }
 
-// ---------- 分组导航 ----------
-type Tone = SectionTone;
-const nav = (id: string, label: string, status: string, tone: Tone): SectionItem => ({ id, label, status, tone });
+// ---------- 顶部服务状态 ----------
+type Tone = 'ok' | 'warn' | 'bad' | 'off';
+interface Service {
+  id: string;
+  label: string;
+  status: string;
+  tone: Tone;
+  sub: string;
+}
 
-/** 左侧导航：每组一眼能看到状态，出错的标红 */
-const sections = computed<SectionItem[]>(() => {
+/** 顶部一排服务卡片：每项一眼能看到状态，出错的标红，点了跳到对应设置 */
+const services = computed<Service[]>(() => {
   const i = info.value;
   if (!i) return [];
   const failed = i.tasks.filter((t) => t.lastError).length;
   const running = i.tasks.filter((t) => t.running).length;
-  const svc = (configured: boolean, err: string | null | undefined): [string, Tone] =>
-    err ? ['出错', 'bad'] : configured ? ['已配置', 'ok'] : ['未配置', 'off'];
+  const svc = (configured: boolean, err: string | null | undefined): [string, Tone] => (err ? ['出错', 'bad'] : configured ? ['已配置', 'ok'] : ['未配置', 'off']);
+  const lastBackup = i.backups.files[0];
+  const imgPct = i.images.maxMb ? Math.round((i.images.bytes / (i.images.maxMb * 1024 * 1024)) * 100) : 0;
   return [
-    i.backups.available
-      ? nav('sec-backup', '数据库备份', `${i.backups.files.length} 份`, i.backups.files.length ? 'ok' : 'off')
-      : nav('sec-backup', '数据库备份', '不可用', 'bad'),
-    i.offsite.kind === 'none'
-      ? nav('sec-offsite', '异地备份', '未启用', 'off')
-      : nav('sec-offsite', '异地备份', i.offsite.lastError ? '上传失败' : i.offsite.kind === 's3' ? 'S3' : 'WebDAV', i.offsite.lastError ? 'bad' : 'ok'),
-    nav('sec-tmdb', 'TMDB 元数据', ...svc(i.tmdb.configured, i.tmdb.lastError)),
-    nav('sec-smtp', '邮件服务', ...svc(i.smtp.configured, i.smtp.lastError)),
-    nav('sec-images', '海报缓存', i.images.enabled ? '代理中' : '已关闭', i.images.enabled ? 'ok' : 'off'),
-    failed
-      ? nav('sec-tasks', '后台任务', `${failed} 个失败`, 'bad')
-      : nav('sec-tasks', '后台任务', running ? `${running} 个运行中` : `${i.tasks.length} 个`, running ? 'ok' : 'off'),
+    {
+      id: 'sec-backup',
+      label: '数据库备份',
+      ...(i.backups.available
+        ? { status: `${i.backups.files.length} 份`, tone: i.backups.files.length ? ('ok' as const) : ('warn' as const) }
+        : { status: '不可用', tone: 'bad' as const }),
+      sub: lastBackup ? `最近 ${ago(lastBackup.createdAt)} · ${size(lastBackup.size)}` : '还没有备份',
+    },
+    {
+      id: 'sec-offsite',
+      label: '异地备份',
+      ...(i.offsite.kind === 'none'
+        ? { status: '未启用', tone: 'off' as const }
+        : { status: i.offsite.lastError ? '上传失败' : i.offsite.kind === 's3' ? 'S3' : 'WebDAV', tone: i.offsite.lastError ? ('bad' as const) : ('ok' as const) }),
+      sub: i.offsite.kind === 'none' ? '服务器坏了就没有备份' : i.offsite.uploading ? '上传中…' : i.offsite.lastUploadAt ? `上次上传 ${ago(i.offsite.lastUploadAt)}` : '还没有上传过',
+    },
+    {
+      id: 'sec-tasks',
+      label: '后台任务',
+      ...(failed
+        ? { status: `${failed} 个失败`, tone: 'bad' as const }
+        : { status: running ? `${running} 个运行中` : '正常', tone: 'ok' as const }),
+      sub: `${i.tasks.length} 个定时任务`,
+    },
+    {
+      id: 'sec-tmdb',
+      label: 'TMDB 元数据',
+      ...(([status, tone]) => ({ status, tone }))(svc(i.tmdb.configured, i.tmdb.lastError)),
+      sub: i.tmdb.configured ? `已匹配 ${i.tmdb.counts.matched.toLocaleString()} · 待匹配 ${i.tmdb.counts.pending}` : '评分、简介、播出日期不可用',
+    },
+    {
+      id: 'sec-smtp',
+      label: '邮件服务',
+      ...(([status, tone]) => ({ status, tone }))(svc(i.smtp.configured, i.smtp.lastError)),
+      sub: i.smtp.configured ? i.smtp.host : '用户收不到邮件提醒',
+    },
+    {
+      id: 'sec-images',
+      label: '海报缓存',
+      status: i.images.enabled ? '代理中' : '已关闭',
+      tone: i.images.enabled ? (imgPct >= 90 ? 'warn' : 'ok') : 'off',
+      sub: i.images.enabled ? `${size(i.images.bytes)} · 已用 ${imgPct}%` : '浏览器直连资源站',
+    },
   ];
 });
+
+function jump(id: string) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  el.classList.remove('flash');
+  void el.offsetWidth;
+  el.classList.add('flash');
+}
 
 // ---------- 任务 ----------
 const runTask = (t: AdminTask) =>
@@ -277,20 +323,29 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
 </script>
 
 <template>
-  <div class="container page">
-    <AdminNav />
-    <div class="head">
+  <div class="a-page">
+    <div class="a-head">
       <div>
-        <h1 class="title-serif">系统与备份</h1>
-        <p class="faint">数据库备份、TMDB 元数据、海报缓存和后台任务。任务失败时会给打开了“系统告警”的管理员发站内信和推送。</p>
+        <h1>系统与备份</h1>
+        <p class="a-sub">数据库备份、TMDB 元数据、海报缓存和后台任务。任务失败时会给打开了“系统告警”的管理员发站内信和推送。</p>
       </div>
     </div>
 
     <p v-if="error" class="error-box">{{ error }}</p>
-    <p v-if="toast" class="toast" role="status">{{ toast }}</p>
+    <p v-if="toast" class="a-toast" role="status">{{ toast }}</p>
     <p v-if="!info && !error" class="empty">加载中…</p>
 
-    <SectionLayout v-if="info" :sections="sections" label="系统设置分组">
+    <template v-if="info">
+    <nav class="svc-grid" aria-label="服务状态">
+      <a v-for="v in services" :key="v.id" :href="`#${v.id}`" class="svc" :class="v.tone" @click.prevent="jump(v.id)">
+        <span class="svc-k"><span class="dot" :class="v.tone" aria-hidden="true"></span>{{ v.label }}</span>
+        <span class="svc-v">{{ v.status }}</span>
+        <span class="svc-s">{{ v.sub }}</span>
+      </a>
+    </nav>
+
+    <div class="cols">
+    <div class="col-main">
       <!-- 备份 -->
       <section id="sec-backup" class="card pad" aria-labelledby="bk-title">
         <div class="sh">
@@ -484,6 +539,30 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
         </details>
       </section>
 
+
+
+
+    </div>
+    <div class="col-side">
+      <!-- 任务 -->
+      <section id="sec-tasks" class="card pad" aria-labelledby="task-title">
+        <div class="sh">
+          <h2 id="task-title">后台任务</h2>
+          <span class="faint small">{{ info.tasks.length }} 个定时任务</span>
+        </div>
+        <ul class="lrows tasks">
+          <li v-for="t in info.tasks" :key="t.name" class="lrow">
+            <span class="dot" :class="t.running ? 'run' : t.lastError ? 'bad' : t.lastRunAt ? 'ok' : 'off'" aria-hidden="true"></span>
+            <div class="grow">
+              <span class="t">{{ t.label }} <span class="faint tmeta">{{ every(t) }} · {{ t.running ? '运行中…' : t.lastRunAt ? ago(t.lastRunAt) : '从未运行' }}</span></span>
+              <span class="d wrap" :class="{ bad: t.lastError }">{{ t.lastError ? `失败：${t.lastError}` : (t.lastResult ?? '—') }}</span>
+            </div>
+            <button type="button" class="btn small ghost" :disabled="t.running || busy === `task:${t.name}`" :aria-label="`运行${t.label}`" @click="runTask(t)">
+              {{ t.running || busy === `task:${t.name}` ? '运行中…' : '运行' }}
+            </button>
+          </li>
+        </ul>
+      </section>
       <!-- TMDB -->
       <section id="sec-tmdb" class="card pad" aria-labelledby="tmdb-title">
         <div class="sh">
@@ -523,7 +602,6 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
           </div>
         </form>
       </section>
-
       <!-- 邮件 -->
       <section id="sec-smtp" class="card pad" aria-labelledby="smtp-title">
         <div class="sh">
@@ -578,7 +656,6 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
           <button type="submit" class="btn small" :disabled="busy === 'smtp-test' || !testTo.trim()">{{ busy === 'smtp-test' ? '发送中…' : '发送测试邮件' }}</button>
         </form>
       </section>
-
       <!-- 图片缓存 -->
       <section id="sec-images" class="card pad" aria-labelledby="img-title">
         <div class="sh">
@@ -604,97 +681,66 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
         </template>
         <p v-else class="faint small">IMAGE_PROXY=false：浏览器直接加载资源站的海报地址。</p>
       </section>
-
-      <!-- 任务 -->
-      <section id="sec-tasks" class="card pad" aria-labelledby="task-title">
-        <div class="sh">
-          <h2 id="task-title">后台任务</h2>
-          <span class="faint small">{{ info.tasks.length }} 个定时任务</span>
-        </div>
-        <div class="tasks" role="table" aria-labelledby="task-title">
-          <div class="trow thead" role="row">
-            <span role="columnheader">任务</span>
-            <span role="columnheader">频率 · 上次</span>
-            <span role="columnheader">结果</span>
-            <span role="columnheader"><span class="sr-only">操作</span></span>
-          </div>
-          <div v-for="t in info.tasks" :key="t.name" class="trow" role="row">
-            <span class="tname" role="cell">
-              <i class="dot" :class="t.running ? 'run' : t.lastError ? 'bad' : t.lastRunAt ? 'ok' : ''" aria-hidden="true"></i>
-              <strong>{{ t.label }}</strong>
-            </span>
-            <span class="tmeta faint" role="cell">{{ every(t) }} · {{ t.running ? '运行中…' : t.lastRunAt ? ago(t.lastRunAt) : '从未运行' }}</span>
-            <span class="tres" role="cell" :class="t.lastError ? 'bad' : 'muted'">{{ t.lastError ? `失败：${t.lastError}` : (t.lastResult ?? '—') }}</span>
-            <span class="tact" role="cell">
-              <button type="button" class="btn small ghost" :disabled="t.running || busy === `task:${t.name}`" :aria-label="`运行${t.label}`" @click="runTask(t)">
-                {{ t.running || busy === `task:${t.name}` ? '运行中…' : '运行' }}
-              </button>
-            </span>
-          </div>
-        </div>
-      </section>
-    </SectionLayout>
+    </div>
+    </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
-.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-.head h1 { margin: 0 0 6px; }
-.head p { margin: 0; font-size: 14px; max-width: 720px; }
-.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; margin: 0; padding: 10px 16px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); }
-.pad { padding: 18px; display: grid; gap: 12px; }
-.sh { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.sh h2 { margin: 0; font-size: 17px; }
+/* 顶部服务状态：一排可点的卡片，跳到下面对应的设置 */
+.svc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr)); gap: 10px; }
+.svc { display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.svc:hover { border-color: #3a352f; }
+.svc.bad { border-color: #3a231e; background: #1a1311; }
+.svc.warn { border-color: #3a3320; }
+.svc-k { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+.svc-v { font-size: 16px; font-weight: 700; }
+.svc.bad .svc-v { color: var(--bad-text); }
+.svc.warn .svc-v { color: var(--warn); }
+.svc.off .svc-v { color: var(--text-3); }
+.svc-s { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 每块设置：面板样式，标题行带分隔线 */
+.pad { padding: 0 18px 18px; display: grid; gap: 12px; scroll-margin-top: 72px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.pad.flash { animation: hl 1.4s ease-out; }
+@keyframes hl { from { border-color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .pad.flash { animation: none; } }
+.sh { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 -18px; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
+.sh h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .small { font-size: 13px; }
 .pad p { margin: 0; }
 .pad a { color: var(--accent); }
 .path { word-break: break-all; }
 .files { list-style: none; margin: 0; padding: 0; display: grid; }
-.files li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.files li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--row-line); }
 .files li:last-child { border-bottom: 0; }
 .fmain { display: grid; gap: 2px; flex: 1; min-width: 0; }
-.tasks { display: grid; font-size: 13px; }
-.trow { display: grid; grid-template-columns: 150px 170px minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
-.thead { padding: 0 0 6px; border-top: 0; font-size: 12px; color: var(--text-3); }
-.tname { display: flex; align-items: center; gap: 8px; font-size: 14px; min-width: 0; }
-.tres { overflow-wrap: anywhere; }
-.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
-.dot.ok { background: var(--ok); }
-.dot.bad { background: var(--bad); }
-.dot.run { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: 0.3; } }
-@media (max-width: 640px) {
-  .thead { display: none; }
-  .trow { grid-template-columns: minmax(0, 1fr) auto; }
-  .tname { grid-column: 1; grid-row: 1; }
-  .tmeta, .tres { grid-column: 1; padding-left: 15px; font-size: 12px; }
-  .tact { grid-column: 2; grid-row: 1 / span 3; }
-}
 .fmain .mono { overflow: hidden; text-overflow: ellipsis; }
-.bad { color: var(--bad); }
+.tasks .lrow { align-items: flex-start; }
+.tasks .dot { margin-top: 7px; }
+.tasks .btn { align-self: center; }
+.tmeta { font-weight: 400; font-size: 12px; }
+.lrow .d.wrap { white-space: normal; overflow-wrap: anywhere; }
+.lrow .d.bad { color: var(--bad-text); }
+.bad { color: var(--bad-text); }
 .stats { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 14px; }
 .form { display: grid; gap: 12px; }
 .field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
 .two { display: grid; grid-template-columns: 1fr 120px; gap: 12px; }
 .half { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.test-row { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.test-row { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
 .test-row .input { flex: 1; min-width: 0; min-height: 36px; }
 @media (max-width: 520px) {
   .half { grid-template-columns: 1fr; }
 }
 .hint { font-size: 12px; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
-.enc { border: 0; margin: 0; padding: 12px 0 0; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+.enc { border: 0; margin: 0; padding: 12px 0 0; border-top: 1px solid var(--line-soft); display: grid; gap: 12px; }
 .guide summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
 .guide ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; color: var(--text-2); }
 .row.end { justify-content: flex-end; gap: 8px; }
 .meter { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--accent); }
-.rekey {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  justify-content: space-between;
-}
+.rekey { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
 </style>

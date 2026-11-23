@@ -19,19 +19,29 @@
     "AdminDashboard.dc.html":  { "x": 0,    "y": 5650, "w": 1440, "h": 1400, "title": "后台 · 仪表盘", "expand": "fill" },
     "AdminSources.dc.html":    { "x": 1520, "y": 5650, "w": 1440, "h": 1500, "title": "后台 · 采集源与健康", "expand": "fill" },
     "AdminAdRules.dc.html":    { "x": 3040, "y": 5650, "w": 1440, "h": 1600, "title": "后台 · 去广告规则与调试", "expand": "fill", "is_interactive": true },
-    "AdminVideos.dc.html":     { "x": 4560, "y": 5650, "w": 1440, "h": 1300, "title": "后台 · 影片合并", "expand": "fill" }
+    "AdminVideos.dc.html":     { "x": 4560, "y": 5650, "w": 1440, "h": 1300, "title": "后台 · 影片合并", "expand": "fill" },
+    "admin-v2/Dashboard.dc.html":       { "x": 0,    "y": 7850, "w": 1440, "h": 1500, "title": "新后台 · 仪表盘", "expand": "fill" },
+    "admin-v2/Sources.dc.html":         { "x": 1520, "y": 7850, "w": 1440, "h": 1500, "title": "新后台 · 采集源", "expand": "fill" },
+    "admin-v2/AdRules.dc.html":         { "x": 3040, "y": 7850, "w": 1440, "h": 1600, "title": "新后台 · 去广告", "expand": "fill" },
+    "admin-v2/Videos.dc.html":          { "x": 4560, "y": 7850, "w": 1440, "h": 1400, "title": "新后台 · 影片与合并", "expand": "fill" },
+    "admin-v2/Users.dc.html":           { "x": 6080, "y": 7850, "w": 1440, "h": 1200, "title": "新后台 · 用户与邀请码", "expand": "fill" },
+    "admin-v2/System.dc.html":          { "x": 7600, "y": 7850, "w": 1440, "h": 1500, "title": "新后台 · 系统与备份", "expand": "fill" },
+    "admin-v2/MobileDashboard.dc.html": { "x": 9120, "y": 7850, "w": 390,  "h": 844,  "title": "新后台 · 手机仪表盘" }
   },
   "order": [
     "Main.dc.html", "Browse.dc.html", "Search.dc.html", "Detail.dc.html",
     "Player.dc.html", "Following.dc.html", "Settings.dc.html", "Login.dc.html",
     "MobileHome.dc.html", "MobilePlayer.dc.html", "MobileFollowing.dc.html",
-    "AdminDashboard.dc.html", "AdminSources.dc.html", "AdminAdRules.dc.html", "AdminVideos.dc.html"
+    "AdminDashboard.dc.html", "AdminSources.dc.html", "AdminAdRules.dc.html", "AdminVideos.dc.html",
+    "admin-v2/Dashboard.dc.html", "admin-v2/Sources.dc.html", "admin-v2/AdRules.dc.html", "admin-v2/Videos.dc.html",
+    "admin-v2/Users.dc.html", "admin-v2/System.dc.html", "admin-v2/MobileDashboard.dc.html"
   ],
   "notes": {
     "row1": { "x": 0, "y": -300, "text": "前台 · 发现与浏览", "kind": "title1", "maxW": 6000 },
     "row2": { "x": 0, "y": 2200, "text": "前台 · 播放、追剧与账户", "kind": "title1", "maxW": 6000 },
     "row3": { "x": 0, "y": 4100, "text": "移动端", "kind": "title1", "maxW": 1330 },
-    "row4": { "x": 0, "y": 5350, "text": "管理后台", "kind": "title1", "maxW": 6000 }
+    "row4": { "x": 0, "y": 5350, "text": "管理后台", "kind": "title1", "maxW": 6000 },
+    "row5": { "x": 0, "y": 7550, "text": "管理后台 · 重构版", "kind": "title1", "maxW": 9510 }
   },
   "designSystems": []
 }

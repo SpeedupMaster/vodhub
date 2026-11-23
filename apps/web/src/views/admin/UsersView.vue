@@ -2,7 +2,6 @@
 import type { InviteItem, UserAdminItem, UserRole, UsersOverview } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { api } from '../../api.ts';
-import AdminNav from '../../components/AdminNav.vue';
 import { user as me } from '../../lib/session.ts';
 import { ago } from '../../lib/time.ts';
 
@@ -137,6 +136,21 @@ function loginLine(u: UserAdminItem) {
   return parts.join(' · ');
 }
 
+/** 顶部统计：账号、管理员、30 天内看过东西的人、还能用的邀请码 */
+const stats = computed(() => {
+  const d = data.value;
+  if (!d) return null;
+  return {
+    users: d.users.length,
+    disabled: d.users.filter((u) => u.disabled).length,
+    admins: d.users.filter((u) => u.owner || u.role === 'admin').length,
+    active30: d.users.filter((u) => u.watch30 > 0).length,
+    watch30: d.users.reduce((n, u) => n + u.watch30, 0),
+    invites: d.invites.filter((i) => i.state === 'active').length,
+    twoFactor: d.users.filter((u) => u.twoFactor).length,
+  };
+});
+
 /** 观看时长：不到 1 小时显示分钟 */
 function hours(sec: number) {
   if (sec < 3600) return `${Math.round(sec / 60)} 分钟`;
@@ -145,44 +159,72 @@ function hours(sec: number) {
 </script>
 
 <template>
-  <div class="container page">
-    <AdminNav />
-    <div class="head">
+  <div class="a-page">
+    <div class="a-head">
       <div>
-        <h1 class="title-serif">用户</h1>
-        <p class="faint">用邀请码添加家人朋友。每个人有自己的观看记录、追剧和推送设置；只有管理员能进后台。</p>
+        <h1>用户与邀请码</h1>
+        <p class="a-sub">用邀请码添加家人朋友。每个人有自己的观看记录、追剧和推送设置；只有管理员能进后台。</p>
       </div>
     </div>
 
     <p v-if="error" class="error-box">{{ error }}</p>
-    <p v-if="toast" class="toast" role="status">{{ toast }}</p>
+    <p v-if="toast" class="a-toast" role="status">{{ toast }}</p>
     <p v-if="!data && !error" class="empty">加载中…</p>
 
     <template v-if="data">
-      <div v-if="!data.authRequired" class="card notice">
+      <div v-if="!data.authRequired" class="notice warn">
+        <span class="dot warn" aria-hidden="true"></span>
         <div class="ntext">
-          <h2>现在是免密码模式</h2>
-          <p class="faint small">没有设置 SITE_PASSWORD，站长也没有设置密码：任何能打开网站的人都是站长，没法区分用户。给站长设置密码后就能用邀请码添加别人。</p>
+          <strong>现在是免密码模式</strong>
+          <span class="muted">没有设置 SITE_PASSWORD，站长也没有设置密码：任何能打开网站的人都是站长，没法区分用户。给站长设置密码后就能用邀请码添加别人。</span>
         </div>
         <RouterLink to="/account" class="btn small primary">去设置密码</RouterLink>
       </div>
 
-      <div class="grid">
+      <div v-if="stats" class="stat-strip">
+        <div class="stat">
+          <span class="k">账号</span>
+          <span class="v">{{ stats.users }}</span>
+          <span class="s">{{ stats.disabled ? `其中 ${stats.disabled} 个已停用` : '全部可用' }}</span>
+        </div>
+        <div class="stat">
+          <span class="k">管理员</span>
+          <span class="v">{{ stats.admins }}</span>
+          <span class="s">含站长</span>
+        </div>
+        <div class="stat">
+          <span class="k">近 30 天在看</span>
+          <span class="v">{{ stats.active30 }}<small> / {{ stats.users }}</small></span>
+          <span class="s">合计 {{ hours(stats.watch30) }}</span>
+        </div>
+        <div class="stat">
+          <span class="k">两步验证</span>
+          <span class="v" :class="{ ok: stats.twoFactor === stats.users }">{{ stats.twoFactor }}<small> / {{ stats.users }}</small></span>
+          <span class="s">开启的账号</span>
+        </div>
+        <div class="stat">
+          <span class="k">可用邀请码</span>
+          <span class="v">{{ stats.invites }}</span>
+          <span class="s">{{ data.authRequired ? '可以发给别人注册' : '免密码模式下不能邀请' }}</span>
+        </div>
+      </div>
+
+      <div class="cols">
         <!-- 用户 -->
-        <section class="card pad" aria-labelledby="u-title">
-          <div class="sh">
-            <h2 id="u-title">账号 <span class="faint mono small">{{ data.users.length }}</span></h2>
+        <section class="panel col-main" aria-labelledby="u-title">
+          <div class="panel-h">
+            <h2 id="u-title">账号 <span class="count">{{ data.users.length }}</span></h2>
           </div>
-          <ul class="list users">
+          <ul class="list users panel-b">
             <li v-for="u in data.users" :key="u.key" :class="{ off: u.disabled }">
               <span class="avatar" aria-hidden="true">{{ u.displayName.slice(0, 1).toUpperCase() }}</span>
               <div class="lmain">
                 <span class="uline">
                   <strong>{{ u.displayName }}</strong>
                   <span class="faint mono small">@{{ u.username }}</span>
-                  <span class="role small" :class="{ admin: u.role === 'admin' }">{{ roleText(u) }}</span>
-                  <span v-if="u.disabled" class="role small bad">已停用</span>
-                  <span v-if="u.twoFactor" class="role small ok" title="开启了两步验证">两步验证</span>
+                  <span class="badge" :class="u.owner || u.role === 'admin' ? 'accent' : 'line'">{{ roleText(u) }}</span>
+                  <span v-if="u.disabled" class="badge bad">已停用</span>
+                  <span v-if="u.twoFactor" class="badge ok" title="开启了两步验证">两步验证</span>
                   <span v-if="u.key === me?.key" class="faint small">（你）</span>
                 </span>
                 <span v-if="loginLine(u)" class="small" :class="u.owner && !u.hasPassword && !data.sitePassword ? 'warn' : 'faint'">{{ loginLine(u) }}</span>
@@ -211,11 +253,12 @@ function hours(sec: number) {
         </section>
 
         <!-- 邀请码 -->
-        <section class="card pad" aria-labelledby="inv-title">
-          <div class="sh">
+        <section class="panel col-side" aria-labelledby="inv-title">
+          <div class="panel-h">
             <h2 id="inv-title">邀请码</h2>
-            <label class="check small"><input v-model="showAllInvites" type="checkbox" /> 显示已失效的</label>
+            <label class="end check small"><input v-model="showAllInvites" type="checkbox" /> 显示已失效的</label>
           </div>
+          <div class="panel-b pad">
           <p v-if="!data.authRequired" class="locked faint small">免密码模式下不能邀请别人——打开网站的人都会是站长。设置站长密码后，这里就能生成邀请码。</p>
           <form v-else class="form" aria-label="生成邀请码" @submit.prevent="createInvite">
             <div class="three">
@@ -269,7 +312,7 @@ function hours(sec: number) {
                 </span>
                 <span v-if="i.users.length" class="small muted">注册：{{ i.users.join('、') }}</span>
               </div>
-              <span class="state small" :class="i.state">{{ STATE_TEXT[i.state] }}</span>
+              <span class="badge" :class="i.state === 'active' ? 'ok' : 'line'">{{ STATE_TEXT[i.state] }}</span>
               <span class="ops">
                 <button v-if="i.state === 'active'" type="button" class="btn small ghost" @click="copy(linkOf(i.code), '注册链接')">复制链接</button>
                 <button v-if="i.state === 'active'" type="button" class="btn small ghost danger" :disabled="busy === `inv:${i.id}`" @click="revoke(i)">作废</button>
@@ -278,6 +321,7 @@ function hours(sec: number) {
             </li>
             <li v-if="!invites.length && (data.authRequired || showAllInvites)" class="faint small">{{ showAllInvites ? '还没有生成过邀请码' : '没有可用的邀请码' }}</li>
           </ul>
+          </div>
         </section>
       </div>
     </template>
@@ -298,54 +342,37 @@ function hours(sec: number) {
 </template>
 
 <style scoped>
-.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-.head h1 { margin: 0 0 6px; }
-.head p { margin: 0; font-size: 14px; max-width: 720px; }
-.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; margin: 0; padding: 10px 16px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); }
-/* 账号是主体放左边宽的一栏，邀请码放右边 */
-.grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 20px; align-items: start; }
-.pad { padding: 18px; display: grid; gap: 12px; }
-.pad p { margin: 0; }
-.notice { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 20px; padding: 16px 18px; border-color: rgb(243 211 92 / 0.45); background: linear-gradient(90deg, rgb(243 211 92 / 0.06), transparent 60%), var(--surface); }
-.ntext { display: grid; gap: 4px; flex: 1 1 420px; }
-.ntext p { margin: 0; }
-.notice h2 { margin: 0; font-size: 16px; color: var(--warn); }
+.ntext { display: grid; gap: 2px; flex: 1 1 420px; }
+.notice { align-items: center; flex-wrap: wrap; }
 .locked { padding: 12px 14px; border-radius: 8px; border: 1px dashed var(--line); }
-.sh { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.sh h2 { margin: 0; font-size: 17px; }
+.pad { display: grid; gap: 12px; }
+.pad p { margin: 0; }
 .small { font-size: 13px; }
 .form { display: grid; gap: 12px; }
-.row.end { align-items: center; }
 .field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
 .three { display: grid; grid-template-columns: 1fr 90px 1fr; gap: 10px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
-.row.end { justify-content: flex-end; }
-.check { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); cursor: pointer; }
-.created { display: grid; gap: 8px; padding: 12px 14px; border-radius: 8px; background: var(--surface-2); }
+.row.end { justify-content: flex-end; align-items: center; }
+.check { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); cursor: pointer; font-weight: 400; }
+.created { display: grid; gap: 8px; padding: 12px 14px; border-radius: 10px; background: #2e2614; }
 .code { font-size: 20px; letter-spacing: 0.06em; color: var(--accent); user-select: all; word-break: break-all; }
-.list { list-style: none; margin: 0; padding: 0; display: grid; }
-.list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.list { list-style: none; margin: 0; display: grid; }
+.list:not(.panel-b) { padding: 0; }
+.list li { display: flex; align-items: center; gap: 10px 12px; padding: 12px 0; border-top: 1px solid var(--row-line); flex-wrap: wrap; }
+.list li:first-child { border-top: 0; }
 .list li.off .lmain { opacity: 0.6; }
+.users.panel-b { padding-top: 4px; padding-bottom: 4px; }
 .lmain { flex: 1 1 200px; min-width: 0; display: grid; gap: 3px; }
-.uline { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.uline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .ustats { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--text-3); }
 .ustats b { color: var(--text-2); font-weight: 500; }
 .warn { color: var(--warn); }
 .ops { display: flex; gap: 4px; flex-wrap: wrap; }
-.state { padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-3); }
-.state.active { color: var(--ok); }
 .users li { align-items: flex-start; }
 .users .ops, .users li > .btn { align-self: center; }
 .avatar { flex: none; width: 34px; height: 34px; border-radius: 999px; display: grid; place-items: center; background: var(--surface-2); color: var(--accent); font-weight: 700; }
-.role { padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); }
-.role.admin { color: var(--accent); }
-.role.ok { color: var(--ok); }
-.bad { color: var(--bad); }
 .backdrop { position: fixed; inset: 0; z-index: 70; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; padding: 20px; }
 .dialog { width: min(420px, 100%); padding: 22px; display: grid; gap: 12px; }
 .dialog h2 { margin: 0; font-size: 18px; }
 .dialog p { margin: 0; }
-@media (max-width: 960px) {
-  .grid { grid-template-columns: 1fr; }
-}
 </style>

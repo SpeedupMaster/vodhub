@@ -92,20 +92,21 @@ export class DashboardService {
               ? `连续 ${h.consecutiveFails} 次失败 · 等待半开探测`
               : `连续 ${h.consecutiveFails} 次失败 · ${h.openUntil ? `${hhmm(h.openUntil)} 后半开探测` : ''}`,
           href,
+          sourceId: s.id,
         });
       } else if (h.status === 'degraded' || h.status === 'down') {
-        todos.push({ kind: 'degraded', text: `${s.name} 健康分 ${h.score}`, sub: h.status === 'down' ? '不可用，播放时排在最后' : '降级，播放优先级降低', href });
+        todos.push({ kind: 'degraded', text: `${s.name} 健康分 ${h.score}`, sub: h.status === 'down' ? '不可用，播放时排在最后' : '降级，播放优先级降低', href, sourceId: s.id });
       }
-      if (h.stale) todos.push({ kind: 'stale', text: `${s.name} 已停更`, sub: `超过 48 小时没有新数据`, href });
+      if (h.stale) todos.push({ kind: 'stale', text: `${s.name} 已停更`, sub: `超过 48 小时没有新数据`, href, sourceId: s.id });
       const unmapped = s.categoriesTotal - s.categoriesMapped;
-      if (unmapped > 0) todos.push({ kind: 'categories', text: `${s.name} 有 ${unmapped} 个分类未绑定`, sub: '未绑定分类下的影片不会入库', href });
+      if (unmapped > 0) todos.push({ kind: 'categories', text: `${s.name} 有 ${unmapped} 个分类未绑定`, sub: '未绑定分类下的影片不会入库', href, sourceId: s.id });
     }
 
     const pendingMerges = (await this.extra.merges?.pendingCount()) ?? 0;
     if (pendingMerges > 0)
       todos.push({ kind: 'merge', text: `${pendingMerges} 条影片待确认合并`, sub: '片名相似但没有自动合并，需要人工确认', href: '/admin/videos?tab=merge' });
     for (const t of this.tasks.list()) {
-      if (t.lastError) todos.push({ kind: 'task', text: `${t.label}失败`, sub: t.lastError.slice(0, 80), href: '/admin/system' });
+      if (t.lastError) todos.push({ kind: 'task', text: `${t.label}失败`, sub: t.lastError.slice(0, 80), href: '/admin/system', task: t.name });
     }
     if (this.extra.backups) {
       const age = await this.extra.backups.ageHours();
@@ -131,6 +132,7 @@ export class DashboardService {
       todos,
       tasks: this.tasks.list(),
       schedulerOn: this.tasks.isStarted,
+      pendingMerges,
     };
   }
 }

@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 新后台 · 去广告</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 14px; line-height: 1.55; display: flex; flex-wrap: wrap; align-items: stretch">
+
+  <aside style="flex: 1 1 232px; max-width: 100%; box-sizing: border-box; background: #131110; border-right: 1px solid #221F1C; padding: 18px 12px; display: flex; flex-direction: column; gap: 14px">
+    <a href="../Main.dc.html" style="display: flex; align-items: center; gap: 10px; color: #F2EEE8; padding: 2px 8px">
+      <span style="width: 26px; height: 26px; border-radius: 7px; background: {{accent}}; display: flex; align-items: center; justify-content: center"><svg width="12" height="12" viewBox="0 0 24 24" fill="#1A1206" aria-hidden="true"><path d="M7 4l13 8-13 8z"></path></svg></span>
+      <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 17px">VodHub</span>
+      <span style="font-size: 11px; color: #B5ADA3; border: 1px solid #2C2824; border-radius: 4px; padding: 0 5px">后台</span>
+    </a>
+    <button type="button" style="height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px; border: 1px solid #2C2824; background: #0E0D0C; color: #8F877D; font: inherit; font-size: 13px; cursor: pointer; text-align: left">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"></path></svg>
+      <span style="flex: 1">搜索影片、源、设置</span>
+      <kbd style="font-family: 'JetBrains Mono', monospace; font-size: 11px; border: 1px solid #2C2824; border-radius: 4px; padding: 0 5px; color: #B5ADA3">Ctrl K</kbd>
+    </button>
+    <nav aria-label="后台导航" style="display: flex; flex-direction: column; gap: 12px">
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <span style="padding: 0 10px 4px; font-size: 11px; letter-spacing: 0.08em; color: #8F877D">{{g.label}}</span>
+          <sc-for list="{{g.items}}" as="n" hint-placeholder-count="2">
+            <a href="{{n.href}}" aria-current="{{n.current}}" style="height: 36px; padding: 0 10px; border-radius: 8px; display: flex; align-items: center; gap: 10px; color: {{n.fg}}; background: {{n.bg}}; font-weight: {{n.weight}}">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{n.icon}}"></path></svg>
+              <span style="flex: 1">{{n.label}}</span>
+              <sc-if value="{{n.hasBadge}}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; font-weight: 700; min-width: 18px; text-align: center; padding: 0 6px; border-radius: 999px; background: {{n.badgeBg}}; color: {{n.badgeFg}}">{{n.badge}}</span></sc-if>
+            </a>
+          </sc-for>
+        </div>
+      </sc-for>
+    </nav>
+    <div style="margin-top: auto; padding: 12px; border-radius: 10px; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 4px; font-size: 12px">
+      <span style="display: flex; align-items: center; gap: 8px; color: #F2EEE8; font-size: 13px"><span style="width: 7px; height: 7px; border-radius: 999px; background: #4FC08D"></span>定时任务运行中</span>
+      <span style="color: #8F877D">下次增量采集 · 4 分钟后</span>
+    </div>
+  </aside>
+
+  <main style="flex: 999 1 640px; min-width: 0; box-sizing: border-box; display: flex; flex-direction: column">
+    <header style="height: 52px; padding: 0 28px; border-bottom: 1px solid #221F1C; display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+      <span style="color: #8F877D">后台</span><span style="color: #4A443E">/</span><span>去广告</span>
+      <span style="flex: 1"></span>
+      <a href="../Main.dc.html" style="color: #B5ADA3; font-size: 13px">返回前台 →</a>
+    </header>
+
+    <div style="padding: 24px 28px 56px; display: flex; flex-direction: column; gap: 18px; box-sizing: border-box; width: 100%">
+      <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px">
+        <div style="display: flex; flex-direction: column; gap: 2px; flex: 1 1 420px">
+          <span style="display: flex; align-items: center; gap: 10px">
+            <h1 style="margin: 0; font-size: 22px; font-weight: 700">去广告</h1>
+            <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 1px 9px; border-radius: 999px; background: #15261E; color: #7FD8AE"><span style="width: 6px; height: 6px; border-radius: 999px; background: #4FC08D"></span>运行中</span>
+          </span>
+          <span style="color: #8F877D; font-size: 13px">按 DISCONTINUITY 把 m3u8 切成若干段，逐段打分，总分达到阈值就移除</span>
+        </div>
+        <button type="button" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2C2824; background: transparent; color: #B5ADA3; font: inherit; cursor: pointer">暂停去广告</button>
+        <button type="button" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2C2824; background: #201D1A; color: #F2EEE8; font: inherit; cursor: pointer">全局设置</button>
+      </div>
+
+      <section aria-label="今日概况" style="border: 1px solid #2C2824; border-radius: 12px; background: #171513; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr))">
+        <sc-for list="{{stats}}" as="k" hint-placeholder-count="4">
+          <div style="padding: 14px 18px; border-right: 1px solid #221F1C; display: flex; flex-direction: column">
+            <span style="color: #B5ADA3; font-size: 12px">{{k.label}}</span>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 20px; font-weight: 600; color: {{k.color}}">{{k.value}}</span>
+            <span style="color: #8F877D; font-size: 12px">{{k.sub}}</span>
+          </div>
+        </sc-for>
+      </section>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start">
+        <section aria-labelledby="h-dbg" style="flex: 3 1 600px; min-width: 0; border: 1px solid #2C2824; border-radius: 12px; background: #171513; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; align-items: center; gap: 10px">
+            <h2 id="h-dbg" style="margin: 0; font-size: 15px; font-weight: 700">调试器</h2>
+            <span style="font-size: 12px; color: #8F877D">贴一个 m3u8 地址或剧集 ID，看每一段为什么被留下或删掉</span>
+          </div>
+          <form style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px">
+            <label style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #B5ADA3">m3u8 地址或剧集 ID
+              <input value="https://vip.example.com/20261123/xK2s/index.m3u8" style="height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid #2C2824; background: #0E0D0C; color: #F2EEE8; font-family: 'JetBrains Mono', monospace; font-size: 12px; outline: none">
+            </label>
+            <label style="flex: 0 1 150px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #B5ADA3">按此源的规则
+              <select style="height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid #2C2824; background: #0E0D0C; color: #F2EEE8; font: inherit; font-size: 13px"><option>量子</option><option>仅全局规则</option></select>
+            </label>
+            <div style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #B5ADA3">
+              <span id="thr">阈值</span>
+              <span role="group" aria-labelledby="thr" style="height: 36px; display: flex; align-items: center; border: 1px solid #2C2824; border-radius: 8px; background: #0E0D0C">
+                <button type="button" aria-label="降低阈值" style="width: 34px; height: 34px; border: 0; background: transparent; color: #B5ADA3; font: inherit; cursor: pointer">−</button>
+                <span style="width: 34px; text-align: center; font-family: 'JetBrains Mono', monospace; color: #F2EEE8">60</span>
+                <button type="button" aria-label="提高阈值" style="width: 34px; height: 34px; border: 0; background: transparent; color: #B5ADA3; font: inherit; cursor: pointer">+</button>
+              </span>
+            </div>
+            <button type="submit" style="height: 36px; padding: 0 18px; border-radius: 8px; border: 0; background: {{accent}}; color: #1A1206; font: inherit; font-weight: 700; cursor: pointer">分析</button>
+          </form>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 13px; color: #B5ADA3; padding-top: 4px">
+            <span>原始 <strong style="font-family: 'JetBrains Mono', monospace; color: #F2EEE8">45:12</strong></span>
+            <span>过滤后 <strong style="font-family: 'JetBrains Mono', monospace; color: #F2EEE8">43:58</strong></span>
+            <span style="color: #B8C6FF">移除 <strong style="font-family: 'JetBrains Mono', monospace">3</strong> 段 · <strong style="font-family: 'JetBrains Mono', monospace">74</strong> 秒</span>
+            <span>正片主目录 <span style="font-family: 'JetBrains Mono', monospace; color: #F2EEE8">/20261123/xK2s/</span></span>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <div role="img" aria-label="共 9 段，移除 3 段" style="display: flex; gap: 2px; height: 34px">
+              <sc-for list="{{segs}}" as="g" hint-placeholder-count="9">
+                <span style="flex-grow: {{g.grow}}; flex-basis: 0; min-width: 6px; border-radius: 4px; background: {{g.bg}}; color: {{g.fg}}; font-family: 'JetBrains Mono', monospace; font-size: 11px; display: flex; align-items: center; justify-content: center; overflow: hidden; box-shadow: {{g.ring}}">{{g.label}}</span>
+              </sc-for>
+            </div>
+            <span style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: #B5ADA3">
+              <span style="display: inline-flex; align-items: center; gap: 5px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #2E2A26"></span>保留</span>
+              <span style="display: inline-flex; align-items: center; gap: 5px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #7C9CFF"></span>移除</span>
+              <span style="display: inline-flex; align-items: center; gap: 5px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #2E2A26; box-shadow: inset 0 0 0 1.5px #F3D35C"></span>接近阈值</span>
+              <span style="margin-left: auto; color: #8F877D">点一段跳到下表对应行</span>
+            </span>
+          </div>
+
+          <div role="tablist" aria-label="调试结果" style="display: flex; gap: 6px">
+            <button type="button" role="tab" aria-selected="true" style="height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid #3A342E; background: #221E1A; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">分段打分</button>
+            <button type="button" role="tab" aria-selected="false" style="height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">m3u8 对比</button>
+          </div>
+
+          <div style="overflow-x: auto; border: 1px solid #221F1C; border-radius: 10px">
+            <table style="width: 100%; min-width: 680px; border-collapse: collapse; font-size: 13px">
+              <thead>
+                <tr style="text-align: left; color: #8F877D; font-size: 12px; background: #131110">
+                  <th scope="col" style="padding: 8px 12px; font-weight: 500">段</th>
+                  <th scope="col" style="padding: 8px; font-weight: 500">时长 · 分片</th>
+                  <th scope="col" style="padding: 8px; font-weight: 500">路径</th>
+                  <th scope="col" style="padding: 8px; font-weight: 500">命中规则</th>
+                  <th scope="col" style="padding: 8px; font-weight: 500; width: 120px">得分 / 60</th>
+                  <th scope="col" style="padding: 8px 12px 8px 8px; font-weight: 500"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">操作</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <sc-for list="{{rows}}" as="r" hint-placeholder-count="6">
+                  <tr style="border-top: 1px solid #1E1B18; background: {{r.bg}}">
+                    <td style="padding: 9px 12px; font-family: 'JetBrains Mono', monospace; white-space: nowrap">{{r.n}} <span style="color: #8F877D; font-family: 'Noto Sans SC', sans-serif; font-size: 11px">{{r.edge}}</span></td>
+                    <td style="padding: 9px 8px; font-family: 'JetBrains Mono', monospace; color: #B5ADA3; white-space: nowrap">{{r.dur}}</td>
+                    <td style="padding: 9px 8px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: {{r.pathColor}}; white-space: nowrap">{{r.path}}</td>
+                    <td style="padding: 9px 8px">
+                      <span style="display: flex; flex-wrap: wrap; gap: 4px">
+                        <sc-for list="{{r.hits}}" as="h" hint-placeholder-count="2">
+                          <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 0 6px; border-radius: 4px; background: #1E2338; color: #B8C6FF">{{h}}</span>
+                        </sc-for>
+                      </span>
+                    </td>
+                    <td style="padding: 9px 8px">
+                      <span style="display: flex; align-items: center; gap: 8px">
+                        <span style="position: relative; flex: 1; height: 6px; border-radius: 99px; background: #2C2824">
+                          <span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{r.pct}}%; border-radius: 99px; background: {{r.barColor}}"></span>
+                          <span style="position: absolute; left: 60%; top: -3px; bottom: -3px; width: 1.5px; background: #F2EEE8; opacity: 0.6"></span>
+                        </span>
+                        <span style="flex: 0 0 28px; text-align: right; font-family: 'JetBrains Mono', monospace; color: {{r.scoreColor}}">{{r.score}}</span>
+                      </span>
+                    </td>
+                    <td style="padding: 9px 12px 9px 8px; text-align: right; white-space: nowrap">
+                      <sc-if value="{{r.canFp}}" hint-placeholder-val="{{ false }}">
+                        <button type="button" style="height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid #2C2824; background: transparent; color: #B5ADA3; font: inherit; font-size: 12px; cursor: pointer">加入指纹库</button>
+                      </sc-if>
+                    </td>
+                  </tr>
+                </sc-for>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <div style="flex: 2 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 18px">
+          <section aria-labelledby="h-rules" style="border: 1px solid #2C2824; border-radius: 12px; background: #171513; padding: 16px 18px; display: flex; flex-direction: column; gap: 4px">
+            <div style="display: flex; align-items: center; gap: 10px; padding-bottom: 6px">
+              <h2 id="h-rules" style="margin: 0; font-size: 15px; font-weight: 700">规则</h2>
+              <span style="font-size: 12px; color: #8F877D">内置 6 条 + 自定义 2 条</span>
+              <button type="button" style="margin-left: auto; height: 30px; padding: 0 10px; border-radius: 7px; border: 1px solid #2C2824; background: #201D1A; color: #F2EEE8; font: inherit; font-size: 12px; cursor: pointer">新增规则</button>
+            </div>
+            <sc-for list="{{rules}}" as="r" hint-placeholder-count="8">
+              <div style="display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid #1E1B18">
+                <span style="flex: 0 0 34px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: {{r.idColor}}; padding-top: 1px">{{r.id}}</span>
+                <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.4">
+                  <span style="font-weight: 500; font-size: 13px">{{r.name}}</span>
+                  <span style="font-size: 12px; color: #8F877D">{{r.desc}}</span>
+                </span>
+                <span style="flex: 0 0 auto; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B8C6FF; padding-top: 1px">+{{r.points}}</span>
+              </div>
+            </sc-for>
+          </section>
+
+          <section aria-labelledby="h-fp" style="border: 1px solid #2C2824; border-radius: 12px; background: #171513; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
+            <div style="display: flex; align-items: center; gap: 10px">
+              <h2 id="h-fp" style="margin: 0; font-size: 15px; font-weight: 700">指纹库</h2>
+              <span style="font-size: 12px; color: #8F877D">同一分片出现在多部影片里就是广告</span>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px">
+              <sc-for list="{{fpFilters}}" as="f" hint-placeholder-count="4">
+                <button type="button" aria-pressed="{{f.pressed}}" style="height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid {{f.border}}; background: {{f.bg}}; color: {{f.fg}}; font: inherit; font-size: 12px; cursor: pointer">{{f.label}} <span style="font-family: 'JetBrains Mono', monospace; color: #8F877D">{{f.count}}</span></button>
+              </sc-for>
+            </div>
+            <sc-for list="{{fps}}" as="f" hint-placeholder-count="4">
+              <div style="display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid #1E1B18">
+                <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.4">
+                  <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{f.key}}</span>
+                  <span style="font-size: 12px; color: #8F877D">出现在 {{f.titles}} 部影片 · {{f.when}}</span>
+                </span>
+                <span style="font-size: 11px; padding: 0 7px; border-radius: 999px; background: {{f.tagBg}}; color: {{f.tagFg}}; white-space: nowrap">{{f.state}}</span>
+              </div>
+            </sc-for>
+            <a href="#h-fp" style="font-size: 13px">查看全部 [N] 条 →</a>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1600}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const I = {
+      dash: 'M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z',
+      film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4',
+      src: 'M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01',
+      shield: 'M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6zM9 12l2 2 4-4',
+      users: 'M15 20v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M21 20v-1a4 4 0 0 0-3-3.9M15.5 4.1a3.5 3.5 0 0 1 0 6.8',
+      sys: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4'
+    };
+    const cur = 'AdRules';
+    const item = (key, label, icon, badge, tone) => {
+      const on = key === cur;
+      return { label, href: key + '.dc.html', icon, current: on ? 'page' : 'false', fg: on ? '#F2EEE8' : '#B5ADA3', bg: on ? '#221E1A' : 'transparent', weight: on ? '700' : '400', hasBadge: !!badge, badge: badge || '', badgeBg: tone === 'bad' ? '#3A1E1A' : '#2E2614', badgeFg: tone === 'bad' ? '#FF9C8C' : '#F3D35C' };
+    };
+    const seg = (grow, label, kind) => ({ grow, label, bg: kind === 'rm' ? '#7C9CFF' : '#2E2A26', fg: kind === 'rm' ? '#0E1330' : '#8F877D', ring: kind === 'near' ? 'inset 0 0 0 1.5px #F3D35C' : 'none' });
+    const row = (n, edge, dur, path, alien, hits, score, canFp) => {
+      const rm = score >= 60, near = !rm && score >= 40;
+      return { n, edge, dur, path, pathColor: alien ? '#FFB38A' : '#8F877D', hits, score, pct: Math.min(100, score), barColor: rm ? '#7C9CFF' : near ? '#F3D35C' : '#5C544B', scoreColor: rm ? '#B8C6FF' : near ? '#F3D35C' : '#B5ADA3', bg: rm ? '#161A2A' : 'transparent', canFp };
+    };
+    const chip = (label, count, on) => ({ label, count, pressed: on ? 'true' : 'false', border: on ? '#3A342E' : 'transparent', bg: on ? '#221E1A' : 'transparent', fg: on ? '#F2EEE8' : '#B5ADA3' });
+    return {
+      accent,
+      groups: [
+        { label: '概览', items: [item('Dashboard', '仪表盘', I.dash)] },
+        { label: '内容', items: [item('Videos', '影片与合并', I.film, '7', 'warn'), item('Sources', '采集源', I.src, '1', 'bad')] },
+        { label: '播放', items: [item('AdRules', '去广告', I.shield)] },
+        { label: '站点', items: [item('Users', '用户与邀请码', I.users), item('System', '系统与备份', I.sys, '1', 'bad')] }
+      ],
+      stats: [
+        { label: '今日移除', value: '[N] 段', sub: '合计 [N] 分钟', color: '#B8C6FF' },
+        { label: '指纹库命中占比', value: '[x%]', sub: '其余靠规则打分判定', color: '#F2EEE8' },
+        { label: '指纹库', value: '[N] 条', sub: '[N] 条候选待确认', color: '#F2EEE8' },
+        { label: '不去广告的源', value: '1 个', sub: '索尼', color: '#F2EEE8' }
+      ],
+      segs: [
+        seg(18, '06:12', 'keep'), seg(1.2, '15s', 'rm'), seg(30, '12:40', 'keep'), seg(1.8, '30s', 'rm'),
+        seg(22, '09:05', 'keep'), seg(1.4, '22s', 'near'), seg(24, '10:01', 'keep'), seg(1.7, '29s', 'rm'), seg(12, '05:18', 'keep')
+      ],
+      rows: [
+        row('#1', '首段', '06:12 · 75', '/20261123/xK2s/', false, [], 0, false),
+        row('#2', '', '15s · 3', '/ad/v3/0917/', true, ['R1 +40', 'R3 +20', 'R4 +30'], 90, true),
+        row('#4', '', '30s · 6', 'cdn.ads.example.net/q/', true, ['R6 +100'], 100, false),
+        row('#6', '', '22s · 4', '/20261123/xK2s/', false, ['R3 +20', 'R4 +30'], 50, false),
+        row('#7', '', '10:01 · 120', '/20261123/xK2s/', false, [], 0, false),
+        row('#8', '', '29s · 5', '/ad/v3/0917/', true, ['R1 +40', 'R3 +20', 'R5 +10'], 70, true)
+      ],
+      rules: [
+        { id: 'R1', name: '路径与正片不同', desc: '段内分片的目录都和正片主目录不同', points: 40, idColor: '#8F877D' },
+        { id: 'R2', name: '域名与正片不同', desc: '段内分片的域名都和正片主域名不同', points: 30, idColor: '#8F877D' },
+        { id: 'R3', name: '插入段时长短', desc: '非首尾段，总时长在 3–60 秒之间', points: 20, idColor: '#8F877D' },
+        { id: 'R4', name: '前后正片序号连续', desc: '前后两个分片序号相差 1，说明是插进去的', points: 30, idColor: '#8F877D' },
+        { id: 'R5', name: '分片时长异常', desc: '段内有分片时长和正片的常见时长不同', points: 10, idColor: '#8F877D' },
+        { id: 'R6', name: '指纹库', desc: '分片地址在指纹库里', points: 100, idColor: '#8F877D' },
+        { id: 'C1', name: '量子 · 片头 /ad/v3/', desc: '路径包含 /ad/v3/ · 仅量子', points: 60, idColor: accent },
+        { id: 'C2', name: '全局 · 广告域名', desc: '域名匹配 *.ads.example.net', points: 100, idColor: accent }
+      ],
+      fpFilters: [chip('生效中', '[N]', true), chip('候选', '[N]', false), chip('已排除', '[N]', false), chip('全部', '', false)],
+      fps: [
+        { key: 'cdn.ads.example.net/q/0001.ts', titles: 214, when: '自动发现', state: '生效中', tagBg: '#1E2338', tagFg: '#B8C6FF' },
+        { key: 'vip.example.com/ad/v3/0917/a.ts', titles: 38, when: '手动标记', state: '生效中', tagBg: '#1E2338', tagFg: '#B8C6FF' },
+        { key: 'img.example.org/promo/3s.ts', titles: 3, when: '自动发现 · 2 小时前', state: '候选', tagBg: '#2A2412', tagFg: '#F3D35C' },
+        { key: 'v.example.cc/intro/logo.ts', titles: 12, when: '手动排除', state: '已排除', tagBg: '#201D1A', tagFg: '#B5ADA3' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

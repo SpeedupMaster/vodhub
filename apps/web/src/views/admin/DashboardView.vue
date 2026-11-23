@@ -2,10 +2,8 @@
 import type { AdminDashboard, AdminTask } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../../api.ts';
-import AdminNav from '../../components/AdminNav.vue';
+import { adminStatus as data, adminStatusError as error, ago, refreshAdminStatus as refresh, until } from '../../lib/adminStatus.ts';
 
-const data = ref<AdminDashboard | null>(null);
-const error = ref('');
 const toast = ref('');
 const busy = ref<string | null>(null);
 let pollTimer: ReturnType<typeof setInterval> | undefined;
@@ -17,20 +15,20 @@ function flash(msg: string) {
   toastTimer = setTimeout(() => (toast.value = ''), 4000);
 }
 
-async function refresh() {
-  try {
-    data.value = await api.admin.dashboard();
-    error.value = '';
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
+const updatedAt = ref<Date | null>(null);
+async function reload() {
+  await refresh();
+  updatedAt.value = new Date();
 }
 
 onMounted(async () => {
-  await refresh();
-  // 有任务在跑时刷新得勤一些
+  await reload();
+  // 有任务在跑时 3 秒刷新一次，平时 30 秒
+  let tick = 0;
   pollTimer = setInterval(() => {
-    if (data.value?.tasks.some((t) => t.running) || data.value?.runs.some((r) => r.status === 'running')) void refresh();
+    tick++;
+    const active = data.value?.tasks.some((t) => t.running) || data.value?.runs.some((r) => r.status === 'running');
+    if (active || tick % 10 === 0) void reload();
   }, 3000);
 });
 onBeforeUnmount(() => {
@@ -45,7 +43,7 @@ async function run(name: string, label: string) {
     const wait = name !== 'collect';
     const t = await api.admin.runTask(name, wait);
     flash(wait ? (t.lastError ?? t.lastResult ?? `${label}完成`) : `已开始${label}`);
-    await refresh();
+    await reload();
   } catch (e) {
     flash((e as Error).message);
   } finally {
@@ -53,57 +51,100 @@ async function run(name: string, label: string) {
   }
 }
 
-const rate = (x: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
-const ago = (iso: string | null) => {
-  if (!iso) return '从未';
-  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  if (min < 1) return '刚刚';
-  if (min < 60) return `${min} 分钟前`;
-  if (min < 1440) return `${Math.round(min / 60)} 小时前`;
-  return `${Math.round(min / 1440)} 天前`;
-};
-const until = (iso: string | null) => {
-  if (!iso) return '—';
-  const min = Math.round((new Date(iso).getTime() - Date.now()) / 60000);
-  return min <= 0 ? '即将' : min < 60 ? `${min} 分钟后` : `${Math.round(min / 60)} 小时后`;
-};
-const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 1440} 天` : t.intervalMin >= 60 ? `每 ${t.intervalMin / 60} 小时` : `每 ${t.intervalMin} 分钟`);
-const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const CELL_TEXT = { ok: '全部正常', warn: '部分失败', bad: '大部分失败', none: '无检测' } as const;
-const TODO_TAG = { breaker: '熔断', stale: '停更', categories: '分类', degraded: '降级', merge: '合并', task: '任务', backup: '备份' } as const;
-const hourLabel = (i: number) => `${24 - i} 小时前`;
+async function probe(sourceId: number) {
+  busy.value = `probe:${sourceId}`;
+  try {
+    const r = await api.admin.probeSource(sourceId);
+    const play = r.play.length ? ` · 播放 ${r.play.filter((p) => p.ok).length}/${r.play.length}` : '';
+    flash(`接口${r.api.ok ? '正常' : '失败'}${play}`);
+    await reload();
+  } catch (e) {
+    flash((e as Error).message);
+  } finally {
+    busy.value = null;
+  }
+}
 
-// ---------- 24 小时可用性 ----------
-/** 源多了卡片会很长：有问题的排前面，只露出前几个，其余折叠成一行 */
-const UPTIME_LIMIT = 5;
+// ---------- 需要处理 ----------
+type Todo = AdminDashboard['todos'][number];
+const TODO_TONE: Record<Todo['kind'], 'bad' | 'warn' | 'accent'> = {
+  breaker: 'bad',
+  degraded: 'bad',
+  task: 'bad',
+  stale: 'warn',
+  categories: 'warn',
+  backup: 'warn',
+  merge: 'accent',
+};
+const TODO_ICON: Record<Todo['kind'], string> = {
+  breaker: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6',
+  degraded: 'M3 17l6-6 4 4 8-8M15 7h6v6',
+  task: 'M12 8v5M12 16.5h.01M10.3 4l-7.6 13.2A2 2 0 0 0 4.4 20h15.2a2 2 0 0 0 1.7-2.8L13.7 4a2 2 0 0 0-3.4 0z',
+  stale: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+  categories: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  backup: 'M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  merge: 'M7 4v6a5 5 0 0 0 5 5h5M14 12l3 3-3 3M7 20v-4',
+};
+const TODO_CTA: Record<Todo['kind'], string> = {
+  breaker: '查看源',
+  degraded: '查看源',
+  stale: '查看源',
+  categories: '绑定分类',
+  merge: '去处理',
+  task: '查看任务',
+  backup: '去备份',
+};
+const taskLabel = (name: string) => data.value?.tasks.find((t) => t.name === name)?.label ?? name;
+
+// ---------- 指标 ----------
+const rate = (x: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}%`);
+
+// ---------- 24 小时可用性：只露出有问题的源，其余折叠成一句话 ----------
+const CELL_TEXT = { ok: '全部正常', warn: '部分失败', bad: '大部分失败', none: '无检测' } as const;
+const hourLabel = (i: number) => `${24 - i} 小时前`;
 const uptimeOpen = ref(false);
-/** 排序：有失败的按可用率从低到高，其次没检测数据的，全部正常的放最后 */
 const uptimeRank = (pct: number | null) => (pct == null ? 100 : pct >= 100 ? 101 : pct);
 const uptimeSorted = computed(() => [...(data.value?.uptime ?? [])].sort((a, b) => uptimeRank(a.pct) - uptimeRank(b.pct)));
-const uptimeShown = computed(() => (uptimeOpen.value ? uptimeSorted.value : uptimeSorted.value.slice(0, UPTIME_LIMIT)));
-const uptimeHidden = computed(() => uptimeSorted.value.slice(UPTIME_LIMIT));
-const uptimeIssues = computed(() => uptimeSorted.value.filter((u) => u.pct != null && u.pct < 100).length);
-/** 折叠部分的一句话概括 */
-const hiddenSummary = computed(() => {
-  const h = uptimeHidden.value;
-  const measured = h.filter((u) => u.pct != null);
-  if (!measured.length) return '都还没有检测数据';
-  if (measured.every((u) => u.pct === 100)) return measured.length === h.length ? '全部正常' : `${measured.length} 个正常，${h.length - measured.length} 个没有检测数据`;
-  return `最低 ${Math.min(...measured.map((u) => u.pct!))}%`;
+const isIssue = (u: AdminDashboard['uptime'][number]) => u.pct != null && u.pct < 100;
+const uptimeIssues = computed(() => uptimeSorted.value.filter(isIssue));
+const uptimeRest = computed(() => uptimeSorted.value.filter((u) => !isIssue(u)));
+const uptimeShown = computed(() => (uptimeOpen.value ? uptimeSorted.value : uptimeIssues.value));
+const restSummary = computed(() => {
+  const r = uptimeRest.value;
+  const measured = r.filter((u) => u.pct != null);
+  const names = r.map((u) => u.name).join('、');
+  if (!measured.length) return `${r.length} 个源还没有检测数据：${names}`;
+  if (measured.length === r.length) return `${uptimeIssues.value.length ? '其余' : '全部'} ${r.length} 个源 24 小时全部正常：${names}`;
+  return `${measured.length} 个源全部正常，${r.length - measured.length} 个没有检测数据：${names}`;
 });
+const sourceTone = (pct: number | null) => (pct == null ? '' : pct >= 95 ? 'ok' : pct >= 80 ? 'warn' : 'bad');
+const sourceState = (sourceId: number) => {
+  const t = data.value?.todos.find((x) => x.sourceId === sourceId && (x.kind === 'breaker' || x.kind === 'degraded'));
+  return t ? (t.kind === 'breaker' ? '熔断中' : '降级') : '';
+};
+
+// ---------- 任务与采集 ----------
+const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 1440} 天` : t.intervalMin >= 60 ? `每 ${t.intervalMin / 60} 小时` : `每 ${t.intervalMin} 分钟`);
+const taskTone = (t: AdminTask) => (t.running ? 'run' : t.lastError ? 'bad' : t.lastRunAt ? 'ok' : 'off');
+const clock = (iso: string) => {
+  const d = new Date(iso);
+  const today = new Date().toDateString() === d.toDateString();
+  return d.toLocaleString('zh-CN', today ? { hour: '2-digit', minute: '2-digit' } : { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+const stamp = computed(() => (updatedAt.value ? updatedAt.value.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : ''));
 </script>
 
 <template>
-  <div class="container page">
-    <AdminNav />
-    <div class="head">
+  <div class="a-page">
+    <div class="a-head">
       <div>
-        <h1 class="title-serif">仪表盘</h1>
-        <p class="faint">
-          <template v-if="data">定时任务{{ data.schedulerOn ? '运行中' : '未启动（RUN_SCHEDULER=false），可在下方手动运行' }}</template>
+        <h1>仪表盘</h1>
+        <p class="a-sub">
+          <template v-if="data && !data.schedulerOn">定时任务未启动（RUN_SCHEDULER=false），可在下方手动运行 · </template>
+          <template v-if="stamp">数据截至 {{ stamp }} · 自动刷新</template>
         </p>
       </div>
-      <div class="row">
+      <div class="a-actions">
         <button type="button" class="btn" :disabled="busy === 'health-api'" @click="run('health-api', '全部源健康检测')">
           {{ busy === 'health-api' ? '检测中…' : '全部源健康检测' }}
         </button>
@@ -112,217 +153,202 @@ const hiddenSummary = computed(() => {
     </div>
 
     <p v-if="error" class="error-box">{{ error }}</p>
-    <p v-if="toast" class="toast" role="status">{{ toast }}</p>
+    <p v-if="toast" class="a-toast" role="status">{{ toast }}</p>
+    <p v-if="!data && !error" class="empty">加载中…</p>
 
     <template v-if="data">
-      <div class="kpis">
-        <div class="kpi card">
-          <div class="k">影片总数</div>
-          <div class="v mono">{{ data.kpis.videos.toLocaleString() }}</div>
+      <section class="panel todo-panel" aria-labelledby="todo-h">
+        <div class="panel-h">
+          <h2 id="todo-h">需要处理 <span v-if="data.todos.length" class="count">{{ data.todos.length }}</span></h2>
+          <span class="end hint">处理完的事项会自动消失</span>
         </div>
-        <div class="kpi card">
-          <div class="k">今日更新</div>
-          <div class="v mono">{{ data.kpis.updatedToday.toLocaleString() }}</div>
-        </div>
-        <div class="kpi card">
-          <div class="k">可用采集源</div>
-          <div class="v mono">{{ data.kpis.sourcesUsable }}<span class="of">/{{ data.kpis.sourcesTotal }}</span></div>
-          <div v-if="data.kpis.sourcesOpen" class="s bad">{{ data.kpis.sourcesOpen }} 个熔断中</div>
-        </div>
-        <div class="kpi card">
-          <div class="k">24h 播放失败率</div>
-          <div class="v mono" :class="{ bad: (data.kpis.playFailRate24h ?? 0) > 0.2 }">{{ rate(data.kpis.playFailRate24h) }}</div>
-          <div class="s faint">共 {{ data.kpis.playReports24h }} 次播放上报</div>
-        </div>
-        <div class="kpi card">
-          <div class="k">今日去广告段数</div>
-          <div class="v mono ad">{{ data.kpis.adGroupsToday }}</div>
-          <div v-if="data.kpis.fingerprintShareToday != null" class="s faint">指纹库命中 {{ rate(data.kpis.fingerprintShareToday) }}</div>
-        </div>
-      </div>
+        <ul class="lrows todos">
+          <li v-for="(t, i) in data.todos" :key="i" class="lrow todo">
+            <span class="ticon" :class="TODO_TONE[t.kind]" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path :d="TODO_ICON[t.kind]" /></svg>
+            </span>
+            <span class="grow">
+              <span class="t">{{ t.text }}</span>
+              <span class="d">{{ t.sub }}</span>
+            </span>
+            <span class="tacts">
+              <button
+                v-if="t.kind === 'breaker' && t.sourceId"
+                type="button"
+                class="btn small ghost"
+                :disabled="busy === `probe:${t.sourceId}`"
+                @click="probe(t.sourceId)"
+              >
+                {{ busy === `probe:${t.sourceId}` ? '探测中…' : '立即探测' }}
+              </button>
+              <button v-if="t.kind === 'task' && t.task" type="button" class="btn small ghost" :disabled="busy === t.task" @click="run(t.task, taskLabel(t.task))">
+                {{ busy === t.task ? '运行中…' : '重试' }}
+              </button>
+              <RouterLink :to="t.kind === 'categories' && t.sourceId ? `/admin/sources?id=${t.sourceId}&cat=1` : t.href" class="btn small">{{ TODO_CTA[t.kind] }}</RouterLink>
+            </span>
+          </li>
+          <li v-if="!data.todos.length" class="lrow all-clear">
+            <span class="ticon ok" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10" /></svg></span>
+            没有需要处理的事项
+          </li>
+        </ul>
+      </section>
 
-      <div class="grid">
-        <div class="col">
-          <section class="card pad s-uptime">
-            <div class="sh">
-              <h2>
-                24 小时可用性
-                <span v-if="data.uptime.length" class="hsub faint">
-                  {{ data.uptime.length }} 个源<template v-if="uptimeIssues"> · <span class="warn">{{ uptimeIssues }} 个有失败</span></template>
-                </span>
-              </h2>
-              <span class="legend faint">
+      <section class="stat-strip" aria-label="关键指标">
+        <div class="stat">
+          <span class="k">影片总数</span>
+          <span class="v">{{ data.kpis.videos.toLocaleString() }}</span>
+          <span class="s">已合并多源重复</span>
+        </div>
+        <div class="stat">
+          <span class="k">今日更新</span>
+          <span class="v">{{ data.kpis.updatedToday.toLocaleString() }}</span>
+          <span class="s">新增与新集合计</span>
+        </div>
+        <div class="stat">
+          <span class="k">可用采集源</span>
+          <span class="v" :class="{ warn: data.kpis.sourcesUsable < data.kpis.sourcesTotal }">{{ data.kpis.sourcesUsable }}<small>/{{ data.kpis.sourcesTotal }}</small></span>
+          <span class="s">{{ data.kpis.sourcesOpen ? `${data.kpis.sourcesOpen} 个熔断中` : '没有熔断' }}</span>
+        </div>
+        <div class="stat">
+          <span class="k">24h 播放失败率</span>
+          <span class="v" :class="{ bad: (data.kpis.playFailRate24h ?? 0) > 0.2 }">{{ rate(data.kpis.playFailRate24h) }}</span>
+          <span class="s">共 {{ data.kpis.playReports24h }} 次播放上报</span>
+        </div>
+        <div class="stat">
+          <span class="k">今日去广告</span>
+          <span class="v ad">{{ data.kpis.adGroupsToday }}<small> 段</small></span>
+          <span class="s">{{ data.kpis.fingerprintShareToday != null ? `指纹库命中 ${rate(data.kpis.fingerprintShareToday)}` : '今天还没有移除' }}</span>
+        </div>
+      </section>
+
+      <div class="cols">
+        <div class="col-main">
+          <section class="panel" aria-labelledby="up-h">
+            <div class="panel-h">
+              <h2 id="up-h">采集源 · 近 24 小时</h2>
+              <span class="legend">
                 <span><i class="cell ok"></i>正常</span><span><i class="cell warn"></i>部分失败</span><span><i class="cell bad"></i>失败</span><span><i class="cell none"></i>无检测</span>
               </span>
+              <RouterLink to="/admin/sources" class="end more">全部采集源 →</RouterLink>
             </div>
-            <div v-for="u in uptimeShown" :key="u.sourceId" class="uptime">
-              <RouterLink class="un" :to="`/admin/sources?id=${u.sourceId}`">{{ u.name }}</RouterLink>
-              <div class="cells" role="img" :aria-label="`${u.name} 近 24 小时可用率 ${u.pct ?? '无数据'}${u.pct != null ? '%' : ''}`">
-                <i v-for="(c, i) in u.cells" :key="i" class="cell" :class="c" :title="`${hourLabel(i)}：${CELL_TEXT[c]}`"></i>
-              </div>
-              <span class="mono pct">{{ u.pct == null ? '—' : `${u.pct}%` }}</span>
-            </div>
-            <button v-if="uptimeHidden.length" type="button" class="fold" :aria-expanded="uptimeOpen" @click="uptimeOpen = !uptimeOpen">
-              <template v-if="uptimeOpen">收起</template>
-              <template v-else>其余 {{ uptimeHidden.length }} 个源 · {{ hiddenSummary }}</template>
-              <span class="chev" :class="{ up: uptimeOpen }" aria-hidden="true"></span>
-            </button>
-            <p v-if="!data.uptime.length" class="faint">还没有启用的采集源。</p>
-          </section>
-
-          <section class="card pad s-tasks">
-            <div class="sh">
-              <h2>定时任务</h2>
-              <RouterLink to="/admin/system" class="faint more">系统与备份</RouterLink>
-            </div>
-            <!-- 一行一个任务：结果太长就截断，悬停看全文 -->
-            <div class="tasks" role="table" aria-label="定时任务">
-              <div class="trow thead" role="row">
-                <span role="columnheader">任务</span>
-                <span role="columnheader">上次结果</span>
-                <span role="columnheader" class="tfreq">频率</span>
-                <span role="columnheader">上次运行</span>
-                <span role="columnheader"><span class="sr-only">操作</span></span>
-              </div>
-              <div v-for="t in data.tasks" :key="t.name" class="trow" role="row">
-                <span class="tname" role="cell">
-                  <i class="dot" :class="t.running ? 'run' : t.lastError ? 'bad' : t.lastRunAt ? 'ok' : ''" aria-hidden="true"></i>
-                  <strong>{{ t.label }}</strong>
-                </span>
-                <span class="tres" role="cell" :class="{ bad: t.lastError && !t.running }" :title="t.lastError ?? t.lastResult ?? undefined">
-                  {{ t.running ? '运行中…' : t.lastError ? `失败：${t.lastError}` : (t.lastResult ?? '—') }}
-                </span>
-                <span class="tfreq faint" role="cell">{{ every(t) }}</span>
-                <span class="tlast faint" role="cell" :title="data.schedulerOn ? `下次 ${until(t.nextRunAt)}` : '定时任务未启动'">{{ ago(t.lastRunAt) }}</span>
-                <span role="cell">
-                  <button type="button" class="btn small ghost tbtn" :disabled="t.running || busy === t.name" :aria-label="`运行${t.label}`" @click="run(t.name, t.label)">
-                    {{ t.running || busy === t.name ? '运行中' : '运行' }}
-                  </button>
-                </span>
-              </div>
-            </div>
-          </section>
-        </div>
-        <div class="col">
-          <section class="card pad s-todos">
-            <div class="sh">
-              <h2>待处理</h2>
-              <span v-if="data.todos.length" class="faint more mono">{{ data.todos.length }}</span>
-            </div>
-            <ul class="todos">
-              <li v-for="(t, i) in data.todos" :key="i">
-                <RouterLink :to="t.href" class="todo">
-                  <span class="badge" :class="t.kind === 'breaker' || t.kind === 'degraded' || t.kind === 'task' ? 'bad' : t.kind === 'merge' ? 'accent' : 'warn'">{{ TODO_TAG[t.kind] }}</span>
-                  <span class="tt">
-                    <span>{{ t.text }}</span>
-                    <span class="faint">{{ t.sub }}</span>
-                  </span>
+            <div class="panel-b uptime-b">
+              <p v-if="!data.uptime.length" class="faint none">还没有启用的采集源。</p>
+              <div v-for="u in uptimeShown" :key="u.sourceId" class="uptime">
+                <RouterLink class="un" :to="`/admin/sources?id=${u.sourceId}`">
+                  <span class="nm">{{ u.name }}</span>
+                  <span v-if="sourceState(u.sourceId)" class="ust" :class="sourceTone(u.pct)">{{ sourceState(u.sourceId) }}</span>
                 </RouterLink>
-              </li>
-              <li v-if="!data.todos.length" class="faint all-clear"><i class="dot ok"></i>没有需要处理的事项</li>
-            </ul>
+                <div class="cells" role="img" :aria-label="`${u.name} 近 24 小时可用率 ${u.pct ?? '无数据'}${u.pct != null ? '%' : ''}`">
+                  <i v-for="(c, i) in u.cells" :key="i" class="cell" :class="c" :title="`${hourLabel(i)}：${CELL_TEXT[c]}`"></i>
+                </div>
+                <span class="mono pct" :class="sourceTone(u.pct)">{{ u.pct == null ? '—' : `${u.pct}%` }}</span>
+              </div>
+              <div v-if="uptimeRest.length" class="rest">
+                <svg v-if="!uptimeOpen" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>
+                <span class="rest-t">{{ uptimeOpen ? `显示全部 ${uptimeSorted.length} 个源` : restSummary }}</span>
+                <button type="button" class="linkbtn" :aria-expanded="uptimeOpen" @click="uptimeOpen = !uptimeOpen">{{ uptimeOpen ? '只看有问题的' : '展开' }}</button>
+              </div>
+            </div>
           </section>
 
-          <section class="card pad s-runs">
-            <div class="sh">
-              <h2>最近采集</h2>
-              <RouterLink to="/admin/sources" class="faint more">全部</RouterLink>
+          <section class="panel" aria-labelledby="runs-h">
+            <div class="panel-h">
+              <h2 id="runs-h">最近采集</h2>
+              <RouterLink to="/admin/sources" class="end more">采集日志 →</RouterLink>
             </div>
-            <ul class="runs">
-              <li v-for="r in data.runs" :key="r.id">
-                <span class="mono faint">{{ time(r.startedAt) }}</span>
-                <span>{{ r.sourceName }} · {{ r.mode === 'full' ? '全量' : '增量' }}</span>
+            <ul class="lrows panel-b runs">
+              <li v-for="r in data.runs" :key="r.id" class="lrow run">
+                <span class="mono faint rt">{{ clock(r.startedAt) }}</span>
+                <i class="dot" :class="r.status === 'running' ? 'run' : r.status === 'ok' ? 'ok' : 'bad'"></i>
+                <span class="grow"><span class="t">{{ r.sourceName }} <span class="faint">· {{ r.mode === 'full' ? '全量' : '增量' }}</span></span></span>
                 <span v-if="r.status === 'running'" class="badge accent">进行中 · 第 {{ r.pages }} 页</span>
-                <span v-else-if="r.status === 'ok'" class="faint nums" :title="`新增 ${r.added}，更新 ${r.updated}`">
+                <span v-else-if="r.status === 'ok'" class="nums" :title="`新增 ${r.added}，更新 ${r.updated}`">
                   新增 <b class="mono" :class="{ zero: !r.added }">{{ r.added }}</b> · 更新 <b class="mono" :class="{ zero: !r.updated }">{{ r.updated }}</b>
                 </span>
                 <span v-else class="badge bad" :title="r.error ?? ''">失败</span>
               </li>
-              <li v-if="!data.runs.length" class="faint">暂无记录</li>
+              <li v-if="!data.runs.length" class="lrow faint">暂无记录</li>
             </ul>
           </section>
         </div>
+
+        <section class="panel col-side" aria-labelledby="task-h">
+          <div class="panel-h">
+            <h2 id="task-h">后台任务</h2>
+            <RouterLink to="/admin/system" class="end more">系统与备份 →</RouterLink>
+          </div>
+          <ul class="lrows panel-b">
+            <li v-for="t in data.tasks" :key="t.name" class="lrow task">
+              <i class="dot" :class="taskTone(t)"></i>
+              <span class="grow">
+                <span class="t">{{ t.label }}</span>
+                <span class="d" :class="{ bad: t.lastError && !t.running }" :title="t.lastError ?? t.lastResult ?? undefined">
+                  {{ every(t) }} · {{ t.running ? '运行中…' : t.lastError ? `失败：${t.lastError}` : (t.lastResult ?? `上次 ${ago(t.lastRunAt)}`) }}
+                </span>
+              </span>
+              <span class="next faint" :title="`上次运行 ${ago(t.lastRunAt)}`">{{ t.running ? '运行中' : data.schedulerOn ? until(t.nextRunAt) : '未定时' }}</span>
+              <button type="button" class="btn small ghost play" :disabled="t.running || busy === t.name" :aria-label="`运行${t.label}`" :title="`运行${t.label}`" @click="run(t.name, t.label)">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z" /></svg>
+              </button>
+            </li>
+          </ul>
+        </section>
       </div>
     </template>
   </div>
 </template>
 
 <style scoped>
-.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-h1 { margin: 0 0 4px; font-size: 28px; }
-.head p { margin: 0; font-size: 14px; }
-.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 50; margin: 0; padding: 10px 16px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
-.kpi { padding: 14px 16px; display: grid; gap: 2px; }
-.k { font-size: 13px; color: var(--text-2); }
-.v { font-size: 28px; font-weight: 600; line-height: 1.3; }
-.v .of { font-size: 16px; color: var(--text-3); font-weight: 400; }
-.v.ad { color: var(--ad); }
-.s { font-size: 12px; }
-.bad { color: var(--bad); }
-/* 两列各自往下排，左右卡片高度不一样也不会留空 */
-.grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
-.col { display: grid; gap: 16px; align-content: start; min-width: 0; }
-@media (max-width: 900px) {
-  .grid { grid-template-columns: 1fr; }
-  /* 窄屏一列时待处理放最前面 */
-  .col { display: contents; }
-  .s-todos { order: 1; }
-  .s-uptime { order: 2; }
-  .s-runs { order: 3; }
-  .s-tasks { order: 4; }
-}
-.pad { padding: 16px 18px; }
-.sh { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-.sh h2 { margin: 0; font-family: var(--serif); font-size: 18px; }
-.more { font-size: 13px; }
-.legend { display: flex; gap: 12px; font-size: 12px; flex-wrap: wrap; }
-.legend span { display: inline-flex; align-items: center; gap: 4px; }
-.uptime { display: grid; grid-template-columns: 90px minmax(0, 1fr) 56px; align-items: center; gap: 10px; padding: 6px 0; font-size: 14px; }
-.un { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cells { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; }
-.cell { display: inline-block; height: 18px; min-width: 6px; border-radius: 2px; background: var(--surface-2); }
-.legend .cell { width: 10px; height: 10px; }
+.todo-panel .panel-h .end { margin-left: auto; }
+.todos { padding: 0 18px; }
+.todo { padding: 12px 0; flex-wrap: wrap; }
+.todo .grow { flex: 1 1 280px; }
+.ticon { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); }
+.ticon.bad { background: var(--tint-bad); color: var(--bad); }
+.ticon.warn { background: var(--tint-warn); color: var(--warn); }
+.ticon.accent { background: #2e2614; color: var(--accent); }
+.ticon.ok { background: var(--tint-ok); color: var(--ok); }
+.tacts { display: flex; gap: 8px; margin-left: auto; }
+.all-clear { padding: 14px 0; color: var(--text-2); }
+
+.legend { display: flex; gap: 12px; font-size: 12px; color: var(--text-2); flex-wrap: wrap; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend .cell { width: 9px; height: 9px; min-width: 0; }
+.uptime-b { display: grid; gap: 8px; }
+.uptime { display: grid; grid-template-columns: 116px minmax(0, 1fr) 58px; align-items: center; gap: 12px; }
+.un { display: grid; line-height: 1.3; min-width: 0; color: var(--text); }
+.un .nm { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ust { font-size: 11px; color: var(--text-3); }
+.cells { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; }
+.cell { display: inline-block; height: 22px; min-width: 5px; border-radius: 3px; background: var(--surface-2); }
 .cell.ok { background: var(--ok); }
 .cell.warn { background: var(--warn); }
-.cell.bad { background: var(--bad); }
+.cell.bad { background: #b0473b; }
 .pct { text-align: right; font-size: 13px; }
-.hsub { margin-left: 8px; font-family: var(--sans); font-size: 12px; font-weight: 400; }
+.ok { color: var(--ok); }
 .warn { color: var(--warn); }
-.fold { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 34px; margin-top: 6px; border: 1px dashed var(--line); border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
-.fold:hover { color: var(--text); border-color: var(--text-3); }
-.chev { width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
-.chev.up { transform: translateY(2px) rotate(-135deg); }
-.todos, .runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.todo { display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px; border-radius: 8px; min-height: 44px; }
-.todo:hover { background: var(--surface-2); color: var(--text); }
-.tt { display: grid; font-size: 14px; }
-.tt .faint { font-size: 12px; }
-.runs li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--line); }
-.runs li:last-child { border-bottom: 0; }
-.runs li > span:nth-child(2) { flex: 1; }
-.nums { font-size: 12px; }
+.bad { color: var(--bad); }
+.rest { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--text-2); }
+.rest-t { flex: 1; min-width: 0; }
+.none { margin: 0; }
+.linkbtn { flex: none; min-height: 32px; padding: 0 6px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.linkbtn:hover { text-decoration: underline; }
+
+.runs { padding-top: 4px; }
+.run { gap: 12px; }
+.rt { flex: 0 0 auto; min-width: 44px; font-size: 12px; }
+.nums { font-size: 12px; color: var(--text-3); white-space: nowrap; }
 .nums b { color: var(--text); font-weight: 600; }
 .nums b.zero { color: var(--text-3); font-weight: 400; }
-.all-clear { display: flex; align-items: center; gap: 8px; padding: 8px 6px; font-size: 14px; }
-.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); align-self: center; }
-.dot.ok { background: var(--ok); }
-.dot.bad { background: var(--bad); }
-.dot.run { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: 0.3; } }
-.tasks { display: grid; font-size: 13px; }
-.trow { display: grid; grid-template-columns: 112px minmax(0, 1fr) 78px 76px auto; gap: 12px; align-items: center; min-height: 40px; border-top: 1px solid var(--line); }
-.thead { min-height: 0; padding-bottom: 6px; border-top: 0; font-size: 12px; color: var(--text-3); }
-.tname { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; white-space: nowrap; }
-.tres { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
-.tres.bad { color: var(--bad); }
-.tfreq, .tlast { white-space: nowrap; font-size: 12px; }
-.tbtn { min-height: 28px; padding: 0 10px; }
+
+.col-side.panel { display: block; }
+.task .next { font-size: 12px; white-space: nowrap; }
+.play { width: 32px; padding: 0; flex: none; }
+
 @media (max-width: 640px) {
-  .thead, .trow > .tfreq { display: none; }
-  .trow { grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 10px; padding: 6px 0; }
-  .tres { grid-column: 1 / span 2; grid-row: 2; padding-left: 15px; font-size: 12px; }
-  .trow > :last-child { grid-column: 3; grid-row: 1 / span 2; }
+  .uptime { grid-template-columns: 72px minmax(0, 1fr) 48px; gap: 8px; }
+  .cells { gap: 2px; }
+  .tacts { width: 100%; justify-content: flex-end; }
 }
-@media (max-width: 640px) { .uptime { grid-template-columns: 64px minmax(0, 1fr) 48px; } }
 </style>

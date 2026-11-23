@@ -525,9 +525,20 @@ export interface AdminDashboard {
   /** 每个源近 24 小时的可用性，按小时分格（最旧在前） */
   uptime: { sourceId: number; name: string; pct: number | null; cells: ('ok' | 'warn' | 'bad' | 'none')[] }[];
   runs: CollectRun[];
-  todos: { kind: 'breaker' | 'stale' | 'categories' | 'degraded' | 'merge' | 'task' | 'backup'; text: string; sub: string; href: string }[];
+  todos: {
+    kind: 'breaker' | 'stale' | 'categories' | 'degraded' | 'merge' | 'task' | 'backup';
+    text: string;
+    sub: string;
+    href: string;
+    /** 和采集源有关的事项（熔断、降级、停更、分类）：对应的源，后台可以直接在这一行上探测 */
+    sourceId?: number;
+    /** 任务失败：任务名，后台可以直接在这一行上重试 */
+    task?: string;
+  }[];
   tasks: AdminTask[];
   schedulerOn: boolean;
+  /** 待确认合并的条数（后台侧边栏的角标） */
+  pendingMerges: number;
 }
 
 // ---------------------------------------------------------------- M4 追剧与通知
