@@ -32,6 +32,10 @@ app.log.info({ database: handle.kind }, '数据库已就绪');
 // 在定时任务和接口开始之前收尾：上个进程被打断的采集不会再完成
 const interrupted = await app.collector.markInterrupted();
 if (interrupted) app.log.warn({ runs: interrupted }, '上次没跑完的采集已标为中断');
+const badYears = await app.collector.clearBadYears();
+if (badYears) app.log.info({ videos: badYears }, '已清掉资源站填错的年份（今年以后或 1900 以前）');
+const areas = await app.collector.normalizeAreas();
+if (areas) app.log.info({ videos: areas }, '已统一地区写法');
 
 // 定时任务：增量采集、接口层 / 播放层健康检测、清理。关闭时后台仍可手动触发
 if (config.runScheduler) app.tasks.start();

@@ -3,7 +3,8 @@ import { and, arrayOverlaps, eq, or, sql } from 'drizzle-orm';
 import { pinyin } from 'pinyin-pro';
 import type { Db } from '../db/client.ts';
 import { categories, collectRuns, episodes, episodeUpdates, playLines, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
-import { AppleCmsClient, CmsError, type CmsVod, type FetchLike } from './applecms.ts';
+import { AppleCmsClient, CmsError, MIN_YEAR, type CmsVod, type FetchLike } from './applecms.ts';
+import { normalizeArea } from './area.ts';
 import { guessCategory } from './category-guess.ts';
 
 export type CollectMode = 'full' | 'incremental';
@@ -133,6 +134,32 @@ export class Collector {
       .where(eq(collectRuns.status, 'running'))
       .returning({ id: collectRuns.id });
     return rows.length;
+  }
+
+  /**
+   * 清掉以前采进来的离谱年份（今年以后、1900 以前），改成不知道；
+   * 之后哪个源给了正确的年份，合并时会补上。返回改了多少部。
+   */
+  async clearBadYears(now = new Date()): Promise<number> {
+    const rows = await this.db
+      .update(videos)
+      .set({ year: null })
+      .where(or(sql`${videos.year} > ${now.getFullYear()}`, sql`${videos.year} < ${MIN_YEAR}`))
+      .returning({ id: videos.id });
+    return rows.length;
+  }
+
+  /** 把以前按原样存的地区统一成标准写法（国产→中国大陆、港台→中国香港,中国台湾…）。返回改了多少部 */
+  async normalizeAreas(): Promise<number> {
+    const rows = await this.db.selectDistinct({ area: videos.area }).from(videos).where(sql`${videos.area} is not null`);
+    let changed = 0;
+    for (const { area } of rows) {
+      const norm = normalizeArea(area);
+      if (norm === area) continue;
+      const r = await this.db.update(videos).set({ area: norm }).where(eq(videos.area, area!)).returning({ id: videos.id });
+      changed += r.length;
+    }
+    return changed;
   }
 
   /** 开始采集，返回 runId；采集在后台进行 */

@@ -1,4 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
+import { normalizeArea } from './area.ts';
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -61,6 +62,12 @@ const int = (v: unknown): number | null => {
   const n = Number.parseInt(String(v ?? ''), 10);
   return Number.isFinite(n) ? n : null;
 };
+/** 资源站年份经常乱填（2030、0、19xx 之外的都有）：今年以后、1900 以前的都当作不知道 */
+export const MIN_YEAR = 1900;
+export function validYear(v: unknown, now = new Date()): number | null {
+  const n = int(v);
+  return n != null && n >= MIN_YEAR && n <= now.getFullYear() ? n : null;
+}
 const stripHtml = (s: string | null) =>
   s
     ? s.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim() || null
@@ -257,8 +264,8 @@ export class AppleCmsClient {
       remoteTypeId: int(v.type_id) ?? 0,
       typeName: str(v.type_name) ?? '',
       poster: str(v.vod_pic),
-      year: int(v.vod_year),
-      area: str(v.vod_area),
+      year: validYear(v.vod_year),
+      area: normalizeArea(str(v.vod_area)),
       lang: str(v.vod_lang),
       remarks: str(v.vod_remarks),
       actors: str(v.vod_actor),
@@ -286,8 +293,8 @@ export class AppleCmsClient {
       remoteTypeId: int(v.tid) ?? 0,
       typeName: str(v.type) ?? '',
       poster: str(v.pic),
-      year: int(v.year),
-      area: str(v.area),
+      year: validYear(v.year),
+      area: normalizeArea(str(v.area)),
       lang: str(v.lang),
       remarks: str(v.note),
       actors: str(v.actor),

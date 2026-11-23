@@ -20,6 +20,7 @@ import {
   type VideoDetail,
 } from '@vodhub/shared';
 import { and, asc, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
+import { areaTokens } from '../collector/area.ts';
 import type { Db } from '../db/client.ts';
 import { categories, episodes, favoriteFolders, favorites, playLines, sources, subscriptions, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
 import type { FollowService } from '../follow/service.ts';
@@ -34,6 +35,13 @@ export interface UserLookup {
   timezone(userKey: string): Promise<string>;
   /** 隐藏的分类 slug */
   hiddenCategories(userKey: string): Promise<string[]>;
+}
+
+/** 多地区的条目（“英国,美国”）拆开分别计数，按出现次数取前几个 */
+export function topAreas(rows: { area: string | null; n: number }[], limit: number): string[] {
+  const count = new Map<string, number>();
+  for (const r of rows) for (const t of areaTokens(r.area)) count.set(t, (count.get(t) ?? 0) + r.n);
+  return [...count].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([t]) => t);
 }
 
 export class FavoriteError extends Error {}
@@ -143,7 +151,9 @@ export class CatalogService {
       where.push(eq(videos.categoryId, cat.id));
     }
     if (q.year) where.push(eq(videos.year, q.year));
-    if (q.area) where.push(ilike(videos.area, `%${escapeLike(q.area)}%`));
+    // 地区存成“法国,日本”这样的逗号列表：按整个地区名匹配；旧链接里的“国产”之类也先换成标准名称
+    const area = areaTokens(q.area)[0];
+    if (area) where.push(sql`(',' || ${videos.area} || ',') like ${`%,${escapeLike(area)},%`}`);
     if (q.status) where.push(eq(videos.isFinished, q.status === 'finished'));
 
     const order =
@@ -176,18 +186,17 @@ export class CatalogService {
       this.db
         .selectDistinct({ year: videos.year })
         .from(videos)
-        .where(and(cond, isNotNull(videos.year)))
+        // 年份是资源站填的，偶尔有未来年份，筛选项里不列出来
+        .where(and(cond, isNotNull(videos.year), sql`${videos.year} <= ${new Date().getFullYear()}`))
         .orderBy(desc(videos.year))
         .limit(30),
       this.db
         .select({ area: videos.area, n: sql<number>`count(*)::int` })
         .from(videos)
         .where(and(cond, isNotNull(videos.area)))
-        .groupBy(videos.area)
-        .orderBy(desc(sql`count(*)`))
-        .limit(12),
+        .groupBy(videos.area),
     ]);
-    return { years: years.map((y) => y.year!).filter(Boolean), areas: areas.map((a) => a.area!).filter(Boolean) };
+    return { years: years.map((y) => y.year!).filter(Boolean), areas: topAreas(areas, 12) };
   }
 
   /** 搜索：片名（规范化）、全拼、首字母前缀、别名、演员 */
