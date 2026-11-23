@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AdminVideoDetail, AdminVideoRow, MergeCandidateItem, MergeCandidateList, MergeSide, Paged } from '@vodhub/shared';
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../../api.ts';
 import AdminNav from '../../components/AdminNav.vue';
@@ -17,6 +17,7 @@ const busy = ref(false);
 const mergeId = ref<number | null>(null);
 const mergePreview = ref<AdminVideoDetail | null>(null);
 const mergeError = ref('');
+const sideEl = ref<HTMLElement | null>(null);
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 function flash(msg: string) {
@@ -42,6 +43,11 @@ async function open(id: number) {
   mergeError.value = '';
   try {
     selected.value = await api.admin.video(id);
+    // 窄屏时详情排在列表下面，选中后滚过去
+    if (matchMedia('(max-width: 960px)').matches) {
+      await nextTick();
+      sideEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   } catch (e) {
     flash((e as Error).message);
   }
@@ -267,30 +273,40 @@ async function merge() {
     <div v-else class="layout">
       <section class="card list" aria-label="影片列表">
         <div class="table-wrap">
-          <table class="table">
+          <table class="table vt">
             <thead>
-              <tr><th>ID</th><th>片名</th><th>分类</th><th>片源</th><th>更新</th></tr>
+              <tr>
+                <th scope="col" class="c-id">ID</th>
+                <th scope="col">片名</th>
+                <th scope="col">分类</th>
+                <th scope="col" class="c-src" title="合并进来的片源数，多于 1 个时高亮">片源</th>
+                <th scope="col" class="c-time">更新</th>
+              </tr>
             </thead>
             <tbody>
-              <tr v-for="v in list?.items ?? []" :key="v.id" :class="{ on: selected?.video.id === v.id }">
-                <td class="mono faint">{{ v.id }}</td>
-                <td>
-                  <button type="button" class="link" @click="open(v.id)">{{ v.title }}</button>
-                  <span v-if="v.year" class="faint"> · {{ v.year }}</span>
-                  <span v-if="v.latestEp" class="faint"> · 第 {{ v.latestEp }} 集</span>
+              <!-- 整行可点；片名按钮留给键盘和读屏 -->
+              <tr v-for="v in list?.items ?? []" :key="v.id" :class="{ on: selected?.video.id === v.id }" @click="open(v.id)">
+                <td class="mono faint c-id">{{ v.id }}</td>
+                <td class="c-title">
+                  <button type="button" class="vlink" :aria-pressed="selected?.video.id === v.id" @click.stop="open(v.id)">{{ v.title }}</button>
+                  <span class="vmeta faint">
+                    <template v-if="v.year">{{ v.year }}</template>
+                    <template v-if="v.year && v.latestEp"> · </template>
+                    <template v-if="v.latestEp">第 {{ v.latestEp }} 集</template>
+                  </span>
                 </td>
                 <td class="faint">{{ v.category ?? '未分类' }}</td>
-                <td><span class="badge mono" :class="{ accent: v.sourceCount > 1 }">{{ v.sourceCount }}</span></td>
-                <td class="mono faint">{{ ago(v.updatedAt) }}</td>
+                <td class="c-src"><span class="badge mono" :class="{ accent: v.sourceCount > 1 }">{{ v.sourceCount }}</span></td>
+                <td class="mono faint c-time">{{ ago(v.updatedAt) }}</td>
               </tr>
-              <tr v-if="list && !list.items.length"><td colspan="5" class="faint">没有找到影片</td></tr>
+              <tr v-if="list && !list.items.length" class="none"><td colspan="5" class="faint">没有找到影片</td></tr>
             </tbody>
           </table>
         </div>
         <PagerNav v-if="list" :page="list.page" :total="list.total" :page-size="list.pageSize" @go="(p) => router.replace({ query: { ...route.query, page: p } })" />
       </section>
 
-      <aside class="card side" aria-live="polite">
+      <aside ref="sideEl" class="card side" aria-live="polite">
         <template v-if="selected">
           <div class="side-head">
             <div>
@@ -374,7 +390,10 @@ async function merge() {
             </div>
           </div>
         </template>
-        <p v-else class="faint empty-side">在左侧选择一部影片，查看它的片源、拆分或合并。</p>
+        <div v-else class="empty-side">
+          <p class="faint">在左侧选择一部影片，查看它的片源、TMDB 关联，或者拆分、合并。</p>
+          <p v-if="list" class="faint small">共 <b class="mono">{{ list.total.toLocaleString() }}</b> 部影片</p>
+        </div>
       </aside>
     </div>
   </div>
@@ -388,10 +407,21 @@ async function merge() {
 .search .input { flex: 1; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; margin: 0; padding: 10px 16px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 20px; align-items: start; }
-.list { padding: 8px 0; }
-.link { background: none; border: 0; padding: 6px 0; color: var(--text); font: inherit; cursor: pointer; text-align: left; }
-.link:hover { color: var(--accent); }
-tr.on td { background: var(--surface-2); }
+.list { padding: 4px 0 8px; overflow: hidden; }
+.vt td { padding: 7px 10px; }
+.vt th:first-child, .vt td:first-child { padding-left: 16px; }
+.vt th:last-child, .vt td:last-child { padding-right: 16px; }
+.vt tbody tr:not(.none) { cursor: pointer; }
+.vt tbody tr:not(.none):hover td { background: rgb(255 255 255 / 0.025); }
+.vt tr.on td { background: var(--surface-2); }
+.vt tr.on td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.c-id { width: 64px; }
+.c-src { width: 56px; text-align: center; }
+.c-time { width: 110px; white-space: nowrap; }
+.c-title { min-width: 0; }
+.vlink { background: none; border: 0; padding: 2px 0; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
+.vlink:hover, tr.on .vlink { color: var(--accent); }
+.vmeta { margin-left: 8px; font-size: 12px; white-space: nowrap; }
 .side { padding: 18px; position: sticky; top: 76px; display: grid; gap: 12px; }
 .side-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .side-head h2 { margin: 2px 0 4px; font-size: 22px; }
@@ -406,7 +436,9 @@ tr.on td { background: var(--surface-2); }
 .preview { padding: 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 14px; display: grid; gap: 10px; }
 .preview p { margin: 0; }
 .row.end { justify-content: flex-end; }
-.empty-side { margin: 0; font-size: 14px; }
+.empty-side { display: grid; gap: 6px; font-size: 14px; }
+.empty-side p { margin: 0; }
+.empty-side b { color: var(--text); font-weight: 600; }
 .vtabs { display: flex; gap: 4px; margin-bottom: 16px; }
 .count { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; line-height: 18px; }
 .mq { display: grid; gap: 14px; }

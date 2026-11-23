@@ -123,76 +123,85 @@ const hourLabel = (i: number) => `${24 - i} 小时前`;
       </div>
 
       <div class="grid">
-        <section class="card pad">
-          <div class="sh">
-            <h2>24 小时可用性</h2>
-            <span class="legend faint">
-              <span><i class="cell ok"></i>正常</span><span><i class="cell warn"></i>部分失败</span><span><i class="cell bad"></i>失败</span><span><i class="cell none"></i>无检测</span>
-            </span>
-          </div>
-          <div v-for="u in data.uptime" :key="u.sourceId" class="uptime">
-            <RouterLink class="un" :to="`/admin/sources?id=${u.sourceId}`">{{ u.name }}</RouterLink>
-            <div class="cells" role="img" :aria-label="`${u.name} 近 24 小时可用率 ${u.pct ?? '无数据'}${u.pct != null ? '%' : ''}`">
-              <i v-for="(c, i) in u.cells" :key="i" class="cell" :class="c" :title="`${hourLabel(i)}：${CELL_TEXT[c]}`"></i>
+        <div class="col">
+          <section class="card pad s-uptime">
+            <div class="sh">
+              <h2>24 小时可用性</h2>
+              <span class="legend faint">
+                <span><i class="cell ok"></i>正常</span><span><i class="cell warn"></i>部分失败</span><span><i class="cell bad"></i>失败</span><span><i class="cell none"></i>无检测</span>
+              </span>
             </div>
-            <span class="mono pct">{{ u.pct == null ? '—' : `${u.pct}%` }}</span>
-          </div>
-          <p v-if="!data.uptime.length" class="faint">还没有启用的采集源。</p>
-        </section>
+            <div v-for="u in data.uptime" :key="u.sourceId" class="uptime">
+              <RouterLink class="un" :to="`/admin/sources?id=${u.sourceId}`">{{ u.name }}</RouterLink>
+              <div class="cells" role="img" :aria-label="`${u.name} 近 24 小时可用率 ${u.pct ?? '无数据'}${u.pct != null ? '%' : ''}`">
+                <i v-for="(c, i) in u.cells" :key="i" class="cell" :class="c" :title="`${hourLabel(i)}：${CELL_TEXT[c]}`"></i>
+              </div>
+              <span class="mono pct">{{ u.pct == null ? '—' : `${u.pct}%` }}</span>
+            </div>
+            <p v-if="!data.uptime.length" class="faint">还没有启用的采集源。</p>
+          </section>
 
-        <section class="card pad">
-          <div class="sh"><h2>待处理</h2></div>
-          <ul class="todos">
-            <li v-for="(t, i) in data.todos" :key="i">
-              <RouterLink :to="t.href" class="todo">
-                <span class="badge" :class="t.kind === 'breaker' || t.kind === 'degraded' || t.kind === 'task' ? 'bad' : t.kind === 'merge' ? 'accent' : 'warn'">{{ TODO_TAG[t.kind] }}</span>
-                <span class="tt">
-                  <span>{{ t.text }}</span>
-                  <span class="faint">{{ t.sub }}</span>
+          <section class="card pad s-tasks">
+            <div class="sh"><h2>定时任务</h2></div>
+            <ul class="tasks">
+              <li v-for="t in data.tasks" :key="t.name">
+                <div class="tn">
+                  <i class="dot" :class="t.running ? 'run' : t.lastError ? 'bad' : t.lastRunAt ? 'ok' : ''" aria-hidden="true"></i>
+                  <strong>{{ t.label }}</strong>
+                  <span class="faint">{{ every(t) }}</span>
+                </div>
+                <div class="ti faint">
+                  <template v-if="t.running">运行中…</template>
+                  <template v-else>
+                    上次 {{ ago(t.lastRunAt) }}<template v-if="t.lastResult"> · {{ t.lastResult }}</template>
+                    <template v-if="data.schedulerOn"> · 下次 {{ until(t.nextRunAt) }}</template>
+                  </template>
+                </div>
+                <div v-if="t.lastError" class="bad terr">{{ t.lastError }}</div>
+                <button type="button" class="btn small ghost" :disabled="t.running || busy === t.name" @click="run(t.name, t.label)">运行</button>
+              </li>
+            </ul>
+          </section>
+        </div>
+        <div class="col">
+          <section class="card pad s-todos">
+            <div class="sh">
+              <h2>待处理</h2>
+              <span v-if="data.todos.length" class="faint more mono">{{ data.todos.length }}</span>
+            </div>
+            <ul class="todos">
+              <li v-for="(t, i) in data.todos" :key="i">
+                <RouterLink :to="t.href" class="todo">
+                  <span class="badge" :class="t.kind === 'breaker' || t.kind === 'degraded' || t.kind === 'task' ? 'bad' : t.kind === 'merge' ? 'accent' : 'warn'">{{ TODO_TAG[t.kind] }}</span>
+                  <span class="tt">
+                    <span>{{ t.text }}</span>
+                    <span class="faint">{{ t.sub }}</span>
+                  </span>
+                </RouterLink>
+              </li>
+              <li v-if="!data.todos.length" class="faint all-clear"><i class="dot ok"></i>没有需要处理的事项</li>
+            </ul>
+          </section>
+
+          <section class="card pad s-runs">
+            <div class="sh">
+              <h2>最近采集</h2>
+              <RouterLink to="/admin/sources" class="faint more">全部</RouterLink>
+            </div>
+            <ul class="runs">
+              <li v-for="r in data.runs" :key="r.id">
+                <span class="mono faint">{{ time(r.startedAt) }}</span>
+                <span>{{ r.sourceName }} · {{ r.mode === 'full' ? '全量' : '增量' }}</span>
+                <span v-if="r.status === 'running'" class="badge accent">进行中 · 第 {{ r.pages }} 页</span>
+                <span v-else-if="r.status === 'ok'" class="faint nums" :title="`新增 ${r.added}，更新 ${r.updated}`">
+                  新增 <b class="mono" :class="{ zero: !r.added }">{{ r.added }}</b> · 更新 <b class="mono" :class="{ zero: !r.updated }">{{ r.updated }}</b>
                 </span>
-              </RouterLink>
-            </li>
-            <li v-if="!data.todos.length" class="faint">没有需要处理的事项。</li>
-          </ul>
-        </section>
-
-        <section class="card pad">
-          <div class="sh">
-            <h2>最近采集</h2>
-            <RouterLink to="/admin/sources" class="faint more">全部</RouterLink>
-          </div>
-          <ul class="runs">
-            <li v-for="r in data.runs" :key="r.id">
-              <span class="mono faint">{{ time(r.startedAt) }}</span>
-              <span>{{ r.sourceName }} · {{ r.mode === 'full' ? '全量' : '增量' }}</span>
-              <span v-if="r.status === 'running'" class="badge accent">进行中</span>
-              <span v-else-if="r.status === 'ok'" class="mono faint">+{{ r.added }} / ~{{ r.updated }}</span>
-              <span v-else class="badge bad" :title="r.error ?? ''">失败</span>
-            </li>
-            <li v-if="!data.runs.length" class="faint">暂无记录</li>
-          </ul>
-        </section>
-
-        <section class="card pad">
-          <div class="sh"><h2>定时任务</h2></div>
-          <ul class="tasks">
-            <li v-for="t in data.tasks" :key="t.name">
-              <div class="tn">
-                <strong>{{ t.label }}</strong>
-                <span class="faint">{{ every(t) }}</span>
-              </div>
-              <div class="ti faint">
-                <template v-if="t.running">运行中…</template>
-                <template v-else>
-                  上次 {{ ago(t.lastRunAt) }}<template v-if="t.lastResult"> · {{ t.lastResult }}</template>
-                  <template v-if="data.schedulerOn"> · 下次 {{ until(t.nextRunAt) }}</template>
-                </template>
-              </div>
-              <div v-if="t.lastError" class="bad terr">{{ t.lastError }}</div>
-              <button type="button" class="btn small ghost" :disabled="t.running || busy === t.name" @click="run(t.name, t.label)">运行</button>
-            </li>
-          </ul>
-        </section>
+                <span v-else class="badge bad" :title="r.error ?? ''">失败</span>
+              </li>
+              <li v-if="!data.runs.length" class="faint">暂无记录</li>
+            </ul>
+          </section>
+        </div>
       </div>
     </template>
   </div>
@@ -211,8 +220,18 @@ h1 { margin: 0 0 4px; font-size: 28px; }
 .v.ad { color: var(--ad); }
 .s { font-size: 12px; }
 .bad { color: var(--bad); }
+/* 两列各自往下排，左右卡片高度不一样也不会留空 */
 .grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
-@media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+.col { display: grid; gap: 16px; align-content: start; min-width: 0; }
+@media (max-width: 900px) {
+  .grid { grid-template-columns: 1fr; }
+  /* 窄屏一列时待处理放最前面 */
+  .col { display: contents; }
+  .s-todos { order: 1; }
+  .s-uptime { order: 2; }
+  .s-runs { order: 3; }
+  .s-tasks { order: 4; }
+}
 .pad { padding: 16px 18px; }
 .sh { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .sh h2 { margin: 0; font-family: var(--serif); font-size: 18px; }
@@ -233,13 +252,23 @@ h1 { margin: 0 0 4px; font-size: 28px; }
 .todo:hover { background: var(--surface-2); color: var(--text); }
 .tt { display: grid; font-size: 14px; }
 .tt .faint { font-size: 12px; }
-.runs li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; padding: 4px 0; }
+.runs li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.runs li:last-child { border-bottom: 0; }
 .runs li > span:nth-child(2) { flex: 1; }
+.nums { font-size: 12px; }
+.nums b { color: var(--text); font-weight: 600; }
+.nums b.zero { color: var(--text-3); font-weight: 400; }
+.all-clear { display: flex; align-items: center; gap: 8px; padding: 8px 6px; font-size: 14px; }
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); align-self: center; }
+.dot.ok { background: var(--ok); }
+.dot.bad { background: var(--bad); }
+.dot.run { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
 .tasks li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .tasks li:last-child { border-bottom: 0; }
-.tn { display: flex; gap: 10px; align-items: baseline; font-size: 14px; }
+.tn { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
 .tn .faint { font-size: 12px; }
-.ti, .terr { grid-column: 1; font-size: 12px; overflow-wrap: anywhere; }
+.ti, .terr { grid-column: 1; font-size: 12px; overflow-wrap: anywhere; padding-left: 15px; }
 .tasks .btn { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
 @media (max-width: 640px) { .uptime { grid-template-columns: 64px minmax(0, 1fr) 48px; } }
 </style>

@@ -127,6 +127,16 @@ const removeUser = (u: UserAdminItem) =>
     return `已删除 ${u.displayName}`;
   });
 
+/** 账号第二行：登录情况、谁邀请的、站长的登录方式，空的部分不留分隔点 */
+function loginLine(u: UserAdminItem) {
+  const parts: string[] = [];
+  if (u.lastLoginAt) parts.push(`${ago(u.lastLoginAt)}登录`);
+  else if (!u.owner) parts.push('还没登录过');
+  if (u.invitedBy) parts.push(`${u.invitedBy} 邀请`);
+  if (u.owner && !u.hasPassword) parts.push(data.value?.sitePassword ? '用 SITE_PASSWORD 登录' : '没有设置密码');
+  return parts.join(' · ');
+}
+
 /** 观看时长：不到 1 小时显示分钟 */
 function hours(sec: number) {
   if (sec < 3600) return `${Math.round(sec / 60)} 分钟`;
@@ -163,6 +173,8 @@ function hours(sec: number) {
             <label class="check small"><input v-model="showAllInvites" type="checkbox" /> 显示已失效的</label>
           </div>
           <form class="form" @submit.prevent="createInvite">
+            <fieldset class="form" :disabled="!data.authRequired">
+            <legend class="sr-only">生成邀请码</legend>
             <div class="three">
               <label class="field">
                 账号类型
@@ -190,8 +202,10 @@ function hours(sec: number) {
               <input v-model="inviteForm.note" class="input" maxlength="40" placeholder="比如：给妈妈" />
             </label>
             <div class="row end">
+              <span v-if="!data.authRequired" class="faint small">设置站长密码后才能生成</span>
               <button type="submit" class="btn small primary" :disabled="!data.authRequired || busy === 'invite'">生成邀请码</button>
             </div>
+            </fieldset>
           </form>
 
           <div v-if="created" class="created" role="status">
@@ -234,20 +248,23 @@ function hours(sec: number) {
             <li v-for="u in data.users" :key="u.key" :class="{ off: u.disabled }">
               <span class="avatar" aria-hidden="true">{{ u.displayName.slice(0, 1).toUpperCase() }}</span>
               <div class="lmain">
-                <span>
+                <span class="uline">
                   <strong>{{ u.displayName }}</strong>
-                  <span class="faint mono small"> {{ u.username }}</span>
+                  <span class="faint mono small">@{{ u.username }}</span>
                   <span class="role small" :class="{ admin: u.role === 'admin' }">{{ roleText(u) }}</span>
                   <span v-if="u.disabled" class="role small bad">已停用</span>
                   <span v-if="u.twoFactor" class="role small ok" title="开启了两步验证">两步验证</span>
                   <span v-if="u.key === me?.key" class="faint small">（你）</span>
                 </span>
-                <span class="faint small">
-                  {{ u.lastLoginAt ? `${ago(u.lastLoginAt)}登录` : u.owner ? '' : '还没登录过' }}
-                  <template v-if="u.invitedBy"> · {{ u.invitedBy }} 邀请</template>
-                  <template v-if="u.owner && !u.hasPassword"> · {{ data.sitePassword ? '用 SITE_PASSWORD 登录' : '没有设置密码' }}</template>
+                <span v-if="loginLine(u)" class="small" :class="u.owner && !u.hasPassword && !data.sitePassword ? 'warn' : 'faint'">{{ loginLine(u) }}</span>
+                <span class="ustats small">
+                  <span>近 30 天观看 <b>{{ hours(u.watch30) }}</b></span>
+                  <span>追剧 <b class="mono">{{ u.follows }}</b></span>
+                  <span>观看记录 <b class="mono">{{ u.history }}</b></span>
+                  <span>推送渠道 <b class="mono">{{ u.channels }}</b></span>
+                  <span>登录设备 <b class="mono">{{ u.sessions }}</b></span>
+                  <span v-if="u.timezone">{{ u.timezone }}</span>
                 </span>
-                <span class="faint small">近 30 天观看 {{ hours(u.watch30) }} · 追剧 {{ u.follows }} · 观看记录 {{ u.history }} · 推送渠道 {{ u.channels }} · 登录设备 {{ u.sessions }}{{ u.timezone ? ` · ${u.timezone}` : '' }}</span>
               </div>
               <span v-if="editable(u)" class="ops">
                 <template v-if="isOwner">
@@ -296,6 +313,9 @@ function hours(sec: number) {
 .small { font-size: 13px; }
 .link { color: var(--accent); text-decoration: underline; }
 .form { display: grid; gap: 12px; }
+fieldset.form { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.form:disabled .field { opacity: 0.55; }
+.row.end { align-items: center; }
 .field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
 .three { display: grid; grid-template-columns: 1fr 90px 1fr; gap: 10px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -306,12 +326,18 @@ function hours(sec: number) {
 .list { list-style: none; margin: 0; padding: 0; display: grid; }
 .list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .list li.off .lmain { opacity: 0.6; }
-.lmain { flex: 1 1 200px; min-width: 0; display: grid; gap: 2px; }
+.lmain { flex: 1 1 200px; min-width: 0; display: grid; gap: 3px; }
+.uline { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.ustats { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--text-3); }
+.ustats b { color: var(--text-2); font-weight: 500; }
+.warn { color: var(--warn); }
 .ops { display: flex; gap: 4px; flex-wrap: wrap; }
 .state { padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-3); }
 .state.active { color: var(--ok); }
+.users li { align-items: flex-start; }
+.users .ops, .users li > .btn { align-self: center; }
 .avatar { flex: none; width: 34px; height: 34px; border-radius: 999px; display: grid; place-items: center; background: var(--surface-2); color: var(--accent); font-weight: 700; }
-.role { margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); }
+.role { padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); }
 .role.admin { color: var(--accent); }
 .role.ok { color: var(--ok); }
 .bad { color: var(--bad); }
