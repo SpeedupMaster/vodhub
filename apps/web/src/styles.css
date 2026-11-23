@@ -74,7 +74,51 @@ img { display: block; }
   border: 1px solid var(--line); background: var(--surface); outline: none;
 }
 .input:focus { border-color: var(--accent); }
+.input.sm { min-height: 32px; padding: 0 8px; font-size: 13px; }
 textarea.input { padding: 8px 12px; min-height: 72px; resize: vertical; }
+
+/*
+ * 下拉框：支持可定制 select（appearance: base-select）的浏览器里，展开的列表也换成站内样式，
+ * 列表在顶层渲染，不会被弹窗里的滚动容器裁掉；不支持的浏览器只换收起时的样子，展开仍是系统列表。
+ */
+select.input { cursor: pointer; }
+select.input:hover:not(:disabled) { border-color: var(--text-3); }
+select.input:focus { border-color: var(--accent); }
+select.input:disabled { opacity: 0.5; cursor: not-allowed; }
+select.input option { background: var(--surface-2); color: var(--text); }
+@supports not (appearance: base-select) {
+  select.input {
+    appearance: none; padding-right: 32px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238f877d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 10px center; background-size: 14px;
+  }
+  select.input.sm { padding-right: 26px; background-position: right 7px center; background-size: 12px; }
+}
+@supports (appearance: base-select) {
+  select.input, select.input::picker(select) { appearance: base-select; }
+  select.input { display: inline-flex; align-items: center; gap: 8px; }
+  select.input::picker-icon {
+    content: ''; width: 14px; height: 14px; flex: none; margin-left: auto; color: var(--text-3); background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate 0.15s;
+  }
+  select.input.sm::picker-icon { width: 12px; height: 12px; }
+  select.input:open { border-color: var(--accent); }
+  select.input:open::picker-icon { rotate: 180deg; color: var(--accent); }
+  select.input::picker(select) {
+    margin-block: 4px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius);
+    background: var(--surface-2); color: var(--text); box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+    max-height: min(320px, 50vh); overflow-y: auto; scrollbar-width: thin;
+  }
+  select.input option {
+    display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border-radius: 6px;
+    background: transparent; color: var(--text); cursor: pointer; white-space: nowrap;
+  }
+  select.input option:hover, select.input option:focus-visible { background: var(--line); outline: none; }
+  select.input option:checked { color: var(--accent); }
+  select.input option::checkmark { order: 1; margin-left: auto; color: var(--accent); }
+  select.input option:disabled { color: var(--text-3); cursor: not-allowed; background: transparent; }
+}
 label.field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
 label.check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
 

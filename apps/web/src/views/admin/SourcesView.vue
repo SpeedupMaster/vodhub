@@ -322,6 +322,22 @@ function bulkSetCategory(rows: SourceCategory[], e: Event) {
   el.value = '';
 }
 
+/** Esc 关弹窗；但下拉列表展开时这一下只用来收起列表 */
+function onCatEsc(e: KeyboardEvent) {
+  const t = e.target as Element;
+  const sel = t.closest?.('select');
+  if (sel) {
+    // 可定制下拉框展开时焦点落在列表里的 option 上
+    if (t !== sel) return;
+    try {
+      if (sel.matches(':open')) return;
+    } catch {
+      return; // 不认识 :open 的浏览器判断不了列表开没开，焦点在下拉框上时就不关弹窗
+    }
+  }
+  closeCategories();
+}
+
 function closeCategories() {
   if (catChanged.value && !confirm(`有 ${catChanged.value} 处改动还没保存，确定放弃吗？`)) return;
   catSource.value = null;
@@ -621,7 +637,7 @@ const duration = (r: CollectRun) => {
     </div>
 
     <!-- 分类绑定 -->
-    <div v-if="catSource" class="modal" @click.self="closeCategories" @keydown.esc="closeCategories">
+    <div v-if="catSource" class="modal" @click.self="closeCategories" @keydown.esc="onCatEsc">
       <div class="dialog card cat-dialog" role="dialog" aria-labelledby="cat-title">
         <header class="cat-head">
           <div class="row between">
@@ -747,14 +763,13 @@ code { font-family: var(--mono); color: var(--accent); }
 .cat-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--surface); font-size: 13px; }
 .cat-foot b { color: var(--text); font-weight: 600; }
 .cat-foot .changed { color: var(--accent); }
-.input.sm { min-height: 32px; padding: 0 8px; font-size: 13px; }
 
 .cat-group { display: grid; gap: 8px; }
 .cat-parent { display: grid; grid-template-columns: minmax(0, 1fr) 140px; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; border-radius: 8px; background: var(--surface-2); font-size: 15px; }
 div.cat-parent { display: flex; gap: 10px; }
 div.cat-parent .faint { font-size: 12px; }
 .cat-sub { padding: 0 2px; font-size: 12px; gap: 8px; }
-.cat-sub .bulk { width: auto; min-height: 28px; font-size: 12px; color: var(--text-2); background: transparent; }
+.cat-sub .bulk { width: auto; min-height: 28px; font-size: 12px; color: var(--text-2); background-color: transparent; }
 .cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
 .cat-cell { display: grid; grid-template-columns: minmax(0, 1fr) 96px; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 14px; }
 .cat-cell:hover { border-color: var(--text-3); }
