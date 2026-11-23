@@ -344,8 +344,28 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
       </a>
     </nav>
 
-    <div class="cols">
+      <!-- 任务 -->
+      <section id="sec-tasks" class="card pad" aria-labelledby="task-title">
+        <div class="sh">
+          <h2 id="task-title">后台任务</h2>
+          <span class="faint small">{{ info.tasks.length }} 个定时任务</span>
+        </div>
+        <ul class="lrows tasks two-col">
+          <li v-for="t in info.tasks" :key="t.name" class="lrow">
+            <span class="dot" :class="t.running ? 'run' : t.lastError ? 'bad' : t.lastRunAt ? 'ok' : 'off'" aria-hidden="true"></span>
+            <div class="grow">
+              <span class="t">{{ t.label }} <span class="faint tmeta">{{ every(t) }} · {{ t.running ? '运行中…' : t.lastRunAt ? ago(t.lastRunAt) : '从未运行' }}</span></span>
+              <span class="d wrap" :class="{ bad: t.lastError }">{{ t.lastError ? `失败：${t.lastError}` : (t.lastResult ?? '—') }}</span>
+            </div>
+            <button type="button" class="btn small ghost" :disabled="t.running || busy === `task:${t.name}`" :aria-label="`运行${t.label}`" @click="runTask(t)">
+              {{ t.running || busy === `task:${t.name}` ? '运行中…' : '运行' }}
+            </button>
+          </li>
+        </ul>
+      </section>
+    <div class="cols sys-cols">
     <div class="col-main">
+      <!-- 存储：本地备份、异地备份、海报缓存 -->
       <!-- 备份 -->
       <section id="sec-backup" class="card pad" aria-labelledby="bk-title">
         <div class="sh">
@@ -538,31 +558,34 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
           </ol>
         </details>
       </section>
-
-
-
-
+      <!-- 图片缓存 -->
+      <section id="sec-images" class="card pad" aria-labelledby="img-title">
+        <div class="sh">
+          <h2 id="img-title">海报缓存</h2>
+          <span class="badge" :class="info.images.enabled ? 'ok' : ''">{{ info.images.enabled ? '代理中' : '已关闭' }}</span>
+        </div>
+        <template v-if="info.images.enabled">
+          <p class="faint small">
+            海报和背景图由服务器拉取后缓存，解决防盗链和失效问题；原图失效时自动改用 TMDB 海报。
+            {{ info.images.webp ? '已安装 sharp，按尺寸缩放并转成 WebP。' : '未安装 sharp，按原图缓存（安装后可缩放并转 WebP，体积更小）。' }}
+          </p>
+          <div class="stats">
+            <span>文件 <strong class="mono">{{ info.images.files.toLocaleString() }}</strong></span>
+            <span>占用 <strong class="mono">{{ size(info.images.bytes) }}</strong> / {{ info.images.maxMb >= 1024 ? `${info.images.maxMb / 1024} GB` : `${info.images.maxMb} MB` }}</span>
+          </div>
+          <div class="meter" role="img" :aria-label="`缓存占用 ${Math.round((info.images.bytes / (info.images.maxMb * 1024 * 1024)) * 100)}%`">
+            <i :style="{ width: `${Math.min(100, (info.images.bytes / (info.images.maxMb * 1024 * 1024)) * 100)}%` }" />
+          </div>
+          <p class="faint small mono path">{{ info.images.dir }}</p>
+          <div class="row end">
+            <button type="button" class="btn small ghost" :disabled="busy === 'img' || !info.images.files" @click="clearImages">清空缓存</button>
+          </div>
+        </template>
+        <p v-else class="faint small">IMAGE_PROXY=false：浏览器直接加载资源站的海报地址。</p>
+      </section>
     </div>
     <div class="col-side">
-      <!-- 任务 -->
-      <section id="sec-tasks" class="card pad" aria-labelledby="task-title">
-        <div class="sh">
-          <h2 id="task-title">后台任务</h2>
-          <span class="faint small">{{ info.tasks.length }} 个定时任务</span>
-        </div>
-        <ul class="lrows tasks">
-          <li v-for="t in info.tasks" :key="t.name" class="lrow">
-            <span class="dot" :class="t.running ? 'run' : t.lastError ? 'bad' : t.lastRunAt ? 'ok' : 'off'" aria-hidden="true"></span>
-            <div class="grow">
-              <span class="t">{{ t.label }} <span class="faint tmeta">{{ every(t) }} · {{ t.running ? '运行中…' : t.lastRunAt ? ago(t.lastRunAt) : '从未运行' }}</span></span>
-              <span class="d wrap" :class="{ bad: t.lastError }">{{ t.lastError ? `失败：${t.lastError}` : (t.lastResult ?? '—') }}</span>
-            </div>
-            <button type="button" class="btn small ghost" :disabled="t.running || busy === `task:${t.name}`" :aria-label="`运行${t.label}`" @click="runTask(t)">
-              {{ t.running || busy === `task:${t.name}` ? '运行中…' : '运行' }}
-            </button>
-          </li>
-        </ul>
-      </section>
+      <!-- 外部服务：TMDB、邮件 -->
       <!-- TMDB -->
       <section id="sec-tmdb" class="card pad" aria-labelledby="tmdb-title">
         <div class="sh">
@@ -656,31 +679,6 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
           <button type="submit" class="btn small" :disabled="busy === 'smtp-test' || !testTo.trim()">{{ busy === 'smtp-test' ? '发送中…' : '发送测试邮件' }}</button>
         </form>
       </section>
-      <!-- 图片缓存 -->
-      <section id="sec-images" class="card pad" aria-labelledby="img-title">
-        <div class="sh">
-          <h2 id="img-title">海报缓存</h2>
-          <span class="badge" :class="info.images.enabled ? 'ok' : ''">{{ info.images.enabled ? '代理中' : '已关闭' }}</span>
-        </div>
-        <template v-if="info.images.enabled">
-          <p class="faint small">
-            海报和背景图由服务器拉取后缓存，解决防盗链和失效问题；原图失效时自动改用 TMDB 海报。
-            {{ info.images.webp ? '已安装 sharp，按尺寸缩放并转成 WebP。' : '未安装 sharp，按原图缓存（安装后可缩放并转 WebP，体积更小）。' }}
-          </p>
-          <div class="stats">
-            <span>文件 <strong class="mono">{{ info.images.files.toLocaleString() }}</strong></span>
-            <span>占用 <strong class="mono">{{ size(info.images.bytes) }}</strong> / {{ info.images.maxMb >= 1024 ? `${info.images.maxMb / 1024} GB` : `${info.images.maxMb} MB` }}</span>
-          </div>
-          <div class="meter" role="img" :aria-label="`缓存占用 ${Math.round((info.images.bytes / (info.images.maxMb * 1024 * 1024)) * 100)}%`">
-            <i :style="{ width: `${Math.min(100, (info.images.bytes / (info.images.maxMb * 1024 * 1024)) * 100)}%` }" />
-          </div>
-          <p class="faint small mono path">{{ info.images.dir }}</p>
-          <div class="row end">
-            <button type="button" class="btn small ghost" :disabled="busy === 'img' || !info.images.files" @click="clearImages">清空缓存</button>
-          </div>
-        </template>
-        <p v-else class="faint small">IMAGE_PROXY=false：浏览器直接加载资源站的海报地址。</p>
-      </section>
     </div>
     </div>
     </template>
@@ -689,7 +687,7 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
 
 <style scoped>
 /* 顶部服务状态：一排可点的卡片，跳到下面对应的设置 */
-.svc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr)); gap: 10px; }
+.svc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 10px; }
 .svc { display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
 .svc:hover { border-color: #3a352f; }
 .svc.bad { border-color: #3a231e; background: #1a1311; }
@@ -718,6 +716,14 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
 .fmain { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .fmain .mono { overflow: hidden; text-overflow: ellipsis; }
 .tasks .lrow { align-items: flex-start; }
+/* 任务整宽一块，宽屏排两列 */
+.tasks.two-col { column-gap: 32px; }
+@media (min-width: 1160px) {
+  .tasks.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tasks.two-col .lrow:nth-child(2) { border-top: 0; }
+}
+/* 下面两栏等宽：左边存储，右边外部服务 */
+.sys-cols > .col-main, .sys-cols > .col-side { flex: 1 1 420px; }
 .tasks .dot { margin-top: 7px; }
 .tasks .btn { align-self: center; }
 .tmeta { font-weight: 400; font-size: 12px; }
