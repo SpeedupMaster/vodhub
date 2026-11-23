@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { Category, CollectRun, HealthCheckRow, SourceCategory, SourceHealth, SourceHealthDetail, SourceSummary, SourceTestResult } from '@vodhub/shared';
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { api, type SourceInput } from '../../api.ts';
 import AdminNav from '../../components/AdminNav.vue';
+import SectionLayout, { type SectionItem, type SectionTone } from '../../components/SectionLayout.vue';
 
 const route = useRoute();
 const sources = ref<SourceSummary[]>([]);
@@ -40,10 +41,8 @@ onMounted(async () => {
   const fromQuery = Number(route.query.id);
   if (fromQuery && sources.value.some((s) => s.id === fromQuery)) {
     await openHealth(fromQuery);
-    // 顶栏是 sticky 的，滚动时让出它的高度
-    const el = document.getElementById(`src-${fromQuery}`);
-    const header = document.querySelector('header')?.getBoundingClientRect().height ?? 0;
-    if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - header - 12 });
+    await nextTick();
+    layout.value?.go(`src-${fromQuery}`);
   }
   // 有采集任务在跑时每 2 秒刷新一次进度
   pollTimer = setInterval(() => {
@@ -238,6 +237,34 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString('zh-CN', { hour1
 const playDot = (p: SourceHealthDetail['layers']['play']) => (!p.total ? '' : p.ok === p.total ? 'ok' : p.ok ? 'warn' : 'bad');
 const userDot = (u: SourceHealthDetail['layers']['user']) => (u.demotedLines ? 'bad' : u.fails24h ? 'warn' : 'ok');
 
+// ---------- 分组导航 ----------
+const layout = ref<InstanceType<typeof SectionLayout> | null>(null);
+const toneOf = (h: SourceHealth): SectionTone => (statusClass(h) || 'off') as SectionTone;
+/** 左侧导航：每个源一项，带健康状态；最后是采集日志 */
+const sections = computed<SectionItem[]>(() => {
+  const list: SectionItem[] = sources.value.map((s) => ({
+    id: `src-${s.id}`,
+    label: s.name,
+    ...(s.running
+      ? { status: '采集中', tone: 'ok' as const }
+      : !s.enabled
+        ? { status: '已停用', tone: 'off' as const }
+        : { status: statusText(s.health), tone: toneOf(s.health) }),
+  }));
+  const running = runs.value.filter((r) => r.status === 'running').length;
+  const last = runs.value[0];
+  list.push({
+    id: 'sec-runs',
+    label: '采集日志',
+    ...(running
+      ? { status: `${running} 个进行中`, tone: 'ok' as const }
+      : last
+        ? { status: last.status === 'error' ? '最近一次失败' : ago(last.startedAt), tone: last.status === 'error' ? ('bad' as const) : ('off' as const) }
+        : { status: '暂无', tone: 'off' as const }),
+  });
+  return list;
+});
+
 // ---------- 分类绑定 ----------
 const catSource = ref<number | null>(null);
 const catRows = ref<SourceCategory[]>([]);
@@ -424,12 +451,12 @@ const duration = (r: CollectRun) => {
     <p v-if="error" class="error-box">{{ error }}</p>
     <p v-if="toast" class="toast" role="status">{{ toast }}</p>
 
-    <div v-if="!sources.length && !error" class="card empty">
-      <p>还没有采集源。</p>
-      <p class="faint">本地演示可以先运行 <code>pnpm mock:cms</code>，然后添加 http://127.0.0.1:8790/a/api.php/provide/vod</p>
-    </div>
+    <SectionLayout ref="layout" :sections="sections" label="采集源" :width="1060">
+      <div v-if="!sources.length && !error" class="card empty">
+        <p>还没有采集源。</p>
+        <p class="faint">本地演示可以先运行 <code>pnpm mock:cms</code>，然后添加 http://127.0.0.1:8790/a/api.php/provide/vod</p>
+      </div>
 
-    <div v-else class="list">
       <article v-for="s in sources" :id="`src-${s.id}`" :key="s.id" class="src card" :class="{ off: !s.enabled }">
         <div class="src-main">
           <div class="row title-row">
@@ -562,41 +589,41 @@ const duration = (r: CollectRun) => {
           </template>
         </section>
       </article>
-    </div>
 
-    <section>
-      <div class="section-head">
-        <h2>采集日志</h2>
-        <button type="button" class="btn small ghost" @click="refresh">刷新</button>
-      </div>
-      <div class="card table-wrap">
-        <table class="table">
-          <thead>
-            <tr><th>开始时间</th><th>采集源</th><th>模式</th><th>状态</th><th>页数</th><th>新增</th><th>更新</th><th>未变</th><th>跳过</th><th>耗时</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in runs" :key="r.id">
-              <td class="mono">{{ time(r.startedAt) }}</td>
-              <td>{{ r.sourceName }}</td>
-              <td>{{ r.mode === 'full' ? '全量' : '增量' }}</td>
-              <td>
-                <span v-if="r.status === 'running'" class="badge accent">进行中</span>
-                <span v-else-if="r.status === 'ok'" class="badge ok">完成</span>
-                <span v-else class="badge bad" :title="r.error ?? ''">失败</span>
-                <div v-if="r.error" class="err">{{ r.error }}</div>
-              </td>
-              <td class="mono">{{ r.pages }}</td>
-              <td class="mono">{{ r.added }}</td>
-              <td class="mono">{{ r.updated }}</td>
-              <td class="mono">{{ r.unchanged }}</td>
-              <td class="mono">{{ r.skipped }}</td>
-              <td class="mono">{{ duration(r) }}</td>
-            </tr>
-            <tr v-if="!runs.length"><td colspan="10" class="faint">暂无记录</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <section id="sec-runs" class="card runs" aria-labelledby="runs-title">
+        <div class="sh">
+          <h2 id="runs-title">采集日志</h2>
+          <button type="button" class="btn small ghost" @click="refresh">刷新</button>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr><th>开始时间</th><th>采集源</th><th>模式</th><th>状态</th><th>页数</th><th>新增</th><th>更新</th><th>未变</th><th>跳过</th><th>耗时</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in runs" :key="r.id">
+                <td class="mono">{{ time(r.startedAt) }}</td>
+                <td>{{ r.sourceName }}</td>
+                <td>{{ r.mode === 'full' ? '全量' : '增量' }}</td>
+                <td>
+                  <span v-if="r.status === 'running'" class="badge accent">进行中</span>
+                  <span v-else-if="r.status === 'ok'" class="badge ok">完成</span>
+                  <span v-else class="badge bad" :title="r.error ?? ''">失败</span>
+                  <div v-if="r.error" class="err">{{ r.error }}</div>
+                </td>
+                <td class="mono">{{ r.pages }}</td>
+                <td class="mono">{{ r.added }}</td>
+                <td class="mono">{{ r.updated }}</td>
+                <td class="mono">{{ r.unchanged }}</td>
+                <td class="mono">{{ r.skipped }}</td>
+                <td class="mono">{{ duration(r) }}</td>
+              </tr>
+              <tr v-if="!runs.length"><td colspan="10" class="faint">暂无记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </SectionLayout>
 
     <!-- 新增 / 编辑 -->
     <div v-if="formOpen" class="modal" @click.self="formOpen = false">
@@ -728,7 +755,11 @@ h1 { margin: 0 0 4px; font-size: 28px; }
 .head .formula { margin-top: 4px; font-size: 12px; }
 code { font-family: var(--mono); color: var(--accent); }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 50; margin: 0; padding: 10px 16px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); }
-.list { display: grid; gap: 12px; }
+.runs { padding: 18px 18px 8px; }
+.sh { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
+.sh h2 { margin: 0; font-size: 17px; }
+.empty { padding: 18px; }
+.empty p { margin: 0 0 6px; }
 .src { display: flex; justify-content: space-between; gap: 20px; padding: 16px 18px; flex-wrap: wrap; }
 .src.off { opacity: 0.6; }
 .src-main { display: grid; gap: 6px; min-width: 0; flex: 1 1 380px; }
