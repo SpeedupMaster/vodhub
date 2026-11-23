@@ -72,7 +72,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onMergeKey);
 });
 
-const multiOnPage = computed(() => list.value?.items.filter((v) => v.sourceCount > 1).length ?? 0);
+const multiList = computed(() => list.value?.items.filter((v) => v.sourceCount > 1) ?? []);
+const multiOnPage = computed(() => multiList.value.length);
 const ago = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 async function split(vsId: number, name: string) {
@@ -236,7 +237,7 @@ async function merge() {
 </script>
 
 <template>
-  <div class="a-page">
+  <div class="a-page" :class="{ fit: tab === 'all' }">
     <div class="a-head">
       <div>
         <h1>影片与合并</h1>
@@ -330,7 +331,7 @@ async function merge() {
     </template>
 
     <!-- 全部影片 -->
-    <div v-else class="cols">
+    <div v-else class="cols vid-cols">
       <section class="panel col-main list" aria-label="影片列表">
         <div class="table-wrap">
           <table class="table vt">
@@ -355,7 +356,7 @@ async function merge() {
                     <template v-if="v.latestEp">第 {{ v.latestEp }} 集</template>
                   </span>
                 </td>
-                <td class="faint">{{ v.category ?? '未分类' }}</td>
+                <td class="faint c-cat">{{ v.category ?? '未分类' }}</td>
                 <td class="c-src"><span class="badge mono" :class="v.sourceCount > 1 ? 'accent' : 'line'">{{ v.sourceCount }}</span></td>
                 <td class="mono faint c-time">{{ ago(v.updatedAt) }}</td>
               </tr>
@@ -467,6 +468,29 @@ async function merge() {
             </div>
           </dl>
           <button v-if="merges?.pending" type="button" class="btn small" @click="setTab('merge')">去确认 {{ merges.pending }} 条合并</button>
+
+          <template v-if="multiList.length">
+            <h3 class="h3">本页合并了多个片源的影片 <span class="count">{{ multiList.length }}</span></h3>
+            <p class="faint small es-note">自动合并最容易出错的就是这些，点一下核对片源是不是同一部。</p>
+            <ul class="es-list">
+              <li v-for="v in multiList" :key="v.id">
+                <button type="button" class="es-row" @click="open(v.id)">
+                  <span class="grow">
+                    <span class="t">{{ v.title }}</span>
+                    <span class="d">{{ [v.year, v.category ?? '未分类'].filter(Boolean).join(' · ') }}</span>
+                  </span>
+                  <span class="badge mono accent" :title="`${v.sourceCount} 个片源`">{{ v.sourceCount }}</span>
+                </button>
+              </li>
+            </ul>
+          </template>
+
+          <h3 class="h3">可以在这里做的事</h3>
+          <ul class="lrows es-help">
+            <li class="lrow"><div class="grow"><span class="t">拆分</span><span class="d">两个不同的片被错误合到一起时，把其中一个片源拆成独立影片</span></div></li>
+            <li class="lrow"><div class="grow"><span class="t">手动合并</span><span class="d">同一部片没被自动合并时，输入另一部的影片 ID 并进来</span></div></li>
+            <li class="lrow"><div class="grow"><span class="t">TMDB 关联</span><span class="d">匹配错了可以重新匹配，或者手动填 TMDB ID</span></div></li>
+          </ul>
         </div>
       </aside>
     </div>
@@ -494,6 +518,7 @@ async function merge() {
 .c-id { width: 64px; }
 .c-src { width: 56px; text-align: center; }
 .c-time { width: 110px; white-space: nowrap; }
+.c-cat { white-space: nowrap; }
 .c-title { min-width: 0; }
 .vlink { background: none; border: 0; padding: 2px 0; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
 .vlink:hover, tr.on .vlink { color: var(--accent); }
@@ -522,6 +547,27 @@ async function merge() {
 .es-stats dt { font-size: 12px; color: var(--text-3); }
 .es-stats dd { margin: 0; font-size: 20px; font-weight: 600; }
 .es-stats dd.hot { color: var(--accent); }
+.empty-side > .h3 { margin-top: 10px; }
+.es-note { margin: -6px 0 0; }
+.es-list { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; gap: 2px; }
+.es-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.es-row:hover { background: var(--surface-2); }
+.es-row:hover .t { color: var(--accent); }
+.es-row .grow { flex: 1 1 auto; min-width: 0; display: grid; line-height: 1.4; }
+.es-row .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.es-row .d { font-size: 12px; color: var(--text-3); }
+.es-help { width: 100%; }
+.es-help .d { white-space: normal; }
+
+/* 宽屏：整页刚好一屏高，列表和详情各自在面板里滚动，翻页条一直看得见 */
+@media (min-width: 1240px) {
+  .a-page.fit { height: calc(100dvh - 52px); min-height: 640px; padding-bottom: 24px; display: flex; flex-direction: column; }
+  .vid-cols { flex: 1 1 0; min-height: 0; align-items: stretch; flex-wrap: nowrap; }
+  .vid-cols > .list { display: flex; flex-direction: column; }
+  .vid-cols > .list .table-wrap { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  .vid-cols .vt thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+  .vid-cols > .side { position: static; max-height: none; align-content: start; }
+}
 
 /* 待确认合并 */
 .mq-intro { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
