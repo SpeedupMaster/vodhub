@@ -1,47 +1,276 @@
 {
   "v": 3,
-  "createdOnFiles": { "v": 1, "at": "2026-11-21T12:00:00Z" },
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-11-21T12:00:00Z"
+  },
   "title": "VodHub 影视站 UI",
-  "launch": { "view": "canvas" },
+  "launch": {
+    "view": "canvas"
+  },
   "pages": [],
   "boards": {
-    "Main.dc.html":            { "x": 0,    "y": 0,    "w": 1440, "h": 2100, "title": "首页", "expand": "fill" },
-    "Browse.dc.html":          { "x": 1520, "y": 0,    "w": 1440, "h": 1500, "title": "分类筛选", "expand": "fill" },
-    "Search.dc.html":          { "x": 3040, "y": 0,    "w": 1440, "h": 1300, "title": "搜索结果", "expand": "fill" },
-    "Detail.dc.html":          { "x": 4560, "y": 0,    "w": 1440, "h": 1900, "title": "影片详情", "expand": "fill" },
-    "Player.dc.html":          { "x": 0,    "y": 2500, "w": 1440, "h": 1500, "title": "播放页", "expand": "fill", "is_interactive": true },
-    "Following.dc.html":       { "x": 1520, "y": 2500, "w": 1440, "h": 1500, "title": "我的追剧", "expand": "fill" },
-    "Settings.dc.html":        { "x": 3040, "y": 2500, "w": 1440, "h": 1400, "title": "通知与推送设置", "expand": "fill" },
-    "Login.dc.html":           { "x": 4560, "y": 2500, "w": 1440, "h": 900,  "title": "登录 / 邀请码注册", "expand": "fill" },
-    "MobileHome.dc.html":      { "x": 0,    "y": 4400, "w": 390,  "h": 844,  "title": "手机 · 首页" },
-    "MobilePlayer.dc.html":    { "x": 470,  "y": 4400, "w": 390,  "h": 844,  "title": "手机 · 播放" },
-    "MobileFollowing.dc.html": { "x": 940,  "y": 4400, "w": 390,  "h": 844,  "title": "手机 · 追剧" },
-    "AdminDashboard.dc.html":  { "x": 0,    "y": 5650, "w": 1440, "h": 1400, "title": "后台 · 仪表盘", "expand": "fill" },
-    "AdminSources.dc.html":    { "x": 1520, "y": 5650, "w": 1440, "h": 1500, "title": "后台 · 采集源与健康", "expand": "fill" },
-    "AdminAdRules.dc.html":    { "x": 3040, "y": 5650, "w": 1440, "h": 1600, "title": "后台 · 去广告规则与调试", "expand": "fill", "is_interactive": true },
-    "AdminVideos.dc.html":     { "x": 4560, "y": 5650, "w": 1440, "h": 1300, "title": "后台 · 影片合并", "expand": "fill" },
-    "admin-v2/Dashboard.dc.html":       { "x": 0,    "y": 7850, "w": 1440, "h": 1500, "title": "新后台 · 仪表盘", "expand": "fill" },
-    "admin-v2/Sources.dc.html":         { "x": 1520, "y": 7850, "w": 1440, "h": 1500, "title": "新后台 · 采集源", "expand": "fill" },
-    "admin-v2/AdRules.dc.html":         { "x": 3040, "y": 7850, "w": 1440, "h": 1600, "title": "新后台 · 去广告", "expand": "fill" },
-    "admin-v2/Videos.dc.html":          { "x": 4560, "y": 7850, "w": 1440, "h": 1400, "title": "新后台 · 影片与合并", "expand": "fill" },
-    "admin-v2/Users.dc.html":           { "x": 6080, "y": 7850, "w": 1440, "h": 1200, "title": "新后台 · 用户与邀请码", "expand": "fill" },
-    "admin-v2/System.dc.html":          { "x": 7600, "y": 7850, "w": 1440, "h": 1500, "title": "新后台 · 系统与备份", "expand": "fill" },
-    "admin-v2/MobileDashboard.dc.html": { "x": 9120, "y": 7850, "w": 390,  "h": 844,  "title": "新后台 · 手机仪表盘" }
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 2100,
+      "title": "首页",
+      "expand": "fill"
+    },
+    "Browse.dc.html": {
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 1500,
+      "title": "分类筛选",
+      "expand": "fill"
+    },
+    "Search.dc.html": {
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 1300,
+      "title": "搜索结果",
+      "expand": "fill"
+    },
+    "Detail.dc.html": {
+      "x": 4560,
+      "y": 0,
+      "w": 1440,
+      "h": 1900,
+      "title": "影片详情",
+      "expand": "fill"
+    },
+    "Player.dc.html": {
+      "x": 0,
+      "y": 2500,
+      "w": 1440,
+      "h": 1500,
+      "title": "播放页",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Following.dc.html": {
+      "x": 1520,
+      "y": 2500,
+      "w": 1440,
+      "h": 1500,
+      "title": "我的追剧",
+      "expand": "fill"
+    },
+    "Settings.dc.html": {
+      "x": 3040,
+      "y": 2500,
+      "w": 1440,
+      "h": 1400,
+      "title": "通知与推送设置",
+      "expand": "fill"
+    },
+    "Login.dc.html": {
+      "x": 4560,
+      "y": 2500,
+      "w": 1440,
+      "h": 900,
+      "title": "登录 / 邀请码注册",
+      "expand": "fill"
+    },
+    "MobileHome.dc.html": {
+      "x": 0,
+      "y": 4400,
+      "w": 390,
+      "h": 844,
+      "title": "手机 · 首页"
+    },
+    "MobilePlayer.dc.html": {
+      "x": 470,
+      "y": 4400,
+      "w": 390,
+      "h": 844,
+      "title": "手机 · 播放"
+    },
+    "MobileFollowing.dc.html": {
+      "x": 940,
+      "y": 4400,
+      "w": 390,
+      "h": 844,
+      "title": "手机 · 追剧"
+    },
+    "AdminDashboard.dc.html": {
+      "x": 0,
+      "y": 5650,
+      "w": 1440,
+      "h": 1400,
+      "title": "后台 · 仪表盘",
+      "expand": "fill"
+    },
+    "AdminSources.dc.html": {
+      "x": 1520,
+      "y": 5650,
+      "w": 1440,
+      "h": 1500,
+      "title": "后台 · 采集源与健康",
+      "expand": "fill"
+    },
+    "AdminAdRules.dc.html": {
+      "x": 3040,
+      "y": 5650,
+      "w": 1440,
+      "h": 1600,
+      "title": "后台 · 去广告规则与调试",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "AdminVideos.dc.html": {
+      "x": 4560,
+      "y": 5650,
+      "w": 1440,
+      "h": 1300,
+      "title": "后台 · 影片合并",
+      "expand": "fill"
+    },
+    "admin-v2/Dashboard.dc.html": {
+      "x": 0,
+      "y": 7850,
+      "w": 1440,
+      "h": 1500,
+      "title": "新后台 · 仪表盘",
+      "expand": "fill"
+    },
+    "admin-v2/Sources.dc.html": {
+      "x": 1520,
+      "y": 7850,
+      "w": 1440,
+      "h": 1500,
+      "title": "新后台 · 采集源",
+      "expand": "fill"
+    },
+    "admin-v2/AdRules.dc.html": {
+      "x": 3040,
+      "y": 7850,
+      "w": 1440,
+      "h": 1600,
+      "title": "新后台 · 去广告",
+      "expand": "fill"
+    },
+    "admin-v2/Videos.dc.html": {
+      "x": 4560,
+      "y": 7850,
+      "w": 1440,
+      "h": 1400,
+      "title": "新后台 · 影片与合并",
+      "expand": "fill"
+    },
+    "admin-v2/Users.dc.html": {
+      "x": 6080,
+      "y": 7850,
+      "w": 1440,
+      "h": 1200,
+      "title": "新后台 · 用户与邀请码",
+      "expand": "fill"
+    },
+    "admin-v2/System.dc.html": {
+      "x": 7600,
+      "y": 7850,
+      "w": 1440,
+      "h": 1500,
+      "title": "新后台 · 系统与备份",
+      "expand": "fill"
+    },
+    "admin-v2/MobileDashboard.dc.html": {
+      "x": 9120,
+      "y": 7850,
+      "w": 390,
+      "h": 844,
+      "title": "新后台 · 手机仪表盘"
+    },
+    "following-v2/FollowingV2.dc.html": {
+      "x": 0,
+      "y": 9800,
+      "w": 1440,
+      "h": 1800,
+      "title": "追剧重构 · 桌面",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "following-v2/MobileFollowingV2.dc.html": {
+      "x": 1520,
+      "y": 9800,
+      "w": 390,
+      "h": 844,
+      "title": "追剧重构 · 手机",
+      "is_interactive": true
+    }
   },
   "order": [
-    "Main.dc.html", "Browse.dc.html", "Search.dc.html", "Detail.dc.html",
-    "Player.dc.html", "Following.dc.html", "Settings.dc.html", "Login.dc.html",
-    "MobileHome.dc.html", "MobilePlayer.dc.html", "MobileFollowing.dc.html",
-    "AdminDashboard.dc.html", "AdminSources.dc.html", "AdminAdRules.dc.html", "AdminVideos.dc.html",
-    "admin-v2/Dashboard.dc.html", "admin-v2/Sources.dc.html", "admin-v2/AdRules.dc.html", "admin-v2/Videos.dc.html",
-    "admin-v2/Users.dc.html", "admin-v2/System.dc.html", "admin-v2/MobileDashboard.dc.html"
+    "Main.dc.html",
+    "Browse.dc.html",
+    "Search.dc.html",
+    "Detail.dc.html",
+    "Player.dc.html",
+    "Following.dc.html",
+    "Settings.dc.html",
+    "Login.dc.html",
+    "MobileHome.dc.html",
+    "MobilePlayer.dc.html",
+    "MobileFollowing.dc.html",
+    "AdminDashboard.dc.html",
+    "AdminSources.dc.html",
+    "AdminAdRules.dc.html",
+    "AdminVideos.dc.html",
+    "admin-v2/Dashboard.dc.html",
+    "admin-v2/Sources.dc.html",
+    "admin-v2/AdRules.dc.html",
+    "admin-v2/Videos.dc.html",
+    "admin-v2/Users.dc.html",
+    "admin-v2/System.dc.html",
+    "admin-v2/MobileDashboard.dc.html",
+    "following-v2/FollowingV2.dc.html",
+    "following-v2/MobileFollowingV2.dc.html"
   ],
   "notes": {
-    "row1": { "x": 0, "y": -300, "text": "前台 · 发现与浏览", "kind": "title1", "maxW": 6000 },
-    "row2": { "x": 0, "y": 2200, "text": "前台 · 播放、追剧与账户", "kind": "title1", "maxW": 6000 },
-    "row3": { "x": 0, "y": 4100, "text": "移动端", "kind": "title1", "maxW": 1330 },
-    "row4": { "x": 0, "y": 5350, "text": "管理后台", "kind": "title1", "maxW": 6000 },
-    "row5": { "x": 0, "y": 7550, "text": "管理后台 · 重构版", "kind": "title1", "maxW": 9510 }
+    "row1": {
+      "x": 0,
+      "y": -300,
+      "text": "前台 · 发现与浏览",
+      "kind": "title1",
+      "maxW": 6000
+    },
+    "row2": {
+      "x": 0,
+      "y": 2200,
+      "text": "前台 · 播放、追剧与账户",
+      "kind": "title1",
+      "maxW": 6000
+    },
+    "row3": {
+      "x": 0,
+      "y": 4100,
+      "text": "移动端",
+      "kind": "title1",
+      "maxW": 1330
+    },
+    "row4": {
+      "x": 0,
+      "y": 5350,
+      "text": "管理后台",
+      "kind": "title1",
+      "maxW": 6000
+    },
+    "row5": {
+      "x": 0,
+      "y": 7550,
+      "text": "管理后台 · 重构版",
+      "kind": "title1",
+      "maxW": 9510
+    },
+    "row6": {
+      "x": 0,
+      "y": 9500,
+      "text": "追剧 · 重构版",
+      "kind": "title1",
+      "maxW": 1910
+    }
   },
   "designSystems": []
 }

@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 我的追剧 · 重构</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6">
+
+  <header style="border-bottom: 1px solid #221F1C">
+    <div style="max-width: 1360px; margin: 0 auto; padding: 12px 32px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px">
+      <a href="../Main.dc.html" style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 24px; color: {{accent}}">VodHub</a>
+      <nav aria-label="主导航" style="display: flex; flex-wrap: wrap; gap: 24px; font-size: 16px">
+        <a href="../Main.dc.html" style="color: #D9D2C8">首页</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电视剧</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电影</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">综艺</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">动漫</a>
+      </nav>
+      <label style="flex: 1 1 280px; max-width: 450px; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-radius: 999px; border: 1px solid #2C2824; background: #171513; color: #8F877D">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"></path></svg>
+        <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜索</span>
+        <input type="search" placeholder="片名、拼音首字母、演员" style="flex: 1; min-width: 0; border: 0; background: transparent; color: #F2EEE8; font: inherit; font-size: 15px; outline: none">
+      </label>
+      <nav aria-label="我的" style="margin-left: auto; display: flex; gap: 24px; font-size: 16px">
+        <a href="FollowingV2.dc.html" aria-current="page" style="color: #F2EEE8; font-weight: 700">我的追剧</a>
+        <a href="FollowingV2.dc.html" style="color: #D9D2C8">观看记录</a>
+        <a href="../admin-v2/Dashboard.dc.html" style="color: #D9D2C8">管理</a>
+      </nav>
+    </div>
+  </header>
+
+  <main style="max-width: 1360px; margin: 0 auto; padding: 32px 32px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 40px">
+
+    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+      <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px">
+        <h1 style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 34px; line-height: 1.2">我的追剧</h1>
+        <sc-if value="{{hasFresh}}" hint-placeholder-val="{{ true }}">
+          <span style="font-size: 14px; color: #B5ADA3">在追 {{count}} 部 · <b style="color: {{accent}}; font-weight: 700">{{freshCount}} 部有新集</b></span>
+        </sc-if>
+        <sc-if value="{{quietSummary}}" hint-placeholder-val="{{ false }}">
+          <span style="font-size: 14px; color: #B5ADA3">在追 {{count}} 部 · 上次看过以后没有新更新</span>
+        </sc-if>
+      </div>
+      <nav aria-label="我的" style="display: flex; flex-wrap: wrap; gap: 4px">
+        <a href="FollowingV2.dc.html" aria-current="page" style="min-height: 40px; padding: 0 16px; border-radius: 999px; background: #201D1A; color: {{accent}}; display: inline-flex; align-items: center; gap: 6px">追剧 <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">{{count}}</span></a>
+        <a href="FollowingV2.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">收藏</a>
+        <a href="FollowingV2.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">更新日历</a>
+        <a href="FollowingV2.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">观看统计</a>
+        <a href="../Settings.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">推送设置</a>
+        <a href="FollowingV2.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">账号</a>
+      </nav>
+    </div>
+
+    <sc-if value="{{hasUpNext}}" hint-placeholder-val="{{ true }}">
+      <section aria-labelledby="h-upnext" style="display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px">
+          <h2 id="h-upnext" style="margin: 0; font-size: 20px; font-weight: 700">接着看</h2>
+          <span style="font-size: 13px; color: #8F877D">{{upNextHint}}</span>
+          <a href="#all" style="margin-left: auto; font-size: 14px; color: #B5ADA3">全部在追 ↓</a>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px">
+          <sc-for list="{{upNext}}" as="c" hint-placeholder-count="4">
+            <a href="../Player.dc.html" aria-label="{{c.aria}}" style="display: flex; flex-direction: column; gap: 12px; color: #F2EEE8">
+              <div style="position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: {{c.tint}}; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06)">
+                <span aria-hidden="true" style="position: absolute; right: -10px; top: -24px; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 132px; line-height: 1; color: rgba(255,255,255,0.07); white-space: nowrap">{{c.glyph}}</span>
+                <div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(180deg, rgba(14,13,12,0) 30%, rgba(14,13,12,0.88) 100%)"></div>
+                <sc-if value="{{c.isFresh}}" hint-placeholder-val="{{ true }}">
+                  <span style="position: absolute; left: 14px; top: 14px; height: 24px; padding: 0 10px; border-radius: 999px; background: {{accent}}; color: #1A1206; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center">新出 {{c.fresh}} 集</span>
+                </sc-if>
+                <div style="position: absolute; left: 16px; right: 16px; bottom: 18px; display: flex; align-items: flex-end; gap: 14px">
+                  <span aria-hidden="true" style="flex: 0 0 56px; height: 84px; border-radius: 6px; background: {{c.posterTint}}; box-shadow: 0 6px 18px rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 15px; color: rgba(255,255,255,0.7)">{{c.glyph}}</span>
+                  <span style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+                    <span style="font-size: 12px; color: #D9D2C8">{{c.kicker}}</span>
+                    <span style="font-size: 24px; font-weight: 700; line-height: 1.25">{{c.ep}}</span>
+                  </span>
+                  <span aria-hidden="true" style="flex: 0 0 48px; height: 48px; border-radius: 999px; background: {{c.playBg}}; color: #1A1206; display: flex; align-items: center; justify-content: center">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z"></path></svg>
+                  </span>
+                </div>
+                <div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,0.14)">
+                  <div style="height: 100%; width: {{c.pct}}; background: {{accent}}"></div>
+                </div>
+              </div>
+              <span style="display: flex; flex-direction: column; gap: 2px; padding: 0 2px">
+                <span style="font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{c.title}}</span>
+                <span style="font-size: 13px; color: {{c.metaColor}}">{{c.meta}}</span>
+              </span>
+            </a>
+          </sc-for>
+        </div>
+      </section>
+    </sc-if>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 36px; align-items: flex-start">
+      <div style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 40px">
+
+        <sc-if value="{{isEmpty}}" hint-placeholder-val="{{ false }}">
+          <section aria-labelledby="h-empty" style="padding: 48px 32px; border-radius: 16px; border: 1px dashed #2C2824; background: #131110; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center">
+            <span aria-hidden="true" style="width: 56px; height: 56px; border-radius: 999px; background: #201D1A; color: {{accent}}; display: flex; align-items: center; justify-content: center">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>
+            </span>
+            <h2 id="h-empty" style="margin: 0; font-size: 20px">还没有追剧</h2>
+            <p style="margin: 0; max-width: 440px; color: #B5ADA3; font-size: 14px">在影片详情页点「追剧」，出了新集会在这里排到最前面，并按你的推送设置提醒你。还没收录的剧，可以在右边先预约。</p>
+            <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 8px">
+              <a href="../Browse.dc.html" style="height: 44px; padding: 0 20px; border-radius: 999px; background: {{accent}}; color: #1A1206; font-weight: 700; display: inline-flex; align-items: center">看看正在热播的剧</a>
+              <a href="../Main.dc.html" style="height: 44px; padding: 0 20px; border-radius: 999px; background: #201D1A; color: #F2EEE8; display: inline-flex; align-items: center">回到首页</a>
+            </div>
+          </section>
+        </sc-if>
+
+        <sc-if value="{{hasItems}}" hint-placeholder-val="{{ true }}">
+          <section aria-labelledby="h-week" style="display: flex; flex-direction: column; gap: 14px">
+            <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px">
+              <h2 id="h-week" style="margin: 0; font-size: 18px; font-weight: 700">近 7 天更新</h2>
+              <span style="font-size: 13px; color: #8F877D">只看你在追的</span>
+              <a href="FollowingV2.dc.html" style="margin-left: auto; font-size: 14px; color: #B5ADA3">完整更新日历 →</a>
+            </div>
+            <div style="overflow-x: auto; border-radius: 14px; border: 1px solid #221F1C">
+              <ol style="list-style: none; margin: 0; padding: 0; min-width: 760px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr))">
+                <sc-for list="{{week}}" as="d" hint-placeholder-count="7">
+                  <li style="min-height: 132px; padding: 12px; border-left: 1px solid #221F1C; background: {{d.bg}}; display: flex; flex-direction: column; gap: 8px">
+                    <span style="display: flex; align-items: baseline; justify-content: space-between; gap: 6px">
+                      <span style="font-size: 13px; font-weight: 700; color: {{d.labelColor}}">{{d.label}}</span>
+                      <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8F877D">{{d.date}}</span>
+                    </span>
+                    <sc-for list="{{d.items}}" as="w" hint-placeholder-count="1">
+                      <a href="../Player.dc.html" style="display: flex; flex-direction: column; padding: 6px 8px; border-radius: 8px; background: {{w.bg}}; color: #F2EEE8; font-size: 12px; line-height: 1.4">
+                        <span style="font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{w.title}}</span>
+                        <span style="color: {{w.epColor}}">{{w.ep}}</span>
+                      </a>
+                    </sc-for>
+                    <sc-if value="{{d.none}}" hint-placeholder-val="{{ false }}">
+                      <span style="font-size: 12px; color: #6E675F">没有更新</span>
+                    </sc-if>
+                  </li>
+                </sc-for>
+              </ol>
+            </div>
+          </section>
+
+          <section id="all" aria-labelledby="h-all" style="display: flex; flex-direction: column; gap: 16px">
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px">
+              <h2 id="h-all" style="margin: 0; font-size: 18px; font-weight: 700">全部在追</h2>
+              <div aria-label="筛选" style="display: flex; flex-wrap: wrap; gap: 6px">
+                <sc-for list="{{chips}}" as="f" hint-placeholder-count="4">
+                  <button type="button" aria-pressed="{{f.pressed}}" onClick="{{f.pick}}" style="height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid {{f.border}}; background: {{f.bg}}; color: {{f.fg}}; font: inherit; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px">{{f.label}}<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; opacity: 0.75">{{f.count}}</span></button>
+                </sc-for>
+              </div>
+              <label style="margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 13px; color: #8F877D">排序
+                <select style="height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid #2C2824; background: #171513; color: #F2EEE8; font: inherit; font-size: 13px">
+                  <option>最近更新</option>
+                  <option>最近在看</option>
+                  <option>加入追剧的时间</option>
+                  <option>剩余集数</option>
+                </select>
+              </label>
+            </div>
+
+            <div aria-hidden="true" style="display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: #8F877D">
+              <span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 9px; height: 12px; border-radius: 2px; background: {{accent}}"></span>看过</span>
+              <span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 9px; height: 12px; border-radius: 2px; background: {{freshFill}}; box-shadow: inset 0 0 0 1px {{accent}}"></span>上次看完后新出</span>
+              <span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 9px; height: 12px; border-radius: 2px; background: #4A443D"></span>已更新没看</span>
+              <span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 9px; height: 12px; border-radius: 2px; box-shadow: inset 0 0 0 1px #3A352F"></span>还没播</span>
+            </div>
+
+            <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+              <div style="display: flex; flex-direction: column; gap: 8px">
+                <h3 style="margin: 0; font-size: 14px; font-weight: 700; color: {{g.color}}; display: flex; align-items: baseline; gap: 8px">{{g.title}}<span style="font-family: 'JetBrains Mono', monospace; font-weight: 400; font-size: 12px; color: #8F877D">{{g.count}}</span><span style="font-weight: 400; font-size: 12px; color: #8F877D">{{g.hint}}</span></h3>
+                <ul style="list-style: none; margin: 0; padding: 0; border: 1px solid #221F1C; border-radius: 14px; background: #131110; overflow: hidden">
+                  <sc-for list="{{g.items}}" as="it" hint-placeholder-count="2">
+                    <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; padding: 14px 16px; border-top: 1px solid {{it.topLine}}; background: {{it.rowBg}}">
+                      <a href="../Detail.dc.html" aria-label="{{it.title}} 详情" style="position: relative; flex: 0 0 48px; height: 72px; border-radius: 6px; background: {{it.tint}}; display: flex; align-items: center; justify-content: center; font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 13px; color: rgba(255,255,255,0.7)">{{it.glyph}}
+                        <sc-if value="{{it.isFresh}}" hint-placeholder-val="{{ false }}">
+                          <span aria-hidden="true" style="position: absolute; top: -6px; right: -8px; padding: 0 5px; border-radius: 4px; background: {{accent}}; color: #1A1206; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700; line-height: 18px">+{{it.fresh}}</span>
+                        </sc-if>
+                      </a>
+                      <div style="flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+                        <span style="display: flex; align-items: center; gap: 8px; min-width: 0">
+                          <a href="../Detail.dc.html" style="min-width: 0; color: #F2EEE8; font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{it.title}}</a>
+                          <sc-if value="{{it.isDone}}" hint-placeholder-val="{{ false }}">
+                            <span style="flex: none; padding: 0 8px; border-radius: 999px; font-size: 12px; line-height: 20px; color: #7FD8AE; background: rgba(79,192,141,0.12)">已完结</span>
+                          </sc-if>
+                        </span>
+                        <span style="font-size: 13px; color: #B5ADA3">{{it.status}}</span>
+                        <span style="font-size: 12px; color: {{it.whenColor}}">{{it.when}}</span>
+                      </div>
+                      <div style="flex: 0 1 320px; min-width: 200px; display: flex; flex-direction: column; gap: 6px">
+                        <sc-if value="{{it.grid}}" hint-placeholder-val="{{ true }}">
+                          <div role="img" aria-label="{{it.ratio}}" style="display: flex; flex-wrap: wrap; gap: 3px">
+                            <sc-for list="{{it.cells}}" as="e" hint-placeholder-count="12">
+                              <span style="width: 9px; height: 12px; border-radius: 2px; background: {{e.bg}}; box-shadow: inset 0 0 0 1px {{e.ring}}"></span>
+                            </sc-for>
+                          </div>
+                        </sc-if>
+                        <sc-if value="{{it.bar}}" hint-placeholder-val="{{ false }}">
+                          <div role="img" aria-label="{{it.ratio}}" style="position: relative; height: 6px; border-radius: 3px; background: #4A443D; overflow: hidden">
+                            <div style="position: absolute; left: 0; top: 0; bottom: 0; width: {{it.seenPct}}; background: {{accent}}"></div>
+                          </div>
+                        </sc-if>
+                        <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8F877D">{{it.ratio}}</span>
+                      </div>
+                      <div style="flex: 0 0 auto; margin-left: auto; display: flex; align-items: center; gap: 4px">
+                        <sc-if value="{{it.hasCta}}" hint-placeholder-val="{{ true }}">
+                          <a href="../Player.dc.html" style="height: 40px; margin-right: 6px; padding: 0 16px; border-radius: 999px; background: {{it.ctaBg}}; color: {{it.ctaFg}}; font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z"></path></svg>{{it.cta}}</a>
+                        </sc-if>
+                        <sc-if value="{{it.caught}}" hint-placeholder-val="{{ false }}">
+                          <span style="margin-right: 6px; padding: 0 10px; font-size: 13px; color: #8F877D">{{it.caughtText}}</span>
+                        </sc-if>
+                        <button type="button" onClick="{{it.toggle}}" aria-pressed="{{it.bellPressed}}" aria-label="{{it.bellLabel}}" title="{{it.bellLabel}}" style="width: 44px; height: 44px; border-radius: 999px; border: 0; background: transparent; color: {{it.bellColor}}; cursor: pointer; display: flex; align-items: center; justify-content: center">
+                          <sc-if value="{{it.bellOn}}" hint-placeholder-val="{{ true }}">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>
+                          </sc-if>
+                          <sc-if value="{{it.bellOff}}" hint-placeholder-val="{{ false }}">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path><path d="M3 3l18 18"></path></svg>
+                          </sc-if>
+                        </button>
+                        <button type="button" aria-label="{{it.moreLabel}}" style="width: 44px; height: 44px; border-radius: 999px; border: 0; background: transparent; color: #8F877D; cursor: pointer; display: flex; align-items: center; justify-content: center">
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
+                        </button>
+                      </div>
+                    </li>
+                  </sc-for>
+                </ul>
+              </div>
+            </sc-for>
+          </section>
+        </sc-if>
+      </div>
+
+      <aside style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+        <section aria-labelledby="h-inbox" style="padding: 18px 20px; border-radius: 14px; background: #171513; border: 1px solid #2C2824; display: flex; flex-direction: column; gap: 6px">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+            <h2 id="h-inbox" style="margin: 0; font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px">通知
+              <sc-if value="{{hasUnread}}" hint-placeholder-val="{{ true }}"><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 0 7px; border-radius: 999px; background: {{accent}}; color: #1A1206">{{unread}}</span></sc-if>
+            </h2>
+            <button type="button" style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #2C2824; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">全部已读</button>
+          </div>
+          <sc-if value="{{hasInbox}}" hint-placeholder-val="{{ true }}">
+            <ul style="list-style: none; margin: 0; padding: 0">
+              <sc-for list="{{inbox}}" as="n" hint-placeholder-count="5">
+                <li>
+                  <a href="{{n.href}}" style="display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid #221F1C; color: {{n.fg}}">
+                    <span aria-hidden="true" style="flex: 0 0 8px; height: 8px; margin-top: 8px; border-radius: 999px; background: {{n.dot}}"></span>
+                    <span style="display: flex; flex-direction: column; gap: 2px; font-size: 14px; min-width: 0">
+                      <span>{{n.text}}</span>
+                      <span style="font-size: 12px; color: #8F877D">{{n.time}}</span>
+                    </span>
+                  </a>
+                </li>
+              </sc-for>
+            </ul>
+          </sc-if>
+          <sc-if value="{{noInbox}}" hint-placeholder-val="{{ false }}">
+            <p style="margin: 6px 0 4px; font-size: 13px; color: #8F877D">还没有通知。追的剧更新、预约的剧上线时会出现在这里。</p>
+          </sc-if>
+          <a href="../Settings.dc.html" style="margin-top: 4px; font-size: 13px; color: #B5ADA3">推送渠道与免打扰设置 →</a>
+        </section>
+
+        <section aria-labelledby="h-kw" style="padding: 18px 20px; border-radius: 14px; background: #171513; border: 1px solid #2C2824; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <h2 id="h-kw" style="margin: 0; font-size: 16px; font-weight: 700">预约还没收录的剧</h2>
+            <span style="font-size: 13px; color: #8F877D">任一采集源收录后提醒你，并自动加进追剧</span>
+          </div>
+          <form style="display: flex; gap: 8px">
+            <label for="kw-input" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">预约的片名</label>
+            <input id="kw-input" maxlength="40" placeholder="输入片名" style="flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid #2C2824; background: #0E0D0C; color: #F2EEE8; font: inherit; font-size: 14px">
+            <button type="submit" style="height: 40px; padding: 0 16px; border-radius: 10px; border: 0; background: #2A2622; color: #F2EEE8; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer">预约</button>
+          </form>
+          <sc-if value="{{hasKeywords}}" hint-placeholder-val="{{ true }}">
+            <ul style="list-style: none; margin: 0; padding: 0">
+              <sc-for list="{{keywords}}" as="k" hint-placeholder-count="2">
+                <li style="display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #221F1C">
+                  <span style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+                    <span style="font-size: 14px; font-weight: 700">“{{k.keyword}}”</span>
+                    <span style="font-size: 12px; color: {{k.noteColor}}">{{k.note}}</span>
+                  </span>
+                  <button type="button" aria-label="{{k.actionAria}}" style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #2C2824; background: transparent; color: #B5ADA3; font: inherit; font-size: 12px; cursor: pointer">{{k.action}}</button>
+                </li>
+              </sc-for>
+            </ul>
+          </sc-if>
+        </section>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scenario":{"editor":"enum","options":["有更新","无新更新","空"],"default":"有更新"},"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const scenario = this.props.scenario ?? '有更新';
+    const st = this.state || {};
+    const filter = st.filter || 'all';
+    const bells = st.bells || {};
+    const freshFill = accent + '59';
+
+    const S = (id, title, tint, seen, latest, total, fresh, o) => Object.assign({ id, title, tint, seen, latest, total, fresh, hist: '', finished: false, notify: true, unit: '集', day: 6, updated: '' }, o || {});
+    const busy = [
+      S(1, '雾港来信', '#3B2A20', 11, 18, 36, 2, { hist: '第12集', updated: '2 小时前' }),
+      S(2, '山海旧事', '#2B3A2A', 12, 15, 40, 3, { updated: '今天 09:00' }),
+      S(3, '深蓝回声', '#23303F', 6, 8, 16, 2, { updated: '昨天 18:12', day: 5 }),
+      S(4, '星河纪元', '#2A2A3D', 120, 288, 0, 0, { hist: '第121集', updated: '周五 10:00', day: 3, notify: false }),
+      S(5, '第七站台', '#33243D', 20, 24, 24, 0, { finished: true, updated: '昨天完结', day: 5 }),
+      S(6, '长夜灯塔', '#1F3340', 9, 9, 24, 0, { updated: '周五 20:00', day: 3 }),
+      S(7, '白昼航线', '#402626', 6, 6, 0, 0, { unit: '期', updated: '周六 20:30', day: 4, notify: false })
+    ];
+    const quiet = [
+      S(11, '独一无二的浪漫', '#3A2E33', 0, 6, 12, 0, { hist: '第01集', updated: '2 小时前' }),
+      S(12, '勇者处刑', '#2E2633', 0, 12, 0, 0, { updated: '3 小时前' }),
+      S(13, '完美世界', '#22332E', 0, 288, 0, 0, { hist: '第01集', updated: '3 小时前' })
+    ];
+    const raw = scenario === '空' ? [] : scenario === '无新更新' ? quiet : busy;
+
+    const items = raw.map((i) => {
+      const total = Math.max(i.total, i.latest, 1);
+      const group = i.fresh > 0 ? 'fresh' : i.seen >= i.latest ? 'caught' : i.finished ? 'finished' : 'new';
+      const next = i.seen + 1;
+      const left = i.latest - i.seen;
+      const notify = bells[i.id] === undefined ? i.notify : bells[i.id];
+      const cta = group === 'caught' ? '' : i.hist ? '继续 ' + i.hist : i.seen > 0 ? '看 第' + next + i.unit : '开始看';
+      let status;
+      if (group === 'caught') status = i.finished ? '已看完 · 共 ' + i.latest + ' ' + i.unit : '已追平 · 看到第 ' + i.seen + ' ' + i.unit;
+      else if (group === 'finished') status = i.hist || i.seen ? '看到第 ' + i.seen + ' 集 · 还剩 ' + left + ' 集' : '还没开始看 · 共 ' + i.latest + ' 集';
+      else if (!i.hist && !i.seen) status = '还没开始看 · 已更新 ' + i.latest + ' ' + i.unit;
+      else status = (i.hist ? '看到 ' + i.hist : '看完第 ' + i.seen + ' ' + i.unit) + ' · ' + left + ' ' + i.unit + '没看';
+      const when = i.finished ? '已完结 · ' + i.updated : i.updated + ' 更新至第 ' + i.latest + ' ' + i.unit;
+      const ratio = '已看 ' + i.seen + ' / 更新到 ' + i.latest + (i.total > i.latest ? ' / 全 ' + i.total : '');
+      const grid = total <= 60;
+      const cells = [];
+      if (grid) for (let e = 1; e <= total; e++) {
+        if (e <= i.seen) cells.push({ bg: accent, ring: 'transparent' });
+        else if (e <= i.latest && e > i.latest - i.fresh) cells.push({ bg: freshFill, ring: accent });
+        else if (e <= i.latest) cells.push({ bg: '#4A443D', ring: 'transparent' });
+        else cells.push({ bg: 'transparent', ring: '#3A352F' });
+      }
+      return Object.assign({}, i, {
+        group, cta, status, when, ratio, grid, bar: !grid, cells,
+        glyph: i.title.slice(0, 2),
+        isFresh: i.fresh > 0,
+        isDone: i.finished && group !== 'caught',
+        whenColor: i.fresh > 0 ? accent : '#8F877D',
+        seenPct: Math.round(i.seen / i.latest * 100) + '%',
+        hasCta: !!cta,
+        caught: !cta,
+        caughtText: i.finished ? '已看完' : '已追平',
+        ctaBg: group === 'fresh' ? accent : '#201D1A',
+        ctaFg: group === 'fresh' ? '#1A1206' : '#F2EEE8',
+        bellOn: notify,
+        bellOff: !notify,
+        bellPressed: notify ? 'true' : 'false',
+        bellLabel: i.title + ' 更新提醒：' + (notify ? '已开启' : '已关闭'),
+        bellColor: notify ? accent : '#8F877D',
+        moreLabel: i.title + ' 更多操作',
+        toggle: () => this.setState({ bells: Object.assign({}, bells, { [i.id]: !notify }) }),
+        rowBg: i.fresh > 0 ? '#1A1611' : 'transparent',
+        topLine: '#221F1C',
+        // 接着看卡片
+        posterTint: i.tint,
+        tintDeep: i.tint,
+        ep: i.hist || '第' + next + i.unit,
+        kicker: i.hist ? '继续看' : i.seen > 0 ? '下一' + i.unit : '从第一' + i.unit + '开始',
+        pct: Math.max(2, Math.round(i.seen / total * 100)) + '%',
+        meta: i.fresh > 0 ? '新出 ' + i.fresh + ' ' + i.unit + ' · ' + i.updated + '更新' : '还剩 ' + left + ' ' + i.unit + ' · ' + i.updated + '更新',
+        metaColor: i.fresh > 0 ? accent : '#8F877D',
+        playBg: i.fresh > 0 ? accent : '#F2EEE8',
+        aria: (i.hist ? '继续看 ' : '播放 ') + i.title + ' ' + (i.hist || '第' + next + i.unit)
+      });
+    });
+
+    const freshCount = items.filter((i) => i.group === 'fresh').length;
+    const rank = { fresh: 0, new: 1, finished: 2 };
+    const upNext = items.filter((i) => i.hasCta).sort((a, b) => rank[a.group] - rank[b.group]).slice(0, 4)
+      .map((i) => Object.assign({}, i, { tint: this.shade(i.tint), posterTint: i.tint }));
+
+    const GROUPS = [
+      { key: 'fresh', title: '有新集', hint: '上次看完以后又更新了', color: accent },
+      { key: 'new', title: '在追 · 还有没看的', hint: '', color: '#F2EEE8' },
+      { key: 'finished', title: '已完结 · 还没看完', hint: '', color: '#7FD8AE' },
+      { key: 'caught', title: '已追平', hint: '出了新集会提醒你', color: '#B5ADA3' }
+    ];
+    const groups = GROUPS
+      .filter((g) => filter === 'all' || filter === g.key)
+      .map((g) => {
+        const list = items.filter((i) => i.group === g.key).map((i, n) => Object.assign({}, i, { topLine: n === 0 ? 'transparent' : '#221F1C' }));
+        return Object.assign({}, g, { items: list, count: list.length });
+      })
+      .filter((g) => g.items.length > 0);
+
+    const chipDefs = [{ key: 'all', label: '全部', count: items.length }].concat(GROUPS.map((g) => ({
+      key: g.key, label: { fresh: '有新集', new: '在追', finished: '已完结没看完', caught: '已追平' }[g.key], count: items.filter((i) => i.group === g.key).length
+    }))).filter((c) => c.key === 'all' || c.count > 0);
+    const chips = chipDefs.map((c) => {
+      const on = c.key === filter;
+      return Object.assign({}, c, {
+        pressed: on ? 'true' : 'false',
+        bg: on ? '#F2EEE8' : 'transparent',
+        fg: on ? '#0E0D0C' : '#B5ADA3',
+        border: on ? '#F2EEE8' : '#2C2824',
+        pick: () => this.setState({ filter: c.key })
+      });
+    });
+
+    const DAYS = [['周二', '11/17'], ['周三', '11/18'], ['周四', '11/19'], ['周五', '11/20'], ['周六', '11/21'], ['周日', '11/22'], ['今天', '11/23']];
+    const week = DAYS.map((d, idx) => {
+      const its = items.filter((i) => i.day === idx).map((i) => ({
+        title: i.title,
+        ep: i.finished ? '完结 · 共 ' + i.latest + ' ' + i.unit : '更新至第 ' + i.latest + ' ' + i.unit,
+        epColor: i.fresh > 0 ? accent : '#B5ADA3',
+        bg: i.fresh > 0 ? '#2A2116' : '#1D1A17'
+      }));
+      const today = idx === 6;
+      return { label: d[0], date: d[1], items: its, none: its.length === 0, bg: today ? '#171410' : '#131110', labelColor: today ? accent : '#D9D2C8' };
+    });
+
+    const busyInbox = [
+      { text: '《雾港来信》更新至第 18 集', time: '2 小时前 · Telegram 已送达', dot: accent, fg: '#F2EEE8', href: '../Player.dc.html' },
+      { text: '《山海旧事》一次更新 3 集（13–15）', time: '今天 09:00 · 早间合并推送', dot: accent, fg: '#F2EEE8', href: '../Player.dc.html' },
+      { text: '《深蓝回声》更新至第 8 集', time: '昨天 18:12', dot: accent, fg: '#F2EEE8', href: '../Player.dc.html' },
+      { text: '《第七站台》已完结，共 24 集', time: '昨天 20:45', dot: 'transparent', fg: '#B5ADA3', href: '../Detail.dc.html' },
+      { text: '预约的《山海旧事》已上线，已自动追剧', time: '11/12', dot: 'transparent', fg: '#B5ADA3', href: '../Detail.dc.html' }
+    ];
+    const inbox = scenario === '有更新' ? busyInbox : [];
+    const keywords = scenario === '有更新' ? [
+      { keyword: '雾港来信 第二季', note: '12 天前预约 · 等待收录', noteColor: '#8F877D', action: '取消', actionAria: '取消预约 雾港来信 第二季' },
+      { keyword: '山海旧事', note: '已上线 · 已自动追剧', noteColor: '#7FD8AE', action: '删除', actionAria: '删除预约记录 山海旧事' }
+    ] : [];
+
+    return {
+      accent, freshFill,
+      count: items.length,
+      freshCount,
+      hasFresh: freshCount > 0,
+      quietSummary: items.length > 0 && freshCount === 0,
+      isEmpty: items.length === 0,
+      hasItems: items.length > 0,
+      hasUpNext: upNext.length > 0,
+      upNextHint: freshCount > 0 ? '有新集的排在最前面' : '按最近更新排序',
+      upNext, groups, chips, week,
+      inbox, hasInbox: inbox.length > 0, noInbox: inbox.length === 0,
+      unread: 3, hasUnread: inbox.length > 0,
+      keywords, hasKeywords: keywords.length > 0
+    };
+  }
+
+  /** 接着看卡片的背景：海报色调压暗一点（实际实现用模糊放大的海报） */
+  shade(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const f = (v) => Math.round(v * 0.72).toString(16).padStart(2, '0');
+    return '#' + f(n >> 16) + f((n >> 8) & 255) + f(n & 255);
+  }
+}
+</script>
+</body>
+</html>
