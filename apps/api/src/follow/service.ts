@@ -86,7 +86,7 @@ export class FollowService {
     // 以当前进度为基线：只提醒之后的新集；已完结的剧不再发完结提醒
     await this.db
       .insert(subscriptions)
-      .values({ userKey, videoId, lastNotifiedEp: v.latestEp, finishedNotified: v.isFinished })
+      .values({ userKey, videoId, lastNotifiedEp: v.latestEp, seenLatestEp: v.latestEp, finishedNotified: v.isFinished })
       .onConflictDoNothing();
     return this.status(userKey, videoId);
   }
@@ -121,14 +121,20 @@ export class FollowService {
       .leftJoin(watchHistory, and(eq(watchHistory.userKey, subscriptions.userKey), eq(watchHistory.videoId, subscriptions.videoId)))
       .where(eq(subscriptions.userKey, userKey))
       .orderBy(desc(videos.updatedAt));
-    const items: FollowItem[] = rows.map(({ sub, v, h }) => ({
-      video: toCard(v as CardRow),
-      notify: sub.notify,
-      ...classify(v, h),
-      history: h ? { epKey: h.epKey, epLabel: h.epLabel } : null,
-      followedAt: sub.createdAt.toISOString(),
-    }));
-    items.sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group]);
+    const items: FollowItem[] = rows.map(({ sub, v, h }) => {
+      const c = classify(v, h);
+      const latest = v.latestEp ?? 0;
+      return {
+        video: toCard(v as CardRow),
+        notify: sub.notify,
+        ...c,
+        freshEps: Math.min(c.newEps, Math.max(0, latest - (sub.seenLatestEp ?? latest))),
+        history: h ? { epKey: h.epKey, epLabel: h.epLabel } : null,
+        followedAt: sub.createdAt.toISOString(),
+      };
+    });
+    // 分组内上次看过以后有更新的排前面，其余按更新时间
+    items.sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || Number(b.freshEps > 0) - Number(a.freshEps > 0));
     return { items, keywords: await this.keywords(userKey) };
   }
 

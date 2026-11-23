@@ -526,7 +526,7 @@ describe('追剧与通知', () => {
     expect((await json('GET', `/api/videos/${videoId}`)).body.follow).toEqual({ notify: true });
     expect((await json('GET', `/api/videos/${videoId2}`)).body.follow).toBeNull();
     const following = (await json('GET', '/api/following')).body;
-    expect(following.items[0]).toMatchObject({ video: { id: videoId }, notify: true });
+    expect(following.items[0]).toMatchObject({ video: { id: videoId }, notify: true, freshEps: 0 });
     // 没有新集：比对不提醒
     expect((await app.follow.check()).episodes).toBe(0);
   });
@@ -561,9 +561,16 @@ describe('追剧与通知', () => {
 
     // 已提醒过的集数不会重复提醒
     expect((await app.follow.check()).episodes).toBe(0);
-    // 追剧列表：有新集
-    const item = (await json('GET', '/api/following')).body.items.find((i: { video: { id: number } }) => i.video.id === videoId);
+    // 追剧列表：有新集，追剧以后新出的 2 集标成“新”
+    const followItem = async () => (await json('GET', '/api/following')).body.items.find((i: { video: { id: number } }) => i.video.id === videoId);
+    const item = await followItem();
     expect(item.group).toBe('new');
+    expect(item.freshEps).toBe(2);
+    // 看过以后“新”标记清掉，没看完的集还在
+    await json('PUT', '/api/history', { videoId, epKey: 'n1', epLabel: '第01集', lineId: null, positionSec: 60, durationSec: 2700 });
+    const seen = await followItem();
+    expect(seen).toMatchObject({ group: 'new', freshEps: 0 });
+    expect(seen.newEps).toBeGreaterThan(0);
   });
 
   it('关闭这部剧的提醒后静默跳过', async () => {

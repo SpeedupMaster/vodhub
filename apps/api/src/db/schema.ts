@@ -292,7 +292,10 @@ export const playReports = pgTable(
 
 // ---------------------------------------------------------------- M4 追剧与通知
 
-/** 追剧：lastNotifiedEp 是已经提醒过的最新集数 */
+/**
+ * 追剧：lastNotifiedEp 是已经提醒过的最新集数；
+ * seenLatestEp 是用户上次看这部剧时它更新到第几集，之后多出来的集在追剧页标成“新”
+ */
 export const subscriptions = pgTable(
   'subscriptions',
   {
@@ -303,6 +306,7 @@ export const subscriptions = pgTable(
       .references(() => videos.id, { onDelete: 'cascade' }),
     notify: boolean('notify').notNull().default(true),
     lastNotifiedEp: integer('last_notified_ep'),
+    seenLatestEp: integer('seen_latest_ep'),
     finishedNotified: boolean('finished_notified').notNull().default(false),
     createdAt: createdAt(),
   },

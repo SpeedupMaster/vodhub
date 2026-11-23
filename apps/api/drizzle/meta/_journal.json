@@ -78,6 +78,13 @@
       "when": 1795358637828,
       "tag": "0010_m11_line_speeds",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795435472688,
+      "tag": "0011_m11_follow_seen",
+      "breakpoints": true
     }
   ]
 }

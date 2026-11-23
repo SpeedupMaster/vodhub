@@ -612,6 +612,8 @@ export interface FollowItem {
   seenEp: number;
   /** 没看的新集数 */
   newEps: number;
+  /** 上次看这部剧以后新更新的集数（追剧页标“新”） */
+  freshEps: number;
   history: { epKey: string; epLabel: string } | null;
   /** 主按钮：继续 / 下一集 / 开始看；追平时为空 */
   cta: { label: string; epKey: string | null } | null;

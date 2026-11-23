@@ -389,6 +389,11 @@ export class CatalogService {
       .insert(watchHistory)
       .values(values)
       .onConflictDoUpdate({ target: [watchHistory.userKey, watchHistory.videoId], set: values });
+    // 看过了，追剧页的“新”标记清掉：基线挪到现在更新到的集数
+    await this.db
+      .update(subscriptions)
+      .set({ seenLatestEp: sql`(select ${videos.latestEp} from ${videos} where ${videos.id} = ${body.videoId})` })
+      .where(and(eq(subscriptions.userKey, userKey), eq(subscriptions.videoId, body.videoId)));
     await this.stats?.record(userKey, prev ?? null, body);
   }
 

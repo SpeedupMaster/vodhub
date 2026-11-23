@@ -26,15 +26,19 @@ onMounted(async () => {
   }
 });
 
+/** fresh：上次看过以后又更新了；其余按追剧进度分 */
 const GROUPS = [
-  { key: 'new', title: '有新集', tone: 'accent' },
-  { key: 'finished', title: '已完结 · 还没看完', tone: 'ok' },
-  { key: 'caught', title: '已追平', tone: 'muted' },
+  { key: 'fresh', title: '有更新', hint: '上次看过以后出了新集', tone: 'accent' },
+  { key: 'new', title: '在追 · 还有没看的', hint: '', tone: '' },
+  { key: 'finished', title: '已完结 · 还没看完', hint: '', tone: 'ok' },
+  { key: 'caught', title: '已追平', hint: '有新集会提醒你', tone: 'muted' },
 ] as const;
+const sectionOf = (i: FollowItem) => (i.freshEps > 0 ? 'fresh' : i.group);
 
 const groups = computed(() =>
-  GROUPS.map((g) => ({ ...g, items: data.value?.items.filter((i) => i.group === g.key) ?? [] })).filter((g) => g.items.length > 0),
+  GROUPS.map((g) => ({ ...g, items: data.value?.items.filter((i) => sectionOf(i) === g.key) ?? [] })).filter((g) => g.items.length > 0),
 );
+const freshCount = computed(() => data.value?.items.filter((i) => i.freshEps > 0).length ?? 0);
 const pendingKeywords = computed(() => data.value?.keywords.filter((k) => !k.matched) ?? []);
 const matchedKeywords = computed(() => data.value?.keywords.filter((k) => k.matched) ?? []);
 
@@ -47,21 +51,24 @@ function meta(i: FollowItem) {
   return `看到 ${i.history.epLabel} · ${i.newEps} 集没看`;
 }
 
-/** 进度条：已播出 / 总集数，已看 / 总集数 */
+/** 进度条三段：已看、已更新（其中新出的单独标亮）、还没播 */
 function bars(i: FollowItem) {
   const latest = i.video.latestEp ?? 0;
   const total = Math.max(i.video.totalEps ?? 0, latest, 1);
-  return { aired: `${(latest / total) * 100}%`, seen: `${(i.seenEp / total) * 100}%` };
+  const pct = (n: number) => `${(n / total) * 100}%`;
+  return { aired: pct(latest), seen: pct(i.seenEp), freshLeft: pct(latest - i.freshEps), fresh: pct(i.freshEps) };
 }
 
+/** 进度文字：看了几集 / 更新到几集 / 全多少集 */
 function ratio(i: FollowItem) {
   const latest = i.video.latestEp ?? 0;
-  return i.video.totalEps && i.video.totalEps > latest ? `${i.seenEp} / ${latest} / ${i.video.totalEps}` : `${i.seenEp} / ${latest}`;
+  const total = i.video.totalEps && i.video.totalEps > latest ? ` / 全 ${i.video.totalEps} 集` : '';
+  return `已看 ${i.seenEp} / 更新到 ${latest}${total}`;
 }
 
-function next(i: FollowItem) {
-  if (i.video.isFinished) return '已完结';
+function when(i: FollowItem) {
   const latest = i.video.latestEp;
+  if (i.video.isFinished) return latest ? `已完结 · 共 ${latest} 集` : '已完结';
   return latest ? `${ago(i.video.updatedAt)}更新至第 ${latest} 集` : '等待更新';
 }
 
@@ -123,7 +130,14 @@ async function readAll() {
 <template>
   <div class="container page">
     <div class="head">
-      <h1 class="title-serif">我的追剧</h1>
+      <div class="title">
+        <h1 class="title-serif">我的追剧</h1>
+        <span v-if="data?.items.length" class="summary">
+          在追 {{ data.items.length }} 部 ·
+          <b v-if="freshCount">{{ freshCount }} 部有更新</b>
+          <template v-else>上次看过以后没有新更新</template>
+        </span>
+      </div>
       <MyTabs :follow-count="data?.items.length ?? null" />
     </div>
 
@@ -136,10 +150,13 @@ async function readAll() {
           <p class="faint">在影片详情页点“追剧”，有新集时会提醒你；还没收录的剧可以在下面预约。</p>
         </div>
 
-        <section v-for="g in groups" :key="g.key" class="group">
-          <h2 :class="g.tone">{{ g.title }}<span class="mono faint">{{ g.items.length }}</span></h2>
+        <section v-for="g in groups" :key="g.key" class="group" :aria-label="g.title">
+          <h2 :class="g.tone">
+            {{ g.title }}<span class="mono n">{{ g.items.length }}</span>
+            <span v-if="g.hint" class="hint">{{ g.hint }}</span>
+          </h2>
           <ul class="rows">
-            <li v-for="i in g.items" :key="i.video.id" class="item">
+            <li v-for="i in g.items" :key="i.video.id" class="item" :class="{ fresh: i.freshEps > 0 }">
               <RouterLink :to="`/v/${i.video.id}`" class="thumb" :aria-label="`${i.video.title} 详情`">
                 <img
                   v-if="i.video.poster && !brokenPosters.has(i.video.id)"
@@ -149,22 +166,34 @@ async function readAll() {
                   referrerpolicy="no-referrer"
                   @error="brokenPosters.add(i.video.id)"
                 />
-                <span v-else class="title-serif" aria-hidden="true">{{ i.video.title.slice(0, 1) }}</span>
+                <span v-else class="ph title-serif" aria-hidden="true">{{ i.video.title.slice(0, 2) }}</span>
+                <span v-if="i.freshEps > 0" class="corner mono" aria-hidden="true">+{{ i.freshEps }}</span>
               </RouterLink>
+
               <div class="body">
-                <RouterLink :to="`/v/${i.video.id}`" class="name">{{ i.video.title }}</RouterLink>
-                <span class="muted small">{{ meta(i) }}</span>
+                <div class="title-row">
+                  <RouterLink :to="`/v/${i.video.id}`" class="name" :title="i.video.title">{{ i.video.title }}</RouterLink>
+                  <span v-if="i.freshEps > 0" class="badge">新出 {{ i.freshEps }} 集</span>
+                  <span v-else-if="i.video.isFinished" class="badge done">已完结</span>
+                </div>
+                <span class="status">{{ meta(i) }}</span>
                 <div class="progress">
                   <div class="track" aria-hidden="true">
                     <i class="aired" :style="{ width: bars(i).aired }" />
+                    <i v-if="i.freshEps > 0" class="new" :style="{ left: bars(i).freshLeft, width: bars(i).fresh }" />
                     <i class="seen" :style="{ width: bars(i).seen }" />
                   </div>
-                  <span class="mono faint xs" :title="'已看 / 已更新' + (i.video.totalEps ? ' / 总集数' : '')">{{ ratio(i) }}</span>
+                  <span class="mono ratio">{{ ratio(i) }}</span>
                 </div>
+                <span class="when" :class="{ hot: i.freshEps > 0 }">{{ when(i) }}</span>
               </div>
-              <span class="next muted small">{{ next(i) }}</span>
+
               <div class="ops">
-                <RouterLink v-if="i.cta" :to="playTo(i)" class="cta">{{ i.cta.label }}</RouterLink>
+                <RouterLink v-if="i.cta" :to="playTo(i)" class="cta" :class="{ quiet: g.key !== 'fresh' }">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" /></svg>
+                  {{ i.cta.label }}
+                </RouterLink>
+                <span v-else class="caught">已追平</span>
                 <button
                   type="button"
                   class="icon-btn"
@@ -174,13 +203,13 @@ async function readAll() {
                   :title="i.notify ? '更新提醒已开启' : '更新提醒已关闭'"
                   @click="toggleNotify(i)"
                 >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" /><path d="M10 20a2 2 0 0 0 4 0" />
                     <path v-if="!i.notify" d="M3 3l18 18" />
                   </svg>
                 </button>
                 <button type="button" class="icon-btn" :aria-label="`不再追 ${i.video.title}`" title="取消追剧" @click="unfollow(i)">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
                 </button>
               </div>
             </li>
@@ -238,36 +267,57 @@ async function readAll() {
 </template>
 
 <style scoped>
-.head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 h1 { margin: 0; font-size: 28px; }
+.title { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.summary { font-size: 14px; color: var(--text-3); }
+.summary b { color: var(--accent); font-weight: 600; }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; align-items: start; }
 .main { display: grid; gap: 28px; min-width: 0; }
 .blank { padding: 28px; text-align: center; }
 .blank p { margin: 4px 0; }
-.group h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 15px; }
+.group h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px; font-size: 15px; }
+.group h2 .n { font-size: 12px; font-weight: 500; color: var(--text-3); }
+.group h2 .hint { font-size: 12px; font-weight: 400; color: var(--text-3); }
 .group h2.accent { color: var(--accent); }
 .group h2.ok { color: var(--ok); }
 .group h2.muted { color: var(--text-2); }
-.rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
-.item { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; padding: 14px 18px; background: #131110; }
-.item + .item { border-top: 1px solid #221f1c; }
-.thumb { flex: 0 0 52px; height: 78px; border-radius: 6px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); font-size: 20px; }
-.thumb img { width: 100%; height: 100%; object-fit: cover; }
-.body { flex: 1 1 220px; min-width: 0; display: grid; gap: 4px; }
-.name { font-weight: 700; font-size: 16px; }
 .small { font-size: 13px; }
 .xs { font-size: 12px; }
-.progress { display: flex; align-items: center; gap: 10px; max-width: 360px; }
+.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.item { position: relative; display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 12px 14px 12px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); transition: border-color 0.15s; }
+.item:hover { border-color: #3d3832; }
+/* 有更新的：边框和左侧一道强调色，底色微微发暖 */
+.item.fresh { border-color: rgb(243 167 60 / 0.35); background: linear-gradient(90deg, rgb(243 167 60 / 0.08), transparent 60%), var(--surface); }
+.item.fresh::before { content: ''; position: absolute; left: -1px; top: 16px; bottom: 16px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
+.thumb { position: relative; width: 60px; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--surface-2); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ph { display: grid; place-items: center; height: 100%; font-size: 17px; color: var(--text-3); background: #1c1916; }
+.corner { position: absolute; top: 4px; right: 4px; padding: 0 5px; border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 18px; background: var(--accent); color: var(--accent-ink); }
+.body { min-width: 0; display: grid; gap: 4px; }
+.title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.name { min-width: 0; font-weight: 700; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name:hover { color: var(--accent); }
+.badge { flex: none; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 20px; color: var(--accent); background: rgb(243 167 60 / 0.14); }
+.badge.done { color: var(--ok); background: rgb(79 192 141 / 0.12); }
+.status { font-size: 13px; color: var(--text-2); }
+.progress { display: flex; align-items: center; gap: 10px; max-width: 440px; margin-top: 2px; }
 .track { flex: 1; height: 4px; border-radius: 2px; background: var(--line); position: relative; overflow: hidden; }
-.track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; }
+.track i { position: absolute; left: 0; top: 0; bottom: 0; }
 .track .aired { background: #4a443d; }
+.track .new { background: rgb(243 167 60 / 0.45); }
 .track .seen { background: var(--accent); }
-.next { flex: 0 0 auto; min-width: 140px; }
-.ops { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
-.cta { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 14px; white-space: nowrap; }
+.ratio { flex: none; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.when { font-size: 12px; color: var(--text-3); }
+.when.hot { color: var(--accent); }
+.ops { display: flex; align-items: center; gap: 4px; }
+.cta { display: inline-flex; align-items: center; gap: 6px; height: 36px; margin-right: 6px; padding: 0 16px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 14px; white-space: nowrap; }
 .cta:hover { color: var(--accent-ink); filter: brightness(1.08); }
-.icon-btn { width: 44px; height: 44px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text-3); cursor: pointer; display: grid; place-items: center; }
-.icon-btn:hover { color: var(--text); }
+.cta.quiet { background: var(--surface-2); color: var(--text); font-weight: 600; }
+.cta.quiet:hover { color: var(--text); background: #2a2622; }
+.caught { margin-right: 6px; padding: 0 8px; font-size: 13px; color: var(--text-3); }
+.icon-btn { width: 36px; height: 36px; border-radius: 999px; border: 0; background: transparent; color: var(--text-3); cursor: pointer; display: grid; place-items: center; }
+.icon-btn:hover { color: var(--text); background: var(--surface-2); }
 .icon-btn.on { color: var(--accent); }
 .kw { padding: 14px 16px; display: grid; gap: 10px; }
 .kw-form { display: flex; gap: 8px; }
@@ -296,9 +346,11 @@ h1 { margin: 0; font-size: 28px; }
   .inbox { position: static; order: -1; }
   .notes { max-height: 320px; }
 }
-@media (max-width: 600px) {
-  .item { padding: 12px 14px; gap: 10px 14px; }
-  .next { min-width: 0; flex-basis: 100%; order: 3; }
-  .ops { order: 4; margin-left: auto; }
+@media (max-width: 640px) {
+  .item { grid-template-columns: 56px minmax(0, 1fr); gap: 10px 12px; align-items: start; }
+  .thumb { width: 56px; }
+  .ops { grid-column: 1 / -1; justify-content: flex-end; }
+  .cta { margin-right: auto; }
+  .ratio { display: none; }
 }
 </style>
