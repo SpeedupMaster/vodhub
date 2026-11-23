@@ -121,6 +121,20 @@ export class Collector {
     return remote.length;
   }
 
+  /**
+   * 把上一个进程没跑完的采集记录标成中断。采集在 API 进程内执行（单进程部署，见 README），
+   * 进程重启（部署、崩溃、开发时 tsx watch）后这些记录没人再更新，不处理会一直显示“进行中”。
+   * 只能在启动时、还没开始任何采集之前调用。
+   */
+  async markInterrupted(): Promise<number> {
+    const rows = await this.db
+      .update(collectRuns)
+      .set({ status: 'error', error: '服务重启，采集中断', finishedAt: new Date() })
+      .where(eq(collectRuns.status, 'running'))
+      .returning({ id: collectRuns.id });
+    return rows.length;
+  }
+
   /** 开始采集，返回 runId；采集在后台进行 */
   start(sourceId: number, mode: CollectMode, opts: CollectOptions = {}): Promise<number> {
     if (this.running.has(sourceId)) return Promise.reject(new SourceBusyError());

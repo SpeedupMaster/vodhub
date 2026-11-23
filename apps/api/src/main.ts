@@ -29,6 +29,10 @@ if (!process.env.COOKIE_SECRET) app.log.warn('未设置 COOKIE_SECRET：推送�
 if (!config.webDist) app.log.info('未找到前端构建产物，只提供 API（开发时请用 Vite 开发服务器访问前端）');
 app.log.info({ database: handle.kind }, '数据库已就绪');
 
+// 在定时任务和接口开始之前收尾：上个进程被打断的采集不会再完成
+const interrupted = await app.collector.markInterrupted();
+if (interrupted) app.log.warn({ runs: interrupted }, '上次没跑完的采集已标为中断');
+
 // 定时任务：增量采集、接口层 / 播放层健康检测、清理。关闭时后台仍可手动触发
 if (config.runScheduler) app.tasks.start();
 else app.log.info('RUN_SCHEDULER=false：定时任务未启动');
