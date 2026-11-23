@@ -61,6 +61,7 @@ watch(() => [route.query.q, route.query.page], loadList);
 onMounted(() => Promise.all([loadList(), loadMerges()]));
 onBeforeUnmount(() => clearTimeout(toastTimer));
 
+const multiOnPage = computed(() => list.value?.items.filter((v) => v.sourceCount > 1).length ?? 0);
 const ago = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 async function split(vsId: number, name: string) {
@@ -391,8 +392,23 @@ async function merge() {
           </div>
         </template>
         <div v-else class="empty-side">
-          <p class="faint">在左侧选择一部影片，查看它的片源、TMDB 关联，或者拆分、合并。</p>
-          <p v-if="list" class="faint small">共 <b class="mono">{{ list.total.toLocaleString() }}</b> 部影片</p>
+          <h2 class="es-title">选择一部影片</h2>
+          <p class="faint">点左侧任意一行，在这里查看它的片源和 TMDB 关联，或者拆分、合并。</p>
+          <dl class="es-stats">
+            <div>
+              <dt>{{ route.query.q ? '搜索结果' : '影片总数' }}</dt>
+              <dd class="mono">{{ list ? list.total.toLocaleString() : '—' }}</dd>
+            </div>
+            <div>
+              <dt title="这一页里合并了多个片源的影片">本页多片源</dt>
+              <dd class="mono">{{ multiOnPage }}</dd>
+            </div>
+            <div>
+              <dt>待确认合并</dt>
+              <dd class="mono" :class="{ hot: merges?.pending }">{{ merges?.pending ?? '—' }}</dd>
+            </div>
+          </dl>
+          <button v-if="merges?.pending" type="button" class="btn small" @click="setTab('merge')">去确认 {{ merges.pending }} 条合并</button>
         </div>
       </aside>
     </div>
@@ -422,7 +438,8 @@ async function merge() {
 .vlink { background: none; border: 0; padding: 2px 0; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
 .vlink:hover, tr.on .vlink { color: var(--accent); }
 .vmeta { margin-left: 8px; font-size: 12px; white-space: nowrap; }
-.side { padding: 18px; position: sticky; top: 76px; display: grid; gap: 12px; }
+/* 详情跟着列表滚动时吸顶；内容比屏幕高时自己滚 */
+.side { padding: 18px; position: sticky; top: 76px; display: grid; gap: 12px; max-height: calc(100vh - 92px); overflow-y: auto; overscroll-behavior: contain; }
 .side-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .side-head h2 { margin: 2px 0 4px; font-size: 22px; }
 .meta { margin: 0; font-size: 13px; }
@@ -436,9 +453,14 @@ async function merge() {
 .preview { padding: 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 14px; display: grid; gap: 10px; }
 .preview p { margin: 0; }
 .row.end { justify-content: flex-end; }
-.empty-side { display: grid; gap: 6px; font-size: 14px; }
+.empty-side { display: grid; gap: 12px; font-size: 14px; justify-items: start; }
 .empty-side p { margin: 0; }
-.empty-side b { color: var(--text); font-weight: 600; }
+.es-title { margin: 0; font-size: 17px; }
+.es-stats { width: 100%; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); padding-top: 12px; }
+.es-stats div { display: grid; gap: 2px; }
+.es-stats dt { font-size: 12px; color: var(--text-3); }
+.es-stats dd { margin: 0; font-size: 20px; font-weight: 600; }
+.es-stats dd.hot { color: var(--accent); }
 .vtabs { display: flex; gap: 4px; margin-bottom: 16px; }
 .count { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; line-height: 18px; }
 .mq { display: grid; gap: 14px; }
@@ -464,6 +486,6 @@ async function merge() {
 }
 @media (max-width: 960px) {
   .layout { grid-template-columns: 1fr; }
-  .side { position: static; }
+  .side { position: static; max-height: none; }
 }
 </style>

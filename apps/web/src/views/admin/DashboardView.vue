@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AdminDashboard, AdminTask } from '@vodhub/shared';
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../../api.ts';
 import AdminNav from '../../components/AdminNav.vue';
 
@@ -72,6 +72,25 @@ const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'nu
 const CELL_TEXT = { ok: '全部正常', warn: '部分失败', bad: '大部分失败', none: '无检测' } as const;
 const TODO_TAG = { breaker: '熔断', stale: '停更', categories: '分类', degraded: '降级', merge: '合并', task: '任务', backup: '备份' } as const;
 const hourLabel = (i: number) => `${24 - i} 小时前`;
+
+// ---------- 24 小时可用性 ----------
+/** 源多了卡片会很长：有问题的排前面，只露出前几个，其余折叠成一行 */
+const UPTIME_LIMIT = 5;
+const uptimeOpen = ref(false);
+/** 排序：有失败的按可用率从低到高，其次没检测数据的，全部正常的放最后 */
+const uptimeRank = (pct: number | null) => (pct == null ? 100 : pct >= 100 ? 101 : pct);
+const uptimeSorted = computed(() => [...(data.value?.uptime ?? [])].sort((a, b) => uptimeRank(a.pct) - uptimeRank(b.pct)));
+const uptimeShown = computed(() => (uptimeOpen.value ? uptimeSorted.value : uptimeSorted.value.slice(0, UPTIME_LIMIT)));
+const uptimeHidden = computed(() => uptimeSorted.value.slice(UPTIME_LIMIT));
+const uptimeIssues = computed(() => uptimeSorted.value.filter((u) => u.pct != null && u.pct < 100).length);
+/** 折叠部分的一句话概括 */
+const hiddenSummary = computed(() => {
+  const h = uptimeHidden.value;
+  const measured = h.filter((u) => u.pct != null);
+  if (!measured.length) return '都还没有检测数据';
+  if (measured.every((u) => u.pct === 100)) return measured.length === h.length ? '全部正常' : `${measured.length} 个正常，${h.length - measured.length} 个没有检测数据`;
+  return `最低 ${Math.min(...measured.map((u) => u.pct!))}%`;
+});
 </script>
 
 <template>
@@ -126,41 +145,62 @@ const hourLabel = (i: number) => `${24 - i} 小时前`;
         <div class="col">
           <section class="card pad s-uptime">
             <div class="sh">
-              <h2>24 小时可用性</h2>
+              <h2>
+                24 小时可用性
+                <span v-if="data.uptime.length" class="hsub faint">
+                  {{ data.uptime.length }} 个源<template v-if="uptimeIssues"> · <span class="warn">{{ uptimeIssues }} 个有失败</span></template>
+                </span>
+              </h2>
               <span class="legend faint">
                 <span><i class="cell ok"></i>正常</span><span><i class="cell warn"></i>部分失败</span><span><i class="cell bad"></i>失败</span><span><i class="cell none"></i>无检测</span>
               </span>
             </div>
-            <div v-for="u in data.uptime" :key="u.sourceId" class="uptime">
+            <div v-for="u in uptimeShown" :key="u.sourceId" class="uptime">
               <RouterLink class="un" :to="`/admin/sources?id=${u.sourceId}`">{{ u.name }}</RouterLink>
               <div class="cells" role="img" :aria-label="`${u.name} 近 24 小时可用率 ${u.pct ?? '无数据'}${u.pct != null ? '%' : ''}`">
                 <i v-for="(c, i) in u.cells" :key="i" class="cell" :class="c" :title="`${hourLabel(i)}：${CELL_TEXT[c]}`"></i>
               </div>
               <span class="mono pct">{{ u.pct == null ? '—' : `${u.pct}%` }}</span>
             </div>
+            <button v-if="uptimeHidden.length" type="button" class="fold" :aria-expanded="uptimeOpen" @click="uptimeOpen = !uptimeOpen">
+              <template v-if="uptimeOpen">收起</template>
+              <template v-else>其余 {{ uptimeHidden.length }} 个源 · {{ hiddenSummary }}</template>
+              <span class="chev" :class="{ up: uptimeOpen }" aria-hidden="true"></span>
+            </button>
             <p v-if="!data.uptime.length" class="faint">还没有启用的采集源。</p>
           </section>
 
           <section class="card pad s-tasks">
-            <div class="sh"><h2>定时任务</h2></div>
-            <ul class="tasks">
-              <li v-for="t in data.tasks" :key="t.name">
-                <div class="tn">
+            <div class="sh">
+              <h2>定时任务</h2>
+              <RouterLink to="/admin/system" class="faint more">系统与备份</RouterLink>
+            </div>
+            <!-- 一行一个任务：结果太长就截断，悬停看全文 -->
+            <div class="tasks" role="table" aria-label="定时任务">
+              <div class="trow thead" role="row">
+                <span role="columnheader">任务</span>
+                <span role="columnheader">上次结果</span>
+                <span role="columnheader" class="tfreq">频率</span>
+                <span role="columnheader">上次运行</span>
+                <span role="columnheader"><span class="sr-only">操作</span></span>
+              </div>
+              <div v-for="t in data.tasks" :key="t.name" class="trow" role="row">
+                <span class="tname" role="cell">
                   <i class="dot" :class="t.running ? 'run' : t.lastError ? 'bad' : t.lastRunAt ? 'ok' : ''" aria-hidden="true"></i>
                   <strong>{{ t.label }}</strong>
-                  <span class="faint">{{ every(t) }}</span>
-                </div>
-                <div class="ti faint">
-                  <template v-if="t.running">运行中…</template>
-                  <template v-else>
-                    上次 {{ ago(t.lastRunAt) }}<template v-if="t.lastResult"> · {{ t.lastResult }}</template>
-                    <template v-if="data.schedulerOn"> · 下次 {{ until(t.nextRunAt) }}</template>
-                  </template>
-                </div>
-                <div v-if="t.lastError" class="bad terr">{{ t.lastError }}</div>
-                <button type="button" class="btn small ghost" :disabled="t.running || busy === t.name" @click="run(t.name, t.label)">运行</button>
-              </li>
-            </ul>
+                </span>
+                <span class="tres" role="cell" :class="{ bad: t.lastError && !t.running }" :title="t.lastError ?? t.lastResult ?? undefined">
+                  {{ t.running ? '运行中…' : t.lastError ? `失败：${t.lastError}` : (t.lastResult ?? '—') }}
+                </span>
+                <span class="tfreq faint" role="cell">{{ every(t) }}</span>
+                <span class="tlast faint" role="cell" :title="data.schedulerOn ? `下次 ${until(t.nextRunAt)}` : '定时任务未启动'">{{ ago(t.lastRunAt) }}</span>
+                <span role="cell">
+                  <button type="button" class="btn small ghost tbtn" :disabled="t.running || busy === t.name" :aria-label="`运行${t.label}`" @click="run(t.name, t.label)">
+                    {{ t.running || busy === t.name ? '运行中' : '运行' }}
+                  </button>
+                </span>
+              </div>
+            </div>
           </section>
         </div>
         <div class="col">
@@ -247,7 +287,13 @@ h1 { margin: 0 0 4px; font-size: 28px; }
 .cell.warn { background: var(--warn); }
 .cell.bad { background: var(--bad); }
 .pct { text-align: right; font-size: 13px; }
-.todos, .runs, .tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.hsub { margin-left: 8px; font-family: var(--sans); font-size: 12px; font-weight: 400; }
+.warn { color: var(--warn); }
+.fold { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 34px; margin-top: 6px; border: 1px dashed var(--line); border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
+.fold:hover { color: var(--text); border-color: var(--text-3); }
+.chev { width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
+.chev.up { transform: translateY(2px) rotate(-135deg); }
+.todos, .runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .todo { display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px; border-radius: 8px; min-height: 44px; }
 .todo:hover { background: var(--surface-2); color: var(--text); }
 .tt { display: grid; font-size: 14px; }
@@ -264,11 +310,19 @@ h1 { margin: 0 0 4px; font-size: 28px; }
 .dot.bad { background: var(--bad); }
 .dot.run { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.3; } }
-.tasks li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.tasks li:last-child { border-bottom: 0; }
-.tn { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
-.tn .faint { font-size: 12px; }
-.ti, .terr { grid-column: 1; font-size: 12px; overflow-wrap: anywhere; padding-left: 15px; }
-.tasks .btn { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+.tasks { display: grid; font-size: 13px; }
+.trow { display: grid; grid-template-columns: 112px minmax(0, 1fr) 78px 76px auto; gap: 12px; align-items: center; min-height: 40px; border-top: 1px solid var(--line); }
+.thead { min-height: 0; padding-bottom: 6px; border-top: 0; font-size: 12px; color: var(--text-3); }
+.tname { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; white-space: nowrap; }
+.tres { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.tres.bad { color: var(--bad); }
+.tfreq, .tlast { white-space: nowrap; font-size: 12px; }
+.tbtn { min-height: 28px; padding: 0 10px; }
+@media (max-width: 640px) {
+  .thead, .trow > .tfreq { display: none; }
+  .trow { grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 10px; padding: 6px 0; }
+  .tres { grid-column: 1 / span 2; grid-row: 2; padding-left: 15px; font-size: 12px; }
+  .trow > :last-child { grid-column: 3; grid-row: 1 / span 2; }
+}
 @media (max-width: 640px) { .uptime { grid-template-columns: 64px minmax(0, 1fr) 48px; } }
 </style>

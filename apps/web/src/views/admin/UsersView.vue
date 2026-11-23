@@ -159,86 +159,15 @@ function hours(sec: number) {
     <p v-if="!data && !error" class="empty">加载中…</p>
 
     <template v-if="data">
-      <div v-if="!data.authRequired" class="card pad notice">
-        <h2>现在是免密码模式</h2>
-        <p class="faint small">没有设置 SITE_PASSWORD，站长也没有设置密码：任何能打开网站的人都是站长，没法区分用户。</p>
-        <p class="small">先到 <RouterLink to="/account" class="link">账号</RouterLink> 给站长设置密码，再回来生成邀请码。</p>
+      <div v-if="!data.authRequired" class="card notice">
+        <div class="ntext">
+          <h2>现在是免密码模式</h2>
+          <p class="faint small">没有设置 SITE_PASSWORD，站长也没有设置密码：任何能打开网站的人都是站长，没法区分用户。给站长设置密码后就能用邀请码添加别人。</p>
+        </div>
+        <RouterLink to="/account" class="btn small primary">去设置密码</RouterLink>
       </div>
 
       <div class="grid">
-        <!-- 邀请码 -->
-        <section class="card pad" aria-labelledby="inv-title">
-          <div class="sh">
-            <h2 id="inv-title">邀请码</h2>
-            <label class="check small"><input v-model="showAllInvites" type="checkbox" /> 显示已失效的</label>
-          </div>
-          <form class="form" @submit.prevent="createInvite">
-            <fieldset class="form" :disabled="!data.authRequired">
-            <legend class="sr-only">生成邀请码</legend>
-            <div class="three">
-              <label class="field">
-                账号类型
-                <select v-model="inviteForm.role" class="input">
-                  <option value="user">成员</option>
-                  <option value="admin" :disabled="!isOwner">管理员{{ isOwner ? '' : '（仅站长）' }}</option>
-                </select>
-              </label>
-              <label class="field">
-                可用次数
-                <input v-model.number="inviteForm.maxUses" class="input mono" type="number" min="1" max="100" required />
-              </label>
-              <label class="field">
-                有效期
-                <select v-model="inviteForm.expires" class="input">
-                  <option value="1">1 天</option>
-                  <option value="7">7 天</option>
-                  <option value="30">30 天</option>
-                  <option value="never">不过期</option>
-                </select>
-              </label>
-            </div>
-            <label class="field">
-              备注（可选）
-              <input v-model="inviteForm.note" class="input" maxlength="40" placeholder="比如：给妈妈" />
-            </label>
-            <div class="row end">
-              <span v-if="!data.authRequired" class="faint small">设置站长密码后才能生成</span>
-              <button type="submit" class="btn small primary" :disabled="!data.authRequired || busy === 'invite'">生成邀请码</button>
-            </div>
-            </fieldset>
-          </form>
-
-          <div v-if="created" class="created" role="status">
-            <p class="small">新的邀请码（把链接发给对方，打开后填写用户名和密码即可）：</p>
-            <p class="code mono">{{ created }}</p>
-            <div class="row">
-              <button type="button" class="btn small" @click="copy(linkOf(created), '注册链接')">复制注册链接</button>
-              <button type="button" class="btn small ghost" @click="copy(created, '邀请码')">只复制邀请码</button>
-            </div>
-          </div>
-
-          <ul class="list">
-            <li v-for="i in invites" :key="i.id" :class="{ off: i.state !== 'active' }">
-              <div class="lmain">
-                <span><span class="mono">{{ i.code }}</span><span v-if="i.note" class="faint"> · {{ i.note }}</span></span>
-                <span class="faint small">
-                  {{ i.role === 'admin' ? '管理员 · ' : '' }}已用 {{ i.uses }}/{{ i.maxUses }} ·
-                  {{ i.expiresAt ? (i.state === 'expired' ? '已过期' : `${new Date(i.expiresAt).toLocaleDateString('zh-CN')} 前有效`) : '不过期' }}
-                  <template v-if="i.createdBy"> · {{ i.createdBy }} 创建</template>
-                </span>
-                <span v-if="i.users.length" class="small muted">注册：{{ i.users.join('、') }}</span>
-              </div>
-              <span class="state small" :class="i.state">{{ STATE_TEXT[i.state] }}</span>
-              <span class="ops">
-                <button v-if="i.state === 'active'" type="button" class="btn small ghost" @click="copy(linkOf(i.code), '注册链接')">复制链接</button>
-                <button v-if="i.state === 'active'" type="button" class="btn small ghost danger" :disabled="busy === `inv:${i.id}`" @click="revoke(i)">作废</button>
-                <button v-else type="button" class="btn small ghost" :disabled="busy === `inv:${i.id}`" :aria-label="`删除邀请码记录 ${i.code}`" @click="removeInvite(i)">删除</button>
-              </span>
-            </li>
-            <li v-if="!invites.length" class="faint small">{{ showAllInvites ? '还没有生成过邀请码' : '没有可用的邀请码' }}</li>
-          </ul>
-        </section>
-
         <!-- 用户 -->
         <section class="card pad" aria-labelledby="u-title">
           <div class="sh">
@@ -280,6 +209,76 @@ function hours(sec: number) {
             </li>
           </ul>
         </section>
+
+        <!-- 邀请码 -->
+        <section class="card pad" aria-labelledby="inv-title">
+          <div class="sh">
+            <h2 id="inv-title">邀请码</h2>
+            <label class="check small"><input v-model="showAllInvites" type="checkbox" /> 显示已失效的</label>
+          </div>
+          <p v-if="!data.authRequired" class="locked faint small">免密码模式下不能邀请别人——打开网站的人都会是站长。设置站长密码后，这里就能生成邀请码。</p>
+          <form v-else class="form" aria-label="生成邀请码" @submit.prevent="createInvite">
+            <div class="three">
+              <label class="field">
+                账号类型
+                <select v-model="inviteForm.role" class="input">
+                  <option value="user">成员</option>
+                  <option value="admin" :disabled="!isOwner">管理员{{ isOwner ? '' : '（仅站长）' }}</option>
+                </select>
+              </label>
+              <label class="field">
+                可用次数
+                <input v-model.number="inviteForm.maxUses" class="input mono" type="number" min="1" max="100" required />
+              </label>
+              <label class="field">
+                有效期
+                <select v-model="inviteForm.expires" class="input">
+                  <option value="1">1 天</option>
+                  <option value="7">7 天</option>
+                  <option value="30">30 天</option>
+                  <option value="never">不过期</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              备注（可选）
+              <input v-model="inviteForm.note" class="input" maxlength="40" placeholder="比如：给妈妈" />
+            </label>
+            <div class="row end">
+              <button type="submit" class="btn small primary" :disabled="busy === 'invite'">生成邀请码</button>
+            </div>
+          </form>
+
+          <div v-if="created" class="created" role="status">
+            <p class="small">新的邀请码（把链接发给对方，打开后填写用户名和密码即可）：</p>
+            <p class="code mono">{{ created }}</p>
+            <div class="row">
+              <button type="button" class="btn small" @click="copy(linkOf(created), '注册链接')">复制注册链接</button>
+              <button type="button" class="btn small ghost" @click="copy(created, '邀请码')">只复制邀请码</button>
+            </div>
+          </div>
+
+          <ul class="list">
+            <li v-for="i in invites" :key="i.id" :class="{ off: i.state !== 'active' }">
+              <div class="lmain">
+                <span><span class="mono">{{ i.code }}</span><span v-if="i.note" class="faint"> · {{ i.note }}</span></span>
+                <span class="faint small">
+                  {{ i.role === 'admin' ? '管理员 · ' : '' }}已用 {{ i.uses }}/{{ i.maxUses }} ·
+                  {{ i.expiresAt ? (i.state === 'expired' ? '已过期' : `${new Date(i.expiresAt).toLocaleDateString('zh-CN')} 前有效`) : '不过期' }}
+                  <template v-if="i.createdBy"> · {{ i.createdBy }} 创建</template>
+                </span>
+                <span v-if="i.users.length" class="small muted">注册：{{ i.users.join('、') }}</span>
+              </div>
+              <span class="state small" :class="i.state">{{ STATE_TEXT[i.state] }}</span>
+              <span class="ops">
+                <button v-if="i.state === 'active'" type="button" class="btn small ghost" @click="copy(linkOf(i.code), '注册链接')">复制链接</button>
+                <button v-if="i.state === 'active'" type="button" class="btn small ghost danger" :disabled="busy === `inv:${i.id}`" @click="revoke(i)">作废</button>
+                <button v-else type="button" class="btn small ghost" :disabled="busy === `inv:${i.id}`" :aria-label="`删除邀请码记录 ${i.code}`" @click="removeInvite(i)">删除</button>
+              </span>
+            </li>
+            <li v-if="!invites.length && (data.authRequired || showAllInvites)" class="faint small">{{ showAllInvites ? '还没有生成过邀请码' : '没有可用的邀请码' }}</li>
+          </ul>
+        </section>
       </div>
     </template>
 
@@ -303,18 +302,19 @@ function hours(sec: number) {
 .head h1 { margin: 0 0 6px; }
 .head p { margin: 0; font-size: 14px; max-width: 720px; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; margin: 0; padding: 10px 16px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); }
-.grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; align-items: start; }
+/* 账号是主体放左边宽的一栏，邀请码放右边 */
+.grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 20px; align-items: start; }
 .pad { padding: 18px; display: grid; gap: 12px; }
 .pad p { margin: 0; }
-.notice { margin-bottom: 20px; border-color: var(--warn); }
-.notice h2 { margin: 0; font-size: 17px; color: var(--warn); }
+.notice { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 20px; padding: 16px 18px; border-color: rgb(243 211 92 / 0.45); background: linear-gradient(90deg, rgb(243 211 92 / 0.06), transparent 60%), var(--surface); }
+.ntext { display: grid; gap: 4px; flex: 1 1 420px; }
+.ntext p { margin: 0; }
+.notice h2 { margin: 0; font-size: 16px; color: var(--warn); }
+.locked { padding: 12px 14px; border-radius: 8px; border: 1px dashed var(--line); }
 .sh { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .sh h2 { margin: 0; font-size: 17px; }
 .small { font-size: 13px; }
-.link { color: var(--accent); text-decoration: underline; }
 .form { display: grid; gap: 12px; }
-fieldset.form { border: 0; margin: 0; padding: 0; min-width: 0; }
-fieldset.form:disabled .field { opacity: 0.55; }
 .row.end { align-items: center; }
 .field { display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
 .three { display: grid; grid-template-columns: 1fr 90px 1fr; gap: 10px; }
