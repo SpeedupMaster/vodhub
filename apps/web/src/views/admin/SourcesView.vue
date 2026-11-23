@@ -497,7 +497,7 @@ const duration = (r: CollectRun) => {
       <p class="faint">本地演示可以先运行 <code>pnpm mock:cms</code>，然后添加 http://127.0.0.1:8790/a/api.php/provide/vod</p>
     </div>
 
-    <div v-else class="cols">
+    <div v-else class="cols src-cols">
       <!-- 左：源列表 + 采集日志 -->
       <div class="col-main">
         <section class="panel" aria-labelledby="list-title">
@@ -576,7 +576,7 @@ const duration = (r: CollectRun) => {
           </p>
         </section>
 
-        <section class="panel" aria-labelledby="runs-title">
+        <section class="panel runs-panel" aria-labelledby="runs-title">
           <div class="panel-h">
             <h2 id="runs-title">采集日志</h2>
             <span class="hint">所有源最近的采集</span>
@@ -591,7 +591,7 @@ const duration = (r: CollectRun) => {
                 <tr v-for="r in runs" :key="r.id">
                   <td class="mono nowrap">{{ time(r.startedAt) }}</td>
                   <td class="nowrap">{{ r.sourceName }}</td>
-                  <td>{{ r.mode === 'full' ? '全量' : '增量' }}</td>
+                  <td class="nowrap">{{ r.mode === 'full' ? '全量' : '增量' }}</td>
                   <td>
                     <span v-if="r.status === 'running'" class="badge accent">进行中</span>
                     <span v-else-if="r.status === 'ok'" class="badge ok">完成</span>
@@ -963,9 +963,19 @@ code { font-family: var(--mono); color: var(--accent); }
 .err { color: var(--bad-text); font-size: 12px; max-width: 260px; overflow-wrap: anywhere; }
 
 /* 详情 */
-.detail-col { position: sticky; top: 72px; }
-@media (max-width: 1100px) { .detail-col { position: static; } }
-.detail { overflow: hidden; }
+/* 左右等高：左栏跟右边详情一样高，采集日志占满剩下的高度、自己滚动，不再一路拖到底 */
+.src-cols { align-items: stretch; }
+.src-cols > .col-main { display: flex; flex-direction: column; gap: 18px; }
+.runs-panel { flex: 1 1 0; min-height: 320px; display: flex; flex-direction: column; }
+.runs-panel .table-wrap { flex: 1 1 0; min-height: 0; overflow: auto; }
+.runs-table th { white-space: nowrap; }
+.runs-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.detail { overflow: hidden; position: sticky; top: 72px; }
+@media (max-width: 1100px) {
+  .detail { position: static; }
+  .runs-panel { flex: none; min-height: 0; }
+  .runs-panel .table-wrap { flex: none; max-height: 420px; }
+}
 .d-head { display: grid; gap: 6px; padding: 16px 18px 14px; }
 .d-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .d-title h2 { margin: 0; font-size: 18px; font-weight: 700; }
