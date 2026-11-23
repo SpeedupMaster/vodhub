@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type { HistoryEntry, VideoCard } from '@vodhub/shared';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '../api.ts';
 
 type Item = HistoryEntry & { video: VideoCard };
 const items = ref<Item[] | null>(null);
 const error = ref('');
+/** 封面加载失败的影片，改显示片名占位 */
+const broken = reactive(new Set<number>());
 
 const fmt = (sec: number) => {
   const s = Math.floor(sec);
@@ -14,7 +16,44 @@ const fmt = (sec: number) => {
   const pad = (n: number) => String(n).padStart(2, '0');
   return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
 };
-const when = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const clock = (iso: string) => new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+const date = (iso: string) => new Date(iso).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+
+const ratio = (h: Item) => (h.durationSec ? Math.min(1, h.positionSec / h.durationSec) : 0);
+const done = (h: Item) => ratio(h) >= 0.95;
+/** 剩余时间：不到 1 分钟就算看完 */
+function left(h: Item) {
+  if (!h.durationSec) return '';
+  const min = Math.round((h.durationSec - h.positionSec) / 60);
+  if (min < 1) return '已看完';
+  return min < 60 ? `剩 ${min} 分钟` : `剩 ${Math.floor(min / 60)} 小时 ${min % 60} 分`;
+}
+const meta = (v: VideoCard) => [v.year, v.area, v.isFinished && v.totalEps ? `全 ${v.totalEps} 集` : v.latestEp && v.latestEp > 1 ? `更新至 ${v.latestEp} 集` : null].filter(Boolean).join(' · ');
+
+/** 按天分组：今天、昨天、近 7 天、更早 */
+const groups = computed(() => {
+  const list = items.value ?? [];
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const today = startOfDay(new Date());
+  const DAY = 86400000;
+  const label = (iso: string) => {
+    const t = startOfDay(new Date(iso));
+    if (t >= today) return '今天';
+    if (t >= today - DAY) return '昨天';
+    if (t >= today - 6 * DAY) return '近 7 天';
+    return '更早';
+  };
+  const out: { label: string; items: Item[] }[] = [];
+  for (const h of list) {
+    const l = label(h.updatedAt);
+    const g = out[out.length - 1];
+    if (g?.label === l) g.items.push(h);
+    else out.push({ label: l, items: [h] });
+  }
+  return out;
+});
+/** 今天、昨天只显示几点；更早的显示日期 */
+const when = (label: string, iso: string) => (label === '今天' || label === '昨天' ? clock(iso) : `${date(iso)} ${clock(iso)}`);
 
 onMounted(async () => {
   try {
@@ -32,32 +71,109 @@ async function remove(videoId: number) {
 
 <template>
   <div class="container page">
-    <h1 class="title-serif heading">观看记录</h1>
+    <div class="head">
+      <h1 class="title-serif heading">观看记录</h1>
+      <span v-if="items?.length" class="faint count">{{ items.length }} 部</span>
+    </div>
     <p v-if="error" class="error-box">{{ error }}</p>
     <p v-else-if="!items" class="empty">加载中…</p>
-    <p v-else-if="!items.length" class="empty">还没有观看记录</p>
-    <ul v-else class="list">
-      <li v-for="h in items" :key="h.videoId" class="item card">
-        <RouterLink :to="`/play/${h.videoId}?ep=${h.epKey}`" class="main">
-          <span class="name">{{ h.video.title }}</span>
-          <span class="faint">看到 {{ h.epLabel }} · <span class="mono">{{ fmt(h.positionSec) }}</span><template v-if="h.durationSec"> / <span class="mono">{{ fmt(h.durationSec) }}</span></template></span>
-          <span class="bar" aria-hidden="true"><i :style="{ width: `${h.durationSec ? Math.min(100, (h.positionSec / h.durationSec) * 100) : 0}%` }" /></span>
-        </RouterLink>
-        <span class="faint when">{{ when(h.updatedAt) }}</span>
-        <button type="button" class="btn ghost small" :aria-label="`删除 ${h.video.title} 的观看记录`" @click="remove(h.videoId)">删除</button>
-      </li>
-    </ul>
+    <div v-else-if="!items.length" class="card blank">
+      <p>还没有观看记录</p>
+      <p class="faint">看过的剧会出现在这里，下次从上次的位置接着看。</p>
+      <RouterLink to="/" class="btn small">去首页看看</RouterLink>
+    </div>
+
+    <section v-for="g in groups" :key="g.label" class="group" :aria-label="g.label">
+      <h2 class="glabel">{{ g.label }}</h2>
+      <ul class="list">
+        <li v-for="h in g.items" :key="h.videoId" class="item card">
+          <!-- 封面和片名都直接接着播 -->
+          <RouterLink :to="`/play/${h.videoId}?ep=${h.epKey}`" class="cover" :aria-label="`继续播放 ${h.video.title} ${h.epLabel}`">
+            <img
+              v-if="h.video.poster && !broken.has(h.videoId)"
+              :src="h.video.poster"
+              alt=""
+              loading="lazy"
+              referrerpolicy="no-referrer"
+              @error="broken.add(h.videoId)"
+            />
+            <span v-else class="ph title-serif" aria-hidden="true">{{ h.video.title.slice(0, 2) }}</span>
+            <span class="play" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" /></svg>
+            </span>
+          </RouterLink>
+
+          <div class="body">
+            <div class="top">
+              <RouterLink :to="`/v/${h.videoId}`" class="name" :title="h.video.title">{{ h.video.title }}</RouterLink>
+              <button type="button" class="del" :aria-label="`删除 ${h.video.title} 的观看记录`" title="删除这条记录" @click="remove(h.videoId)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+              </button>
+            </div>
+            <span v-if="meta(h.video)" class="meta faint">{{ meta(h.video) }}</span>
+
+            <div class="prog">
+              <div class="pline">
+                <span>{{ done(h) ? '看完' : '看到' }} <strong>{{ h.epLabel }}</strong></span>
+                <span class="faint mono">{{ fmt(h.positionSec) }}<template v-if="h.durationSec"> / {{ fmt(h.durationSec) }}</template></span>
+              </div>
+              <span class="bar" aria-hidden="true"><i :class="{ done: done(h) }" :style="{ width: `${ratio(h) * 100}%` }" /></span>
+            </div>
+
+            <div class="foot">
+              <span class="faint">{{ when(g.label, h.updatedAt) }}<template v-if="left(h)"> · {{ left(h) }}</template></span>
+              <RouterLink :to="`/play/${h.videoId}?ep=${h.epKey}`" class="btn small primary go">{{ done(h) ? '再看一遍' : '继续看' }}</RouterLink>
+            </div>
+          </div>
+        </li>
+      </ul>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.heading { margin: 0 0 18px; font-size: 28px; }
-.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.item { display: flex; align-items: center; gap: 16px; padding: 12px 16px; }
-.main { flex: 1; min-width: 0; display: grid; gap: 4px; }
-.name { font-weight: 600; }
-.bar { height: 3px; background: var(--surface-2); border-radius: 2px; overflow: hidden; max-width: 320px; }
-.bar i { display: block; height: 100%; background: var(--accent); }
-.when { font-size: 13px; white-space: nowrap; }
-@media (max-width: 600px) { .when { display: none; } }
+.head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.heading { margin: 0; font-size: 28px; }
+.count { font-size: 14px; }
+.blank { display: grid; gap: 8px; justify-items: start; padding: 24px; margin-top: 12px; }
+.blank p { margin: 0; }
+.group { margin-top: 22px; }
+.glabel { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text-2); letter-spacing: 0.04em; }
+/* 宽屏两三列，窄屏一列 */
+.list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; }
+.item { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 14px; padding: 12px; transition: border-color 0.15s; }
+.item:hover { border-color: var(--text-3); }
+
+.cover { position: relative; display: block; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--surface-2); }
+.cover img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.25s; }
+.ph { display: grid; place-items: center; height: 100%; font-size: 22px; color: var(--text-3); background: #1c1916; }
+.play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgb(0 0 0 / 0.45); opacity: 0; transition: opacity 0.15s; }
+.cover:hover .play, .cover:focus-visible .play { opacity: 1; }
+.cover:hover img { transform: scale(1.05); }
+
+.body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.top { display: flex; align-items: flex-start; gap: 8px; }
+.name { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name:hover { color: var(--accent); }
+.del { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -4px 0 0; border: 0; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
+.del:hover { background: var(--surface-2); color: var(--bad); }
+.meta { font-size: 12px; }
+
+.prog { display: grid; gap: 6px; margin-top: auto; padding-top: 8px; }
+.pline { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; color: var(--text-2); }
+.pline strong { color: var(--text); font-weight: 500; }
+.pline .mono { font-size: 12px; white-space: nowrap; }
+.bar { height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
+.bar i { display: block; height: 100%; min-width: 3px; border-radius: 2px; background: var(--accent); }
+.bar i.done { background: var(--ok); }
+
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
+.go { min-height: 30px; }
+@media (max-width: 480px) {
+  .list { grid-template-columns: 1fr; }
+  .item { grid-template-columns: 72px minmax(0, 1fr); gap: 12px; }
+}
+@media (hover: none) {
+  .play { opacity: 1; background: rgb(0 0 0 / 0.25); }
+}
 </style>
