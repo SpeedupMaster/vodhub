@@ -528,10 +528,22 @@ onBeforeUnmount(() => {
       <div class="layout">
         <div class="stage">
           <div class="player">
-            <video ref="videoEl" controls playsinline preload="auto" @pause="save" @ended="onEnded" @timeupdate="onTimeUpdate" />
-            <div v-if="state === 'loading'" class="overlay" aria-live="polite">
-              <span class="spinner" aria-hidden="true" />
-              <span v-if="current">正在连接 {{ candName(current) }}{{ proxied ? '（去广告）' : '' }}…</span>
+            <!-- 连接时先不要原生控件：Chrome 的控件自带一个加载圈，会和下面的叠在一起 -->
+            <video ref="videoEl" :controls="state !== 'loading'" playsinline preload="auto" @pause="save" @ended="onEnded" @timeupdate="onTimeUpdate" />
+            <div v-if="state === 'loading'" class="overlay loading" aria-live="polite">
+              <svg class="spinner" viewBox="0 0 50 50" aria-hidden="true">
+                <circle class="track" cx="25" cy="25" r="20" />
+                <circle class="arc" cx="25" cy="25" r="20" />
+              </svg>
+              <template v-if="current">
+                <span class="ltext">正在连接 <strong>{{ candName(current) }}</strong></span>
+                <span class="lsub">
+                  <template v-if="proxied">去广告代理</template>
+                  <template v-if="proxied && info && info.candidates.length > 1"> · </template>
+                  <template v-if="info && info.candidates.length > 1">线路 {{ candIdx + 1 }} / {{ info.candidates.length }}</template>
+                </span>
+              </template>
+              <span v-else class="ltext">正在加载…</span>
             </div>
             <div v-else-if="state === 'failed'" class="overlay failed" role="alert">
               <strong>所有线路都无法播放</strong>
@@ -674,8 +686,25 @@ onBeforeUnmount(() => {
 .overlay { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; background: rgb(0 0 0 / 0.65); text-align: center; padding: 20px; }
 .overlay.failed { background: rgb(14 13 12 / 0.92); }
 .fails { margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--bad); }
-.spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid rgb(255 255 255 / 0.2); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+.overlay.loading { gap: 6px; background: radial-gradient(circle at center, rgb(14 13 12 / 0.7), rgb(0 0 0 / 0.85)); }
+/* 加载圈：弧长一伸一缩地转，和 Material 的进度圈一个思路 */
+.spinner { width: 40px; height: 40px; margin-bottom: 8px; animation: spin 1.6s linear infinite; }
+.spinner circle { fill: none; stroke-width: 3.5; }
+.spinner .track { stroke: rgb(255 255 255 / 0.1); }
+.spinner .arc { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 1 150; stroke-dashoffset: 0; animation: dash 1.4s ease-in-out infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+@keyframes dash {
+  0% { stroke-dasharray: 1 150; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 90 150; stroke-dashoffset: -35; }
+  100% { stroke-dasharray: 90 150; stroke-dashoffset: -124; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 3s; }
+  .spinner .arc { animation: none; stroke-dasharray: 60 150; }
+}
+.ltext { font-size: 15px; color: var(--text); }
+.ltext strong { font-weight: 600; }
+.lsub { min-height: 1.4em; font-size: 12px; color: var(--text-3); }
 .toast { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 14px; border-radius: 999px; background: rgb(14 13 12 / 0.85); color: var(--text); font-size: 13px; pointer-events: none; }
 .notice { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; background: #2a2414; color: var(--warn); font-size: 13px; }
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
