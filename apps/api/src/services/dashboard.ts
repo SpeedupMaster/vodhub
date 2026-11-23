@@ -98,8 +98,9 @@ export class DashboardService {
         todos.push({ kind: 'degraded', text: `${s.name} 健康分 ${h.score}`, sub: h.status === 'down' ? '不可用，播放时排在最后' : '降级，播放优先级降低', href, sourceId: s.id });
       }
       if (h.stale) todos.push({ kind: 'stale', text: `${s.name} 已停更`, sub: `超过 48 小时没有新数据`, href, sourceId: s.id });
-      const unmapped = s.categoriesTotal - s.categoriesMapped;
-      if (unmapped > 0) todos.push({ kind: 'categories', text: `${s.name} 有 ${unmapped} 个分类未绑定`, sub: '未绑定分类下的影片不会入库', href, sourceId: s.id });
+      // 没绑定的分类就是“不采集”，是有意的设置；只有一个都没绑、这个源什么都采不到时才提醒
+      if (s.categoriesTotal > 0 && s.categoriesMapped === 0)
+        todos.push({ kind: 'categories', text: `${s.name} 没有绑定任何分类`, sub: '这个源什么都不会采集，去绑定分类', href, sourceId: s.id });
     }
 
     const pendingMerges = (await this.extra.merges?.pendingCount()) ?? 0;

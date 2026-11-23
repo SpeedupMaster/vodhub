@@ -64,7 +64,9 @@ type ListFilter = 'all' | 'issue' | 'off';
 const listFilter = ref<ListFilter>('all');
 const listQuery = ref('');
 const hasIssue = (s: SourceSummary) =>
-  s.enabled && (s.health.breaker !== 'closed' || s.health.status === 'degraded' || s.health.status === 'down' || s.health.stale || s.categoriesMapped < s.categoriesTotal);
+  s.enabled && (s.health.breaker !== 'closed' || s.health.status === 'degraded' || s.health.status === 'down' || s.health.stale || noCategories(s));
+/** 没绑定的分类就是“不采集”；只有一个都没绑时才算问题 */
+const noCategories = (s: SourceSummary) => s.categoriesTotal > 0 && s.categoriesMapped === 0;
 const listFilters = computed(() => [
   { key: 'all' as const, label: '全部', count: sources.value.length },
   { key: 'issue' as const, label: '有问题', count: sources.value.filter(hasIssue).length },
@@ -548,7 +550,7 @@ const duration = (r: CollectRun) => {
                         <span v-else-if="s.running" class="badge accent">采集中</span>
                         <span v-else-if="!s.enabled" class="badge line">已停用</span>
                         <span v-else-if="s.health.stale" class="badge warn">停更</span>
-                        <span v-if="s.enabled && s.categoriesMapped < s.categoriesTotal" class="badge warn" title="还有分类没有绑定">分类 {{ s.categoriesMapped }}/{{ s.categoriesTotal }}</span>
+                        <span v-if="s.enabled && noCategories(s)" class="badge warn" title="没有绑定任何分类，这个源什么都不会采集">未绑定分类</span>
                         <span v-if="!s.adFilter" class="badge line" title="这个源的播放地址不经去广告代理">不去广告</span>
                       </div>
                       <div class="host mono">{{ hostOf(s.apiUrl) }}</div>
@@ -627,7 +629,7 @@ const duration = (r: CollectRun) => {
               </button>
               <button type="button" class="btn small" :disabled="testing === selected.id" @click="test(selected)">{{ testing === selected.id ? '测试中…' : '测试连接' }}</button>
               <button type="button" class="btn small" @click="openCategories(selected.id)">
-                分类绑定 <span class="mono" :class="{ warnc: selected.categoriesMapped < selected.categoriesTotal }">{{ selected.categoriesMapped }}/{{ selected.categoriesTotal }}</span>
+                分类绑定 <span class="mono" :class="{ warnc: noCategories(selected) }">{{ selected.categoriesMapped }}/{{ selected.categoriesTotal }}</span>
               </button>
               <button type="button" class="btn small" :disabled="selected.running" @click="collect(selected, 'incremental')">增量采集</button>
               <button type="button" class="btn small" :disabled="selected.running" @click="collect(selected, 'full')">全量采集</button>
