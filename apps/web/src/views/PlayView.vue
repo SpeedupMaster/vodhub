@@ -564,7 +564,7 @@ function onTimeUpdate() {
   }
 }
 
-async function savePrefs(patch: Partial<PlayInfo['skip']>) {
+async function savePrefs(patch: Partial<PlayInfo['skip']>, feedback?: string) {
   const i = info.value;
   if (!i) return;
   const next = { ...skip.value, ...patch };
@@ -575,6 +575,7 @@ async function savePrefs(patch: Partial<PlayInfo['skip']>) {
     // 刚标记的位置就是当前位置，不要立刻触发自动跳转
     introDone = true;
     outroDone = true;
+    if (feedback) showToast(feedback);
   } catch (e) {
     showToast(`保存失败：${(e as Error).message}`);
   } finally {
@@ -582,14 +583,108 @@ async function savePrefs(patch: Partial<PlayInfo['skip']>) {
   }
 }
 
+const INTRO_PRESETS = [60, 90, 120] as const;
+const OUTRO_PRESETS = [90, 120, 180] as const;
+const introDraft = ref('');
+const outroDraft = ref('');
+const tlHover = ref<{ pct: number; sec: number } | null>(null);
+
+watch(
+  skip,
+  (s) => {
+    introDraft.value = s.introSec ? fmt(s.introSec) : '';
+    outroDraft.value = s.outroSec ? fmt(s.outroSec) : '';
+  },
+  { immediate: true, deep: true },
+);
+
+const remainingAtPos = computed(() => (dur.value > 0 ? Math.max(0, Math.floor(dur.value - pos.value)) : 0));
+const outroStartSec = computed(() => (skip.value.outroSec && dur.value > skip.value.outroSec ? Math.floor(dur.value - skip.value.outroSec) : null));
+
+/** 解析 "1:30"、"01:30"、"1:02:13" 或纯秒数 "90" */
+function parseClock(raw: string): number | null {
+  const s = raw.trim().replace(/：/g, ':');
+  if (!s) return 0;
+  if (/^\d+$/.test(s)) return Number(s);
+  const parts = s.split(':');
+  if (parts.length < 2 || parts.length > 3 || parts.some((p) => !/^\d+$/.test(p))) return null;
+  return parts.reduce((acc, p) => acc * 60 + Number(p), 0);
+}
+
+function clampSkip(sec: number) {
+  const max = dur.value > 60 ? Math.floor(dur.value * 0.45) : 3600;
+  return Math.max(0, Math.min(Math.round(sec), max));
+}
+
+function commitDraft(kind: 'introSec' | 'outroSec') {
+  const raw = kind === 'introSec' ? introDraft.value : outroDraft.value;
+  const parsed = parseClock(raw);
+  if (parsed === null) {
+    introDraft.value = skip.value.introSec ? fmt(skip.value.introSec) : '';
+    outroDraft.value = skip.value.outroSec ? fmt(skip.value.outroSec) : '';
+    showToast('时间格式支持 1:30 或秒数 90');
+    return;
+  }
+  const val = parsed <= 0 ? null : clampSkip(parsed);
+  if (val === skip.value[kind]) {
+    if (kind === 'introSec') introDraft.value = val ? fmt(val) : '';
+    else outroDraft.value = val ? fmt(val) : '';
+    return;
+  }
+  const label = kind === 'introSec' ? (val ? `片头已设为 0:00 – ${fmt(val)}` : '已清除片头') : val ? `片尾已设为最后 ${fmt(val)}` : '已清除片尾';
+  void savePrefs({ [kind]: val }, label);
+}
+
+function stepSkip(kind: 'introSec' | 'outroSec', delta: number) {
+  const cur = skip.value[kind] ?? 0;
+  const base = cur === 0 && delta > 0 ? 30 : cur + delta;
+  const val = base <= 0 ? null : clampSkip(base);
+  const label = kind === 'introSec' ? (val ? `片头已调至 ${fmt(val)}` : '已清除片头') : val ? `片尾已调至最后 ${fmt(val)}` : '已清除片尾';
+  void savePrefs({ [kind]: val }, label);
+}
+
+function applyPreset(kind: 'introSec' | 'outroSec', sec: number) {
+  const val = clampSkip(sec);
+  const label = kind === 'introSec' ? `片头已设为 0:00 – ${fmt(val)}` : `片尾已设为最后 ${fmt(val)}`;
+  void savePrefs({ [kind]: val }, label);
+}
+
 function markIntro() {
   const v = videoEl.value;
-  if (v && v.currentTime > 1) void savePrefs({ introSec: Math.floor(v.currentTime) });
+  if (!v || v.currentTime <= 1) return;
+  const sec = Math.floor(v.currentTime);
+  void savePrefs({ introSec: sec }, `片头已设为 0:00 – ${fmt(sec)}`);
 }
 
 function markOutro() {
   const v = videoEl.value;
-  if (v && Number.isFinite(v.duration)) void savePrefs({ outroSec: Math.max(1, Math.floor(v.duration - v.currentTime)) });
+  if (!v || !Number.isFinite(v.duration)) return;
+  const sec = Math.max(1, Math.floor(v.duration - v.currentTime));
+  void savePrefs({ outroSec: sec }, `片尾已设为最后 ${fmt(sec)}`);
+}
+
+function seekTo(sec: number) {
+  const v = videoEl.value;
+  if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return;
+  const target = Math.max(0, Math.min(sec, v.duration - 0.5));
+  introDone = true;
+  outroDone = true;
+  v.currentTime = target;
+  pos.value = target;
+}
+
+function onTimelineMove(e: MouseEvent) {
+  if (!dur.value) return;
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  tlHover.value = { pct, sec: Math.floor(pct * dur.value) };
+}
+
+function onTimelineClick(e: MouseEvent) {
+  if (!dur.value) return;
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  seekTo(pct * dur.value);
 }
 
 async function toggleFollow() {
@@ -868,26 +963,177 @@ onBeforeUnmount(() => {
         </div>
         <!-- 窄屏时选集/线路栏挪到这里：手机上先看标题和上下集，再选集 -->
         <div id="side-narrow" class="side-narrow" />
-        <section class="card panel" aria-labelledby="h-skip">
-          <div class="panel-head">
-            <h2 id="h-skip">片头片尾</h2>
-            <span class="faint small">本剧所有集通用，跳过时会提示</span>
+        <section class="card panel skip-panel" aria-labelledby="h-skip">
+          <div class="panel-head skip-head">
+            <div class="skip-head-l">
+              <h2 id="h-skip">片头片尾</h2>
+              <span class="faint small">本剧所有集通用，跳过时会提示</span>
+            </div>
+            <div class="skip-head-r">
+              <label class="skip-toggle">
+                <span class="small" :class="prefs.skip ? '' : 'faint'">{{ prefs.skip ? '自动跳过已开' : '自动跳过已关' }}</span>
+                <input v-model="prefs.skip" type="checkbox" role="switch" class="switch sm" />
+              </label>
+              <button
+                v-if="skip.introSec || skip.outroSec"
+                type="button"
+                class="btn small ghost"
+                :disabled="skipBusy"
+                @click="savePrefs({ introSec: null, outroSec: null }, '已清除片头片尾设置')"
+              >
+                全部清除
+              </button>
+            </div>
           </div>
-          <div class="timeline" aria-hidden="true">
-            <i v-if="skip.introSec && dur" class="seg" :style="{ left: 0, width: `${Math.min(100, (skip.introSec / dur) * 100)}%` }" />
-            <i v-if="skip.outroSec && dur" class="seg" :style="{ right: 0, width: `${Math.min(100, (skip.outroSec / dur) * 100)}%` }" />
-            <template v-if="dur">
-              <i class="head-line" :style="{ left: `${posPct * 100}%` }" />
-              <span class="head-time mono" :class="{ flip: posPct > 0.85 }" :style="{ left: `${posPct * 100}%` }">{{ fmt(pos) }}</span>
-            </template>
+
+          <div class="tl-wrap">
+            <div class="tl-meta mono">
+              <span class="faint">{{ tlHover ? `点击跳转到 ${fmt(tlHover.sec)}` : dur ? '点击时间轴可快速定位检查画面' : '等待视频时长加载…' }}</span>
+              <span v-if="dur" class="tl-now">{{ fmt(pos) }} <span class="faint">/ {{ fmt(dur) }}</span></span>
+            </div>
+            <div
+              class="timeline"
+              :class="{ ready: dur > 0 }"
+              role="slider"
+              :aria-label="'播放时间轴'"
+              :aria-valuemin="0"
+              :aria-valuemax="Math.floor(dur)"
+              :aria-valuenow="Math.floor(pos)"
+              @mousemove="onTimelineMove"
+              @mouseleave="tlHover = null"
+              @click="onTimelineClick"
+            >
+              <i v-if="dur" class="played" :style="{ width: `${posPct * 100}%` }" />
+              <i v-if="skip.introSec && dur" class="seg intro" :style="{ left: 0, width: `${Math.min(100, (skip.introSec / dur) * 100)}%` }" />
+              <i v-if="skip.outroSec && dur" class="seg outro" :style="{ right: 0, width: `${Math.min(100, (skip.outroSec / dur) * 100)}%` }" />
+              <template v-if="tlHover && dur">
+                <i class="hover-line" :style="{ left: `${tlHover.pct * 100}%` }" />
+                <span class="hover-tip mono" :class="{ flip: tlHover.pct > 0.84 }" :style="{ left: `${tlHover.pct * 100}%` }">{{ fmt(tlHover.sec) }}</span>
+              </template>
+              <template v-if="dur">
+                <i class="head-line" :style="{ left: `${posPct * 100}%` }" />
+                <span class="head-time mono" :class="{ flip: posPct > 0.84 }" :style="{ left: `${posPct * 100}%` }">{{ fmt(pos) }}</span>
+              </template>
+            </div>
+            <div v-if="dur" class="tl-axis mono faint">
+              <span class="ax-group">
+                <span>0:00</span>
+                <span v-if="skip.introSec" class="ax-intro">片头结束 {{ fmt(skip.introSec) }}</span>
+              </span>
+              <span class="ax-group ax-right">
+                <span v-if="outroStartSec !== null" class="ax-outro">片尾开始 {{ fmt(outroStartSec) }}</span>
+                <span>{{ fmt(dur) }}</span>
+              </span>
+            </div>
           </div>
-          <div class="skip-row">
-            <span class="faint">片头 <strong class="mono">{{ skip.introSec ? `0:00 – ${fmt(skip.introSec)}` : '未设置' }}</strong></span>
-            <span class="faint">片尾 <strong class="mono">{{ skip.outroSec ? `最后 ${fmt(skip.outroSec)}` : '未设置' }}</strong></span>
-            <span class="spacer" />
-            <button type="button" class="btn" :disabled="skipBusy || state !== 'ready'" @click="markIntro">片头到 {{ fmt(pos) }} 结束</button>
-            <button type="button" class="btn" :disabled="skipBusy || state !== 'ready'" @click="markOutro">片尾从 {{ fmt(pos) }} 开始</button>
-            <button v-if="skip.introSec || skip.outroSec" type="button" class="btn ghost" :disabled="skipBusy" @click="savePrefs({ introSec: null, outroSec: null })">清除</button>
+
+          <div class="skip-grid">
+            <!-- 片头 -->
+            <div class="skip-card" :class="{ active: !!skip.introSec }">
+              <div class="sc-top">
+                <span class="sc-title"><i class="sc-dot intro" aria-hidden="true" />片头跳过</span>
+                <span class="sc-val mono" :class="{ on: !!skip.introSec }">{{ skip.introSec ? `0:00 – ${fmt(skip.introSec)}` : '未设置' }}</span>
+                <div v-if="skip.introSec" class="sc-mini-ops">
+                  <button type="button" class="mini-op" :disabled="!dur" title="跳转到片头结束处核对画面" @click="seekTo(skip.introSec!)">预览</button>
+                  <button type="button" class="mini-op danger" :disabled="skipBusy" title="清除片头设置" @click="savePrefs({ introSec: null }, '已清除片头')">清除</button>
+                </div>
+              </div>
+              <div class="sc-ctrl">
+                <div class="stepper" role="group" aria-label="微调片头时长">
+                  <button type="button" class="st-btn mono" :disabled="skipBusy || !skip.introSec" @click="stepSkip('introSec', -5)">−5s</button>
+                  <input
+                    v-model="introDraft"
+                    class="st-in mono"
+                    type="text"
+                    inputmode="numeric"
+                    placeholder="0:00"
+                    aria-label="片头结束时间"
+                    :disabled="skipBusy"
+                    @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
+                    @blur="commitDraft('introSec')"
+                  />
+                  <button type="button" class="st-btn mono" :disabled="skipBusy" @click="stepSkip('introSec', 5)">+5s</button>
+                </div>
+                <button
+                  type="button"
+                  class="btn small sc-mark"
+                  :disabled="skipBusy || state !== 'ready' || pos <= 1"
+                  :title="`把当前播放位置 ${fmt(pos)} 设为片头结束点`"
+                  @click="markIntro"
+                >
+                  设为当前 <span class="mono">{{ fmt(pos) }}</span>
+                </button>
+              </div>
+              <div class="sc-presets">
+                <span class="faint">常用</span>
+                <button
+                  v-for="s in INTRO_PRESETS"
+                  :key="s"
+                  type="button"
+                  class="pre-chip mono"
+                  :class="{ on: skip.introSec === s }"
+                  :disabled="skipBusy"
+                  @click="applyPreset('introSec', s)"
+                >
+                  {{ fmt(s) }}
+                </button>
+              </div>
+            </div>
+
+            <!-- 片尾 -->
+            <div class="skip-card outro-card" :class="{ active: !!skip.outroSec }">
+              <div class="sc-top">
+                <span class="sc-title"><i class="sc-dot outro" aria-hidden="true" />片尾跳过</span>
+                <span class="sc-val mono" :class="{ on: !!skip.outroSec }">
+                  <template v-if="skip.outroSec">最后 {{ fmt(skip.outroSec) }}</template>
+                  <template v-else>未设置</template>
+                </span>
+                <div v-if="skip.outroSec" class="sc-mini-ops">
+                  <button type="button" class="mini-op" :disabled="outroStartSec === null" title="跳转到片尾起点核对画面" @click="outroStartSec !== null && seekTo(outroStartSec)">预览</button>
+                  <button type="button" class="mini-op danger" :disabled="skipBusy" title="清除片尾设置" @click="savePrefs({ outroSec: null }, '已清除片尾')">清除</button>
+                </div>
+              </div>
+              <div class="sc-ctrl">
+                <div class="stepper" role="group" aria-label="微调片尾时长">
+                  <button type="button" class="st-btn mono" :disabled="skipBusy || !skip.outroSec" @click="stepSkip('outroSec', -5)">−5s</button>
+                  <input
+                    v-model="outroDraft"
+                    class="st-in mono"
+                    type="text"
+                    inputmode="numeric"
+                    placeholder="0:00"
+                    aria-label="片尾时长"
+                    :disabled="skipBusy"
+                    @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
+                    @blur="commitDraft('outroSec')"
+                  />
+                  <button type="button" class="st-btn mono" :disabled="skipBusy" @click="stepSkip('outroSec', 5)">+5s</button>
+                </div>
+                <button
+                  type="button"
+                  class="btn small sc-mark"
+                  :disabled="skipBusy || state !== 'ready' || remainingAtPos <= 1"
+                  :title="`从当前位置 ${fmt(pos)} 开始算片尾（剩余 ${fmt(remainingAtPos)}）`"
+                  @click="markOutro"
+                >
+                  从当前起 <span class="mono">{{ fmt(pos) }}</span>
+                </button>
+              </div>
+              <div class="sc-presets">
+                <span class="faint">常用</span>
+                <button
+                  v-for="s in OUTRO_PRESETS"
+                  :key="s"
+                  type="button"
+                  class="pre-chip mono"
+                  :class="{ on: skip.outroSec === s }"
+                  :disabled="skipBusy"
+                  @click="applyPreset('outroSec', s)"
+                >
+                  {{ fmt(s) }}
+                </button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -895,10 +1141,6 @@ onBeforeUnmount(() => {
           <label class="opt">
             <span class="opt-text"><span>去广告</span><span class="faint small">在服务端去掉 m3u8 里插播的广告分片</span></span>
             <input type="checkbox" role="switch" class="switch" :checked="prefs.adFilter" @change="toggleAdFilter" />
-          </label>
-          <label class="opt">
-            <span class="opt-text"><span>跳过片头片尾</span><span class="faint small">按上面设置的时间点自动跳过</span></span>
-            <input v-model="prefs.skip" type="checkbox" role="switch" class="switch" />
           </label>
           <label class="opt">
             <span class="opt-text"><span>自动播放下一集</span><span class="faint small">放完后倒数 {{ NEXT_COUNTDOWN_SEC }} 秒接着放</span></span>
@@ -1098,17 +1340,124 @@ onBeforeUnmount(() => {
 .below-main { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 .below-main > .head + .actions { margin-top: -6px; }
 .side-narrow { display: contents; }
-.panel { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; border-radius: 14px; }
+.panel { padding: 18px 20px; display: flex; flex-direction: column; gap: 16px; border-radius: var(--r-lg); }
 .panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
-.panel h2, .about h2, .similar h2 { margin: 0; font-size: 17px; }
-.timeline { position: relative; height: 28px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
-.timeline .seg { position: absolute; top: 0; bottom: 0; background: rgb(243 167 60 / 0.35); }
-.timeline .head-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); }
-.timeline .head-time { position: absolute; top: 5px; margin-left: 6px; font-size: 12px; color: #d9d2c8; white-space: nowrap; }
-.timeline .head-time.flip { transform: translateX(calc(-100% - 12px)); }
-.skip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; font-size: 14px; }
-.skip-row strong { color: var(--text); font-weight: 600; margin-left: 4px; }
-.skip-row .spacer { flex: 1; }
+.panel h2, .about h2, .similar h2 { margin: 0; font-size: 17px; font-weight: 600; }
+
+/* 片头片尾 */
+.skip-head { justify-content: space-between; align-items: center; gap: 10px 16px; }
+.skip-head-l { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.skip-head-r { display: flex; align-items: center; gap: 10px; }
+.skip-toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+.switch.sm { width: 38px; height: 22px; }
+.switch.sm::after { top: 3px; left: 3px; width: 16px; height: 16px; }
+.switch.sm:checked::after { left: 19px; }
+
+.tl-wrap { display: grid; gap: 6px; }
+.tl-meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; }
+.tl-now { color: var(--text); font-weight: 500; }
+.timeline {
+  position: relative;
+  height: 34px;
+  border-radius: var(--r-sm);
+  background: var(--surface-0);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.timeline.ready { cursor: pointer; }
+.timeline.ready:hover { border-color: var(--line-strong); }
+.timeline .played { position: absolute; left: 0; top: 0; bottom: 0; background: rgb(244 239 230 / 0.055); pointer-events: none; }
+.timeline .seg { position: absolute; top: 0; bottom: 0; pointer-events: none; transition: width var(--t-mid) var(--ease); }
+.timeline .seg.intro {
+  background: repeating-linear-gradient(135deg, rgb(242 166 59 / 0.34) 0 6px, rgb(242 166 59 / 0.2) 6px 12px);
+  border-right: 2px solid var(--accent);
+}
+.timeline .seg.outro {
+  background: repeating-linear-gradient(135deg, rgb(130 159 255 / 0.32) 0 6px, rgb(130 159 255 / 0.18) 6px 12px);
+  border-left: 2px solid var(--ad);
+}
+.timeline .hover-line { position: absolute; top: 0; bottom: 0; width: 1px; background: rgb(244 239 230 / 0.45); pointer-events: none; }
+.timeline .hover-tip {
+  position: absolute; top: 50%; transform: translateY(-50%); margin-left: 6px; padding: 1px 6px; border-radius: 4px;
+  background: var(--surface-3); border: 1px solid var(--line-strong); color: var(--text); font-size: 11px; white-space: nowrap; pointer-events: none; z-index: 2;
+}
+.timeline .hover-tip.flip { transform: translate(calc(-100% - 12px), -50%); }
+.timeline .head-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); box-shadow: 0 0 8px rgb(244 239 230 / 0.45); pointer-events: none; }
+.timeline .head-time {
+  position: absolute; top: 50%; transform: translateY(-50%); margin-left: 7px; padding: 1px 6px; border-radius: 4px;
+  background: rgb(12 11 10 / 0.72); color: var(--text); font-size: 11.5px; white-space: nowrap; pointer-events: none;
+}
+.timeline .head-time.flip { transform: translate(calc(-100% - 14px), -50%); }
+.tl-axis { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; }
+.ax-group { display: inline-flex; align-items: center; gap: 10px; }
+.ax-right { margin-left: auto; }
+.tl-axis .ax-intro { color: var(--accent); }
+.tl-axis .ax-outro { color: var(--ad-text); }
+
+.skip-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.skip-card {
+  padding: 14px 15px;
+  border-radius: var(--r-md);
+  background: var(--surface-0);
+  border: 1px solid var(--line-soft);
+  display: grid;
+  gap: 11px;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.skip-card.active { border-color: var(--accent-border); background: rgb(242 166 59 / 0.035); }
+.skip-card.outro-card.active { border-color: rgb(130 159 255 / 0.36); background: rgb(130 159 255 / 0.04); }
+.sc-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sc-title { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; color: var(--text); }
+.sc-dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.sc-dot.intro { background: var(--accent); }
+.sc-dot.outro { background: var(--ad); }
+.sc-val { font-size: 12.5px; color: var(--text-3); }
+.sc-val.on { color: var(--accent); font-weight: 600; }
+.outro-card .sc-val.on { color: var(--ad-text); }
+.sc-mini-ops { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+.mini-op {
+  height: 24px; padding: 0 7px; border-radius: 5px; border: 0; background: transparent; color: var(--text-2);
+  font-size: 12px; cursor: pointer; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.mini-op:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.mini-op.danger { color: var(--bad-text); }
+.mini-op.danger:hover:not(:disabled) { background: var(--bad-soft); }
+.mini-op:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.sc-ctrl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stepper {
+  display: inline-flex; align-items: center; border-radius: var(--r-sm); border: 1px solid var(--line);
+  background: var(--bg); overflow: hidden; height: 34px;
+}
+.st-btn {
+  height: 100%; padding: 0 9px; border: 0; background: transparent; color: var(--text-2); font-size: 12px; cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.st-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.st-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.st-in {
+  width: 66px; height: 100%; padding: 0 4px; border: 0; border-left: 1px solid var(--line-soft); border-right: 1px solid var(--line-soft);
+  background: transparent; color: var(--text); text-align: center; font-size: 13px; outline: none;
+}
+.st-in:focus { background: var(--surface); color: var(--accent); }
+.sc-mark { flex: 1 1 auto; min-height: 34px; font-size: 12.5px; padding: 0 11px; }
+.sc-mark .mono { color: var(--accent); font-weight: 600; }
+.outro-card .sc-mark .mono { color: var(--ad-text); }
+
+.sc-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.pre-chip {
+  height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--line); background: transparent;
+  color: var(--text-2); font-size: 12px; cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.pre-chip:hover:not(:disabled) { border-color: var(--line-strong); color: var(--text); background: var(--surface-2); }
+.pre-chip.on { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+.outro-card .pre-chip.on { background: var(--ad-soft); border-color: rgb(130 159 255 / 0.42); color: var(--ad-text); }
+.pre-chip:disabled { opacity: 0.4; cursor: not-allowed; }
+@media (max-width: 720px) {
+  .skip-grid { grid-template-columns: 1fr; }
+}
 .opts { gap: 0; padding: 4px 20px; }
 .opt { min-height: 60px; display: flex; align-items: center; gap: 16px; cursor: pointer; }
 .opt + .opt { border-top: 1px solid #221f1c; }
