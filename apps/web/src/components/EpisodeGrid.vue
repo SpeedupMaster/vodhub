@@ -58,7 +58,8 @@ watch(
   { immediate: true },
 );
 const shown = computed(() => groups.value[groupIdx.value] ?? []);
-const showOrder = computed(() => props.episodes.length > 12);
+/** 侧栏标题行里一直放排序按钮；整页的选集多于 12 集才放 */
+const showOrder = computed(() => props.episodes.length > (props.variant === 'side' ? 1 : 12));
 const orderAria = computed(() => (desc.value ? '当前倒序，切换为正序' : '当前正序，切换为倒序'));
 
 /** 侧栏里选集会滚动：把当前集滚到可见处（只滚网格自己，不动整页） */
@@ -82,6 +83,12 @@ watch(
 const SHORT = /^第?\s*0*(\d{1,4})\s*[集话話回]?$/;
 const short = (label: string) => SHORT.exec(label.trim())?.[1] ?? label;
 const compact = computed(() => shown.value.every((x) => [...short(x.ep.label)].length <= 4));
+/** 侧栏里纯数字的集名补零对齐（01、02…；过百集补到三位） */
+const padTo = computed(() => Math.max(2, String(props.episodes.length).length));
+function label(x: { ep: EpisodeRef }) {
+  const s = short(x.ep.label);
+  return props.variant === 'side' && /^\d+$/.test(s) ? s.padStart(padTo.value, '0') : s;
+}
 /** 读屏：数字集名补成全名，看过的集说一声 */
 function epAria(x: { ep: EpisodeRef; n: number }) {
   const isWatched = props.watched != null && x.n <= props.watched && x.ep.key !== props.current;
@@ -135,7 +142,7 @@ function epAria(x: { ep: EpisodeRef; n: number }) {
         :aria-label="epAria(x)"
         :to="to(x.ep)"
       >
-        {{ short(x.ep.label) }}
+        {{ label(x) }}
         <i v-if="x.ep.key === current && progress" class="ep-bar" aria-hidden="true" :style="{ width: `${Math.min(100, progress * 100)}%` }" />
       </RouterLink>
     </div>
@@ -178,12 +185,15 @@ function epAria(x: { ep: EpisodeRef; n: number }) {
 .ep-bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent-ink); }
 
 /* 播放页侧栏：分组一行四个，选集一行五个；选集在栏里滚动，标题和分组不动 */
-.v-side { display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+.v-side { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
+.v-side .epg-title { color: var(--text-2); font-size: 13px; }
+.v-side .epg-head .order { min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
 .v-side .ranges { grid-template-columns: repeat(4, 1fr); }
 .v-side .range { min-height: 28px; }
-.v-side .epg-grid { flex: 1 1 auto; gap: 5px; grid-template-columns: repeat(3, 1fr); overflow-y: auto; min-height: 0; scrollbar-width: thin; align-content: start; padding: 0 2px 2px 0; }
+.v-side .epg-grid { flex: 0 1 auto; gap: 8px; grid-template-columns: repeat(3, 1fr); overflow-y: auto; min-height: 0; scrollbar-width: thin; align-content: start; padding: 0 2px 2px 0; }
 .v-side.compact .epg-grid { grid-template-columns: repeat(5, 1fr); }
-.v-side .ep { min-height: 36px; padding: 0 2px; border-radius: 6px; background: var(--surface-2); border-color: transparent; font-size: 13px; }
+.v-side .ep { min-height: 44px; padding: 0 2px; border-radius: 8px; background: var(--surface-2); border-color: transparent; font-family: var(--mono); font-size: 14px; }
+.v-side .ep.on { font-weight: 700; }
 .v-side .ep:hover { border-color: var(--accent); }
 .v-side .ep.on { background: var(--accent); }
 @media (max-width: 960px) {

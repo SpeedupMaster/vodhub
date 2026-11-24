@@ -138,12 +138,21 @@ const meta = computed(() => {
   const status = !v.isFinished && v.latestEp && v.latestEp > 1 ? `更新至 ${v.latestEp} 集` : v.isFinished && v.totalEps && v.totalEps > 1 ? `全 ${v.totalEps} 集` : v.remarks;
   return [v.year, v.area, v.genres?.split(/[,，/]/).slice(0, 2).join(' / '), status].filter(Boolean).join(' · ');
 });
-const nextAirText = computed(() => {
+/** 侧栏底部：“第 13 集预计” / “11 月 28 日 周五更新” */
+const nextAir = computed(() => {
   const n = detail.value?.video.nextAir;
-  if (!n) return '';
+  if (!n) return null;
   const d = new Date(`${n.date}T00:00:00`);
   const wd = '日一二三四五六'[d.getDay()];
-  return `${n.ep ? `第 ${n.ep} 集` : '下一集'}预计 ${d.getMonth() + 1} 月 ${d.getDate()} 日 周${wd}更新`;
+  return { head: `${n.ep ? `第 ${n.ep} 集` : '下一集'}预计`, date: `${d.getMonth() + 1} 月 ${d.getDate()} 日 周${wd}更新` };
+});
+/** 选集标题：“ikun极速源 · 更新至 12 集” */
+const epCountText = computed(() => {
+  const line = episodeLine.value;
+  if (!line) return '';
+  const v = detail.value?.video;
+  const n = line.episodes.length;
+  return `${line.label} · ${v && !v.isFinished ? `更新至 ${n} 集` : `共 ${n} 集`}`;
 });
 const failedReason = (c: PlayCandidate) => failures.value.find((f) => f.name === candName(c))?.reason;
 function lineNote(c: PlayCandidate, i: number) {
@@ -625,7 +634,13 @@ watch(
   },
 );
 
+/** 窄屏（≤960）时侧栏放到标题和按钮下面，和手机稿一致 */
+const narrowMq = matchMedia('(max-width: 960px)');
+const narrow = ref(narrowMq.matches);
+const onNarrow = () => (narrow.value = narrowMq.matches);
+
 onMounted(() => {
+  narrowMq.addEventListener('change', onNarrow);
   void load();
   saveTimer = setInterval(() => {
     if (videoEl.value && !videoEl.value.paused) save();
@@ -638,6 +653,7 @@ onBeforeRouteLeave(() => {
 });
 
 onBeforeUnmount(() => {
+  narrowMq.removeEventListener('change', onNarrow);
   clearInterval(saveTimer);
   clearTimeout(toastTimer);
   window.removeEventListener('pagehide', saveOnUnload);
@@ -703,57 +719,10 @@ onBeforeUnmount(() => {
               </div>
               <p v-if="toast" class="toast" role="status">{{ toast }}</p>
             </div>
-
-            <p v-if="switchedNotice" class="notice" role="status">
-              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h13l-3-3M20 17H7l3 3" /></svg>
-              {{ switchedNotice }}
-            </p>
-
-            <div v-if="info" class="head">
-              <div class="head-main">
-                <h1 class="ttl">
-                  <RouterLink :to="`/v/${info.video.id}`" class="title-serif name">{{ info.video.title }}</RouterLink>
-                  <span class="ep-label">{{ info.episode.label }}</span>
-                </h1>
-                <div class="meta-row">
-                  <span v-if="meta">{{ meta }}</span>
-                  <span v-if="detail?.video.rating" class="rating">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" /></svg>
-                    <span class="sr-only">评分</span>{{ detail.video.rating.toFixed(1) }}
-                  </span>
-                  <span v-if="proxied && adInfo && adInfo.removed > 0" class="ad-badge" title="由服务端在 m3u8 里识别并移除的插播分片">
-                    <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><path d="M9 12l2 2 4-4" /></svg>
-                    这一集去掉了 {{ adInfo.removed }} 段广告，共 {{ Math.round(adInfo.seconds) }} 秒
-                  </span>
-                  <span v-else-if="proxied && adInfo?.skipped" class="ad-badge dim" title="疑似广告占比过高，为避免误删正片，这一集没有过滤">广告过多，这一集没有过滤</span>
-                </div>
-              </div>
-              <div class="nav-eps">
-                <RouterLink v-if="info.prev" class="btn pill" :to="{ query: { ep: info.prev.key, line: current?.lineId } }">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
-                  <span class="sr-only">上一集</span>{{ info.prev.label }}
-                </RouterLink>
-                <RouterLink v-if="info.next" class="btn primary pill" :to="{ query: { ep: info.next.key, line: current?.lineId } }">
-                  下一集<span class="hide-sm">&nbsp;{{ info.next.label }}</span>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>
-                </RouterLink>
-              </div>
-            </div>
-
-            <div v-if="detail" class="actions">
-              <button type="button" class="btn pill outline" :class="{ on: !!detail.follow }" :aria-pressed="!!detail.follow" :disabled="followBusy" @click="toggleFollow">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" /></svg>
-                {{ detail.follow ? '在追 · 新集会提醒' : '追剧' }}
-              </button>
-              <button type="button" class="btn pill outline" :class="{ on: detail.favorite }" :aria-pressed="detail.favorite" :disabled="followBusy" @click="toggleFavorite">
-                <svg width="16" height="16" viewBox="0 0 24 24" :fill="detail.favorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" /></svg>
-                {{ detail.favorite ? '已收藏' : '收藏' }}
-              </button>
-              <RouterLink :to="`/v/${detail.video.id}`" class="btn pill outline">影片详情</RouterLink>
-            </div>
           </div>
 
-          <aside v-if="info" class="side" aria-label="选集与线路">
+          <Teleport v-if="info" defer to="#side-narrow" :disabled="!narrow">
+          <aside class="side" aria-label="选集与线路">
             <div class="side-in">
               <div class="tabs" role="group" aria-label="切换">
                 <button type="button" :aria-pressed="sideTab === 'eps'" @click="sideTab = 'eps'">
@@ -777,13 +746,23 @@ onBeforeUnmount(() => {
                   :to="(ep) => ({ query: { ep: ep.key, line: episodeLine!.id } })"
                 >
                   <template #head>
-                    <span class="side-sub faint">{{ episodeLine.label }} · {{ episodeLine.episodes.length }} 集</span>
+                    <span class="side-sub">{{ epCountText }}</span>
                   </template>
                 </EpisodeGrid>
-                <div v-if="nextAirText || detail" class="side-foot">
-                  <span class="foot-text">{{ nextAirText || (detail?.video.isFinished ? '已完结' : '更新时间未知') }}</span>
-                  <button v-if="detail" type="button" class="btn pill small" :class="detail.follow ? 'glass' : 'primary'" :aria-pressed="!!detail.follow" :disabled="followBusy" @click="toggleFollow">
-                    {{ detail.follow ? '在追' : '追剧' }}
+                <div v-if="curEpIdx > 0 || posPct > 0" class="legend" aria-hidden="true">
+                  <span><i class="lg watched" />看过</span>
+                  <span><i class="lg now" />正在看</span>
+                </div>
+                <div v-if="detail" class="side-foot">
+                  <span class="foot-text">
+                    <template v-if="nextAir">
+                      <span class="faint-2">{{ nextAir.head }}</span>
+                      <strong>{{ nextAir.date }}</strong>
+                    </template>
+                    <span v-else class="faint-2">{{ detail.video.isFinished ? '已完结' : '下一集更新时间未知' }}</span>
+                  </span>
+                  <button type="button" class="btn pill small follow-btn" :class="{ on: !!detail.follow }" :aria-pressed="!!detail.follow" :disabled="followBusy" @click="toggleFollow">
+                    {{ detail.follow ? '在追 · 新集会提醒' : '追剧' }}
                   </button>
                 </div>
               </div>
@@ -833,12 +812,62 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </aside>
+          </Teleport>
         </div>
       </div>
     </section>
 
     <div v-if="info" class="container below">
       <div class="below-main">
+        <p v-if="switchedNotice" class="notice" role="status">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h13l-3-3M20 17H7l3 3" /></svg>
+          {{ switchedNotice }}
+        </p>
+
+        <div v-if="info" class="head">
+          <div class="head-main">
+            <h1 class="ttl">
+              <RouterLink :to="`/v/${info.video.id}`" class="title-serif name">{{ info.video.title }}</RouterLink>
+              <span class="ep-label">{{ info.episode.label }}</span>
+            </h1>
+            <div class="meta-row">
+              <span v-if="meta">{{ meta }}</span>
+              <span v-if="detail?.video.rating" class="rating">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" /></svg>
+                <span class="sr-only">评分</span>{{ detail.video.rating.toFixed(1) }}
+              </span>
+              <span v-if="proxied && adInfo && adInfo.removed > 0" class="ad-badge" title="由服务端在 m3u8 里识别并移除的插播分片">
+                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><path d="M9 12l2 2 4-4" /></svg>
+                这一集去掉了 {{ adInfo.removed }} 段广告，共 {{ Math.round(adInfo.seconds) }} 秒
+              </span>
+              <span v-else-if="proxied && adInfo?.skipped" class="ad-badge dim" title="疑似广告占比过高，为避免误删正片，这一集没有过滤">广告过多，这一集没有过滤</span>
+            </div>
+          </div>
+          <div class="nav-eps">
+            <RouterLink v-if="info.prev" class="btn pill" :to="{ query: { ep: info.prev.key, line: current?.lineId } }">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+              <span class="sr-only">上一集</span>{{ info.prev.label }}
+            </RouterLink>
+            <RouterLink v-if="info.next" class="btn primary pill" :to="{ query: { ep: info.next.key, line: current?.lineId } }">
+              下一集<span class="hide-sm">&nbsp;{{ info.next.label }}</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>
+            </RouterLink>
+          </div>
+        </div>
+
+        <div v-if="detail" class="actions">
+          <button type="button" class="btn pill outline" :class="{ on: !!detail.follow }" :aria-pressed="!!detail.follow" :disabled="followBusy" @click="toggleFollow">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" /></svg>
+            {{ detail.follow ? '在追 · 新集会提醒' : '追剧' }}
+          </button>
+          <button type="button" class="btn pill outline" :class="{ on: detail.favorite }" :aria-pressed="detail.favorite" :disabled="followBusy" @click="toggleFavorite">
+            <svg width="16" height="16" viewBox="0 0 24 24" :fill="detail.favorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" /></svg>
+            {{ detail.favorite ? '已收藏' : '收藏' }}
+          </button>
+          <RouterLink :to="`/v/${detail.video.id}`" class="btn pill outline">影片详情</RouterLink>
+        </div>
+        <!-- 窄屏时选集/线路栏挪到这里：手机上先看标题和上下集，再选集 -->
+        <div id="side-narrow" class="side-narrow" />
         <section class="card panel" aria-labelledby="h-skip">
           <div class="panel-head">
             <h2 id="h-skip">片头片尾</h2>
@@ -985,9 +1014,9 @@ onBeforeUnmount(() => {
 .head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
 .head-main { flex: 1 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .ttl { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-weight: 400; }
-.name { font-size: 28px; line-height: 1.25; font-weight: 900; color: var(--text); }
+.name { font-size: 30px; line-height: 1.25; font-weight: 900; color: var(--text); }
 .name:hover { color: var(--accent); }
-.ep-label { font-size: 17px; color: #d9d2c8; }
+.ep-label { font-size: 18px; color: #d9d2c8; }
 .meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 14px; color: var(--text-2); }
 .rating { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); }
 .ad-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: rgb(124 156 255 / 0.12); color: #a9bcff; font-size: 13px; }
@@ -995,7 +1024,7 @@ onBeforeUnmount(() => {
 .nav-eps { display: flex; flex-wrap: wrap; gap: 8px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.side { position: relative; min-height: 420px; border-radius: 12px; background: #141210; border: 1px solid #221f1c; }
+.side { position: relative; min-height: 360px; border-radius: 12px; background: #141210; border: 1px solid #221f1c; }
 .side-in { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 6px; border-bottom: 1px solid #221f1c; }
 .tabs button {
@@ -1005,11 +1034,20 @@ onBeforeUnmount(() => {
 .tabs button:hover { color: var(--text); }
 .tabs button[aria-pressed='true'] { background: #2a2520; color: var(--text); font-weight: 700; }
 .tabs .mono { font-size: 12px; color: var(--text-3); font-weight: 400; }
-.pane { flex: 1; min-height: 0; padding: 12px 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
-.side-eps { flex: 1; min-height: 0; }
-.side-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.side-foot { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: #1a1714; }
-.foot-text { flex: 1; min-width: 0; font-size: 13px; color: #d9d2c8; }
+.pane { flex: 1; min-height: 0; padding: 14px 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+/* 选集网格按内容高，集多时在栏里滚动；图例紧跟网格，底部的更新提示贴底 */
+.side-eps { flex: 0 1 auto; min-height: 0; }
+.side-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-2); }
+.legend { flex: none; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--text-3); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.lg { width: 14px; height: 3px; background: #6e675f; }
+.lg.now { background: var(--accent); }
+.side-foot { flex: none; margin-top: auto; display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px; background: #1a1714; }
+.foot-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
+.foot-text strong { font-weight: 700; }
+.faint-2 { color: var(--text-2); }
+.follow-btn { min-height: 36px; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.follow-btn.on { background: #2a2520; color: #d9d2c8; }
 
 .lines-pane { overflow-y: auto; }
 .lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -1046,7 +1084,9 @@ onBeforeUnmount(() => {
 
 /* ---------------------------------------------------------------- 下方：片头片尾、设置、简介、相似 */
 .below { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; padding-top: 24px; }
-.below-main { flex: 999 1 600px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.below-main { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.below-main > .head + .actions { margin-top: -6px; }
+.side-narrow { display: contents; }
 .panel { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; border-radius: 14px; }
 .panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
 .panel h2, .about h2, .similar h2 { margin: 0; font-size: 17px; }
@@ -1080,7 +1120,7 @@ onBeforeUnmount(() => {
 .credits dt { color: var(--text-3); }
 .credits dd { margin: 0; color: #d9d2c8; }
 
-.similar { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.similar { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .similar ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .sim { display: flex; align-items: center; gap: 14px; padding: 6px; border-radius: 10px; color: var(--text); }
 .sim:hover { background: var(--surface); }
@@ -1101,7 +1141,7 @@ onBeforeUnmount(() => {
   .theater { padding-top: 0; }
   .theater > .container { padding: 0; }
   .player { border-radius: 0; }
-  .stage > :not(.player), .side { margin-left: 14px; margin-right: 14px; }
+  .theater { padding-bottom: 0; border-bottom: 0; }
   .name { font-size: 22px; }
   .hide-sm { display: none; }
   .nav-eps { width: 100%; }
