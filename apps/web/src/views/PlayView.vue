@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch 
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { api, type HistoryInput } from '../api.ts';
 import EpisodeGrid from '../components/EpisodeGrid.vue';
+import PlayerControls from '../components/PlayerControls.vue';
 import { clearSpeeds, loadSpeeds, saveSpeed, setSyncEnabled, syncEnabled, syncIfDue, within } from '../lib/linePrefs.ts';
 import { measure, speedText, type SpeedResult } from '../lib/speedtest.ts';
 
@@ -63,6 +64,7 @@ const fmt = (sec: number) => {
 
 const route = useRoute();
 const router = useRouter();
+const playerEl = ref<HTMLElement | null>(null);
 const videoEl = ref<HTMLVideoElement | null>(null);
 const info = ref<PlayInfo | null>(null);
 const detail = ref<VideoDetail | null>(null);
@@ -121,6 +123,22 @@ const seekingTo = ref<number | null>(null);
 const seekPending = ref(false);
 /** 拖动时间轴时的即时预览位置（松开后再真正 seek，避免频繁打断分片下载） */
 const scrubSec = ref<number | null>(null);
+/** 自定义播放器控件状态 */
+const playing = ref(false);
+const buffering = ref(false);
+const buffered = ref<{ start: number; end: number }[]>([]);
+const volume = ref(1);
+const muted = ref(false);
+const rate = ref(1);
+const webFullscreen = ref(false);
+const fullscreen = ref(false);
+const pipSupported = typeof document !== 'undefined' && 'pictureInPictureEnabled' in document && document.pictureInPictureEnabled;
+const pipActive = ref(false);
+const controlsVisible = ref(true);
+const shutterFlash = ref(false);
+let hideControlsTimer: ReturnType<typeof setTimeout> | undefined;
+let clickToggleTimer: ReturnType<typeof setTimeout> | undefined;
+let shutterTimer: ReturnType<typeof setTimeout> | undefined;
 
 const videoId = computed(() => Number(route.params.id));
 const current = computed<PlayCandidate | undefined>(() => info.value?.candidates[candIdx.value]);
@@ -292,6 +310,9 @@ function teardown() {
   clearSeekState();
   scrubSec.value = null;
   scrubPointerId = null;
+  playing.value = false;
+  buffering.value = false;
+  buffered.value = [];
   listeners?.abort();
   listeners = null;
   hls.value?.destroy();
@@ -409,6 +430,7 @@ function start(i: number, startAt: number) {
     });
     // 暂停态 seek 到去广告断点附近时，新分片缓冲好后若目标点落在微小空洞前，主动对齐到已缓冲起点让浏览器立刻出帧
     h.on(Events.FRAG_BUFFERED, () => {
+      syncBuffered();
       if (seekingTo.value === null || !v.seeking) return;
       if (!isTimeBuffered(v, v.currentTime)) {
         const holeStart = findNearbyBufferedStart(v, v.currentTime);
@@ -550,11 +572,266 @@ function toggleAdFilter() {
   if (current.value?.adFiltered && state.value !== 'idle') start(candIdx.value, videoEl.value?.currentTime ?? 0);
 }
 
+function goPrev() {
+  const i = info.value;
+  save();
+  if (i?.prev) void router.replace({ query: { ep: i.prev.key, line: current.value?.lineId } });
+}
+
 function goNext() {
   const i = info.value;
   save();
   if (i?.next) void router.replace({ query: { ep: i.next.key, line: current.value?.lineId } });
 }
+
+function syncBuffered() {
+  const v = videoEl.value;
+  if (!v) return;
+  const list: { start: number; end: number }[] = [];
+  for (let i = 0; i < v.buffered.length; i++) {
+    list.push({ start: v.buffered.start(i), end: v.buffered.end(i) });
+  }
+  buffered.value = list;
+}
+
+function bumpControls() {
+  controlsVisible.value = true;
+  clearTimeout(hideControlsTimer);
+  if (playing.value) {
+    hideControlsTimer = setTimeout(() => {
+      if (playing.value) controlsVisible.value = false;
+    }, 2800);
+  }
+}
+
+function onPlayerLeave() {
+  clearTimeout(hideControlsTimer);
+  if (playing.value) controlsVisible.value = false;
+}
+
+function togglePlay() {
+  const v = videoEl.value;
+  if (!v || state.value === 'loading' || state.value === 'failed') return;
+  if (v.paused) {
+    v.play().catch(() => {});
+  } else {
+    v.pause();
+  }
+  bumpControls();
+}
+
+function onPlayerClick() {
+  if (state.value !== 'ready') return;
+  clearTimeout(clickToggleTimer);
+  clickToggleTimer = setTimeout(() => togglePlay(), 180);
+}
+
+function onPlayerDblClick() {
+  if (state.value !== 'ready') return;
+  clearTimeout(clickToggleTimer);
+  void toggleFullscreen();
+}
+
+function setVolume(val: number) {
+  const v = videoEl.value;
+  const next = Math.max(0, Math.min(1, val));
+  volume.value = next;
+  muted.value = next === 0;
+  if (v) {
+    v.volume = next;
+    v.muted = next === 0;
+  }
+}
+
+function toggleMute() {
+  const v = videoEl.value;
+  if (muted.value || volume.value === 0) {
+    const restored = volume.value > 0 ? volume.value : 0.7;
+    volume.value = restored;
+    muted.value = false;
+    if (v) {
+      v.volume = restored;
+      v.muted = false;
+    }
+  } else {
+    muted.value = true;
+    if (v) v.muted = true;
+  }
+  bumpControls();
+}
+
+function setRate(r: number) {
+  rate.value = r;
+  if (videoEl.value) videoEl.value.playbackRate = r;
+  showToast(`播放倍速 ${r}x`);
+}
+
+function onVolumeChange() {
+  const v = videoEl.value;
+  if (!v) return;
+  volume.value = v.volume;
+  muted.value = v.muted;
+}
+
+function onPlay() {
+  playing.value = true;
+  if (videoEl.value && videoEl.value.playbackRate !== rate.value) {
+    videoEl.value.playbackRate = rate.value;
+  }
+  bumpControls();
+}
+
+function onPlaying() {
+  playing.value = true;
+  buffering.value = false;
+  bumpControls();
+}
+
+function onPause() {
+  playing.value = false;
+  buffering.value = false;
+  controlsVisible.value = true;
+  clearTimeout(hideControlsTimer);
+  save();
+}
+
+async function togglePip() {
+  const v = videoEl.value;
+  if (!v || !pipSupported) return;
+  try {
+    if (document.pictureInPictureElement) {
+      await document.exitPictureInPicture();
+    } else {
+      await v.requestPictureInPicture();
+    }
+  } catch {
+    showToast('当前无法切换画中画');
+  }
+}
+
+async function toggleWebFullscreen() {
+  if (document.fullscreenElement) {
+    await document.exitFullscreen().catch(() => {});
+  }
+  webFullscreen.value = !webFullscreen.value;
+  bumpControls();
+}
+
+async function toggleFullscreen() {
+  const el = playerEl.value;
+  const v = videoEl.value as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    } else if (el?.requestFullscreen) {
+      webFullscreen.value = false;
+      await el.requestFullscreen();
+    } else if (v?.webkitEnterFullscreen) {
+      v.webkitEnterFullscreen();
+    }
+  } catch {
+    showToast('当前浏览器不支持全屏');
+  }
+  bumpControls();
+}
+
+function onFullscreenChange() {
+  fullscreen.value = !!document.fullscreenElement;
+  bumpControls();
+}
+
+function captureScreenshot() {
+  const v = videoEl.value;
+  if (!v || v.videoWidth === 0 || v.videoHeight === 0) {
+    showToast('画面尚未就绪，稍后再试');
+    return;
+  }
+  const w = v.videoWidth;
+  const h = v.videoHeight;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  try {
+    ctx.drawImage(v, 0, 0, w, h);
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        showToast('截图失败，请重试');
+        return;
+      }
+      const clean = (s: string) => s.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+      const t = fmt(v.currentTime).replace(/:/g, '-');
+      const name = [clean(info.value?.video.title ?? 'VodHub'), clean(info.value?.episode.label ?? ''), t].filter(Boolean).join('-') + '.png';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      shutterFlash.value = true;
+      clearTimeout(shutterTimer);
+      shutterTimer = setTimeout(() => (shutterFlash.value = false), 220);
+      showToast(`已保存截图（${w}×${h}）`);
+    }, 'image/png');
+  } catch {
+    showToast('当前播放源受跨域限制，无法直接截图');
+  }
+}
+
+function onGlobalKey(e: KeyboardEvent) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const target = e.target as HTMLElement | null;
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+
+  if (e.key === 'Escape' && webFullscreen.value) {
+    e.preventDefault();
+    webFullscreen.value = false;
+    return;
+  }
+  if (state.value !== 'ready') return;
+  const k = e.key.toLowerCase();
+  if (e.key === ' ' || k === 'k') {
+    if (e.key === ' ' && target && (target.tagName === 'BUTTON' || target.tagName === 'A')) return;
+    e.preventDefault();
+    togglePlay();
+  } else if (k === 'f') {
+    e.preventDefault();
+    void toggleFullscreen();
+  } else if (k === 't') {
+    e.preventDefault();
+    void toggleWebFullscreen();
+  } else if (k === 's') {
+    e.preventDefault();
+    captureScreenshot();
+  } else if (k === 'm') {
+    e.preventDefault();
+    toggleMute();
+  } else if (e.shiftKey && k === 'p' && info.value?.prev) {
+    e.preventDefault();
+    goPrev();
+  } else if (e.shiftKey && k === 'n' && info.value?.next) {
+    e.preventDefault();
+    goNext();
+  } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && target?.getAttribute('role') !== 'slider') {
+    e.preventDefault();
+    const step = e.shiftKey ? 15 : 5;
+    seekTo(displayPos.value + (e.key === 'ArrowRight' ? step : -step));
+    bumpControls();
+  } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && (webFullscreen.value || fullscreen.value)) {
+    e.preventDefault();
+    const next = Math.max(0, Math.min(1, (muted.value ? 0 : volume.value) + (e.key === 'ArrowUp' ? 0.1 : -0.1)));
+    setVolume(next);
+    showToast(`音量 ${Math.round(next * 100)}%`);
+    bumpControls();
+  }
+}
+
+watch(webFullscreen, (on) => {
+  document.body.style.overflow = on ? 'hidden' : '';
+});
 
 function cancelCountdown() {
   clearInterval(countdownTimer);
@@ -593,22 +870,25 @@ function syncMediaTime() {
   if (!v) return;
   if (Number.isFinite(v.duration) && v.duration > 0) dur.value = v.duration;
   if (seekingTo.value === null) pos.value = v.currentTime;
+  if (v.playbackRate !== rate.value) v.playbackRate = rate.value;
+  syncBuffered();
 }
 
 function onSeeking() {
   const v = videoEl.value;
   if (!v) return;
   if (Number.isFinite(v.duration) && v.duration > 0) dur.value = v.duration;
-  // 原生播放器拖动进度条时也同步到时间轴
   if (seekingTo.value === null) pos.value = v.currentTime;
 }
 
 function onSeeked() {
   const v = videoEl.value;
   clearSeekState();
+  buffering.value = false;
   if (!v) return;
   pos.value = v.currentTime;
   if (Number.isFinite(v.duration) && v.duration > 0) dur.value = v.duration;
+  syncBuffered();
 }
 
 /** 跳过片头 / 片尾：每集只自动跳一次，用户手动拖回去不会再被跳走 */
@@ -891,6 +1171,8 @@ onMounted(() => {
     if (videoEl.value && !videoEl.value.paused) save();
   }, SAVE_INTERVAL_MS);
   window.addEventListener('pagehide', saveOnUnload);
+  window.addEventListener('keydown', onGlobalKey);
+  document.addEventListener('fullscreenchange', onFullscreenChange);
 });
 
 onBeforeRouteLeave(() => {
@@ -901,7 +1183,13 @@ onBeforeUnmount(() => {
   narrowMq.removeEventListener('change', onNarrow);
   clearInterval(saveTimer);
   clearTimeout(toastTimer);
+  clearTimeout(hideControlsTimer);
+  clearTimeout(clickToggleTimer);
+  clearTimeout(shutterTimer);
   window.removeEventListener('pagehide', saveOnUnload);
+  window.removeEventListener('keydown', onGlobalKey);
+  document.removeEventListener('fullscreenchange', onFullscreenChange);
+  document.body.style.overflow = '';
   teardown();
   cancelSpeed();
   cancelCountdown();
@@ -916,23 +1204,74 @@ onBeforeUnmount(() => {
         <p v-if="error" class="error-box top">{{ error }}</p>
         <div class="layout">
           <div class="stage">
-            <div class="player">
-              <!-- 连接时先不要原生控件：Chrome 的控件自带一个加载圈，会和下面的叠在一起 -->
+            <div
+              ref="playerEl"
+              class="player"
+              :class="{ 'web-fs': webFullscreen, 'hide-cursor': playing && !controlsVisible && state === 'ready' }"
+              @pointermove="bumpControls"
+              @pointerleave="onPlayerLeave"
+              @click="onPlayerClick"
+              @dblclick="onPlayerDblClick"
+            >
               <video
                 ref="videoEl"
-                :controls="state !== 'loading'"
                 playsinline
                 preload="auto"
                 @loadedmetadata="syncMediaTime"
                 @durationchange="syncMediaTime"
                 @loadeddata="syncMediaTime"
+                @progress="syncBuffered"
                 @seeking="onSeeking"
                 @seeked="onSeeked"
-                @pause="save"
+                @play="onPlay"
+                @playing="onPlaying"
+                @pause="onPause"
+                @waiting="buffering = true"
+                @canplay="buffering = false"
+                @volumechange="onVolumeChange"
+                @enterpictureinpicture="pipActive = true"
+                @leavepictureinpicture="pipActive = false"
                 @ended="onEnded"
                 @timeupdate="onTimeUpdate"
               />
-              <div v-if="state === 'loading'" class="overlay loading" aria-live="polite">
+              <div v-if="shutterFlash" class="shutter" aria-hidden="true" />
+              <PlayerControls
+                v-if="state !== 'loading' && state !== 'failed'"
+                :visible="controlsVisible"
+                :playing="playing"
+                :buffering="buffering && !seekPending"
+                :pos="displayPos"
+                :dur="dur"
+                :buffered="buffered"
+                :intro-sec="skip.introSec"
+                :outro-sec="skip.outroSec"
+                :volume="volume"
+                :muted="muted"
+                :rate="rate"
+                :has-prev="!!info?.prev"
+                :has-next="!!info?.next"
+                :prev-label="info?.prev?.label"
+                :next-label="info?.next?.label"
+                :title="info?.video.title"
+                :ep-label="info?.episode.label"
+                :web-fullscreen="webFullscreen"
+                :fullscreen="fullscreen"
+                :pip-supported="pipSupported"
+                :pip-active="pipActive"
+                @toggle-play="togglePlay"
+                @seek="seekTo"
+                @prev="goPrev"
+                @next="goNext"
+                @set-volume="setVolume"
+                @toggle-mute="toggleMute"
+                @set-rate="setRate"
+                @screenshot="captureScreenshot"
+                @toggle-pip="togglePip"
+                @toggle-web-fullscreen="toggleWebFullscreen"
+                @toggle-fullscreen="toggleFullscreen"
+                @interact="bumpControls"
+              />
+              <div v-if="state === 'loading'" class="overlay loading" aria-live="polite" @click.stop @dblclick.stop>
                 <svg class="spinner" viewBox="0 0 50 50" aria-hidden="true">
                   <circle class="track" cx="25" cy="25" r="20" />
                   <circle class="arc" cx="25" cy="25" r="20" />
@@ -948,7 +1287,7 @@ onBeforeUnmount(() => {
                 </template>
                 <span v-else class="ltext">正在加载…</span>
               </div>
-              <div v-else-if="state === 'failed'" class="overlay failed" role="alert">
+              <div v-else-if="state === 'failed'" class="overlay failed" role="alert" @click.stop @dblclick.stop>
                 <div class="fail-box">
                   <strong>{{ failures.length ? `${failures.length} 条线路都没能播放` : '这一集没有可用的播放地址' }}</strong>
                   <ul v-if="failures.length" class="fails">
@@ -961,7 +1300,7 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
               </div>
-              <div v-if="countdown !== null && info?.next" class="next-card" role="status">
+              <div v-if="countdown !== null && info?.next" class="next-card" role="status" @click.stop @dblclick.stop>
                 <div class="next-row">
                   <span class="next-thumb mono" aria-hidden="true">{{ info.next.label.replace(/\D/g, '').slice(-3) || '›' }}</span>
                   <span class="next-text">
@@ -1373,9 +1712,34 @@ onBeforeUnmount(() => {
   border-radius: var(--r-md);
   overflow: hidden;
   box-shadow: 0 20px 54px rgb(0 0 0 / 0.65), 0 0 0 1px rgb(255 248 235 / 0.08);
+  user-select: none;
 }
-.player video { width: 100%; height: 100%; display: block; background: #000; }
-.overlay { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; padding: 20px; }
+.player.web-fs {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  width: 100vw;
+  height: 100dvh;
+  aspect-ratio: auto;
+  border-radius: 0;
+  box-shadow: none;
+}
+.player:fullscreen {
+  border-radius: 0;
+  box-shadow: none;
+}
+.player.hide-cursor { cursor: none; }
+.player video { width: 100%; height: 100%; display: block; background: #000; object-fit: contain; }
+.shutter {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: rgb(255 255 255 / 0.55);
+  pointer-events: none;
+  animation: shutterFade 0.22s var(--ease) forwards;
+}
+@keyframes shutterFade { to { opacity: 0; } }
+.overlay { position: absolute; inset: 0; z-index: 8; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; padding: 20px; }
 .overlay.loading { gap: 10px; background: radial-gradient(circle at center, rgb(14 13 12 / 0.7), rgb(0 0 0 / 0.85)); }
 .overlay.failed { background: rgb(8 7 7 / 0.9); text-align: left; justify-items: stretch; }
 /* 加载圈：弧长一伸一缩地转，和 Material 的进度圈一个思路 */
@@ -1406,7 +1770,7 @@ onBeforeUnmount(() => {
 .fails li span:last-child { color: #e8a397; }
 .fail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .seek-pill {
-  position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%); margin: 0;
+  position: absolute; bottom: 68px; left: 50%; transform: translateX(-50%); margin: 0; z-index: 6;
   display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px;
   background: rgb(14 13 12 / 0.86); border: 1px solid var(--accent-border); backdrop-filter: blur(10px);
   color: var(--text); font-size: 12.5px; pointer-events: none; box-shadow: var(--shadow-md);
@@ -1416,10 +1780,12 @@ onBeforeUnmount(() => {
   border: 1.8px solid rgb(242 166 59 / 0.25); border-top-color: var(--accent);
   animation: spin 0.75s linear infinite;
 }
-.toast { position: absolute; top: 16px; left: 20px; margin: 0; padding: 7px 14px; border-radius: 999px; background: rgb(14 13 12 / 0.82); color: var(--text); font-size: 13px; pointer-events: none; }
+.toast { position: absolute; top: 16px; left: 20px; z-index: 6; margin: 0; padding: 7px 14px; border-radius: 999px; background: rgb(14 13 12 / 0.86); border: 1px solid var(--line); color: var(--text); font-size: 13px; pointer-events: none; }
+.player.web-fs .toast,
+.player:fullscreen .toast { top: 54px; }
 
 .next-card {
-  position: absolute; right: 20px; bottom: 72px; width: min(328px, calc(100% - 40px)); box-sizing: border-box; padding: 15px;
+  position: absolute; right: 20px; bottom: 74px; z-index: 7; width: min(328px, calc(100% - 40px)); box-sizing: border-box; padding: 15px;
   border-radius: var(--r-md); background: rgb(20 18 16 / 0.92); backdrop-filter: blur(14px);
   border: 1px solid var(--line); box-shadow: var(--shadow-lg), var(--rim);
   display: flex; flex-direction: column; gap: 12px;
