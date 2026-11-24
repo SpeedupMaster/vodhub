@@ -16,6 +16,10 @@ const props = defineProps<{
   to: (ep: EpisodeRef) => RouteLocationRaw;
   /** side：播放页右侧的窄栏 */
   variant?: 'page' | 'side';
+  /** 前多少集算看过（按列表顺序），底部画满一条灰线 */
+  watched?: number;
+  /** 正在播放这一集的进度（0–1），底部画一条进度线 */
+  progress?: number;
 }>();
 
 const GROUP = 50;
@@ -78,6 +82,12 @@ watch(
 const SHORT = /^第?\s*0*(\d{1,4})\s*[集话話回]?$/;
 const short = (label: string) => SHORT.exec(label.trim())?.[1] ?? label;
 const compact = computed(() => shown.value.every((x) => [...short(x.ep.label)].length <= 4));
+/** 读屏：数字集名补成全名，看过的集说一声 */
+function epAria(x: { ep: EpisodeRef; n: number }) {
+  const isWatched = props.watched != null && x.n <= props.watched && x.ep.key !== props.current;
+  if (!isWatched) return short(x.ep.label) === x.ep.label ? undefined : x.ep.label;
+  return `${x.ep.label}，看过`;
+}
 </script>
 
 <template>
@@ -119,13 +129,14 @@ const compact = computed(() => shown.value.every((x) => [...short(x.ep.label)].l
         v-for="x in shown"
         :key="x.ep.key"
         class="ep"
-        :class="{ on: x.ep.key === current, seen: !current && x.ep.key === seen }"
+        :class="{ on: x.ep.key === current, seen: !current && x.ep.key === seen, watched: watched != null && x.n <= watched && x.ep.key !== current }"
         :aria-current="x.ep.key === current ? 'true' : undefined"
         :title="x.ep.label"
-        :aria-label="short(x.ep.label) === x.ep.label ? undefined : x.ep.label"
+        :aria-label="epAria(x)"
         :to="to(x.ep)"
       >
         {{ short(x.ep.label) }}
+        <i v-if="x.ep.key === current && progress" class="ep-bar" aria-hidden="true" :style="{ width: `${Math.min(100, progress * 100)}%` }" />
       </RouterLink>
     </div>
   </div>
@@ -161,6 +172,10 @@ const compact = computed(() => shown.value.every((x) => [...short(x.ep.label)].l
 .ep:hover { border-color: var(--accent); }
 .ep.seen { border-color: var(--accent); color: var(--accent); }
 .ep.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.ep { position: relative; overflow: hidden; }
+.ep.watched { color: var(--text-3); }
+.ep.watched::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #6e675f; }
+.ep-bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent-ink); }
 
 /* 播放页侧栏：分组一行四个，选集一行五个；选集在栏里滚动，标题和分组不动 */
 .v-side { display: flex; flex-direction: column; min-height: 0; gap: 8px; }

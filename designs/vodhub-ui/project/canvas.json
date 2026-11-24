@@ -257,6 +257,23 @@
       "h": 844,
       "title": "首页重构 · 手机",
       "is_interactive": true
+    },
+    "play-v2/PlayV2.dc.html": {
+      "x": 0,
+      "y": 16900,
+      "w": 1440,
+      "h": 1500,
+      "title": "播放页重构 · 桌面",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "play-v2/MobilePlayV2.dc.html": {
+      "x": 1520,
+      "y": 16900,
+      "w": 390,
+      "h": 844,
+      "title": "播放页重构 · 手机",
+      "is_interactive": true
     }
   },
   "order": [
@@ -290,7 +307,9 @@
     "my-v2/MyPush.dc.html",
     "my-v2/MyAccount.dc.html",
     "home-v2/HomeV2.dc.html",
-    "home-v2/MobileHomeV2.dc.html"
+    "home-v2/MobileHomeV2.dc.html",
+    "play-v2/PlayV2.dc.html",
+    "play-v2/MobilePlayV2.dc.html"
   ],
   "notes": {
     "row1": {
@@ -346,6 +365,13 @@
       "x": 0,
       "y": 14200,
       "text": "首页 · 重构版",
+      "kind": "title1",
+      "maxW": 1910
+    },
+    "row9": {
+      "x": 0,
+      "y": 16600,
+      "text": "播放页 · 重构版",
       "kind": "title1",
       "maxW": 1910
     }

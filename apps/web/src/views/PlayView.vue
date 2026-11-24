@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { preferFastest, speedKey, type PlayCandidate, type PlayInfo, type VideoDetail } from '@vodhub/shared';
+import { preferFastest, speedKey, type PlayCandidate, type PlayInfo, type VideoCard, type VideoDetail } from '@vodhub/shared';
 import Hls, { ErrorDetails, ErrorTypes, Events } from 'hls.js';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
@@ -86,6 +86,22 @@ let speedCtl: AbortController | null = null;
 const preferred = ref<number | null>(null);
 /** 这条候选的速度记录用哪个键：走代理和直连分开记 */
 const keyOf = (c: PlayCandidate, proxied: boolean) => speedKey(c.sourceId, proxied);
+/** 播放器旁边的栏：选集或线路 */
+const sideTab = ref<'eps' | 'lines'>('eps');
+/** 当前播放位置和片长（秒），片头片尾时间轴和选集进度用 */
+const pos = ref(0);
+const dur = ref(0);
+/** 这次加载从哪里开始，连接中提示“将从 xx 续播” */
+const resumeFrom = ref(0);
+const similar = ref<VideoCard[]>([]);
+const descOpen = ref(false);
+const followBusy = ref(false);
+/** 自动下一集倒数（秒）；null 表示没有在倒数 */
+const countdown = ref<number | null>(null);
+/** 倒数是片尾触发的（视频还在放），取消后接着看片尾 */
+const countdownFromOutro = ref(false);
+let countdownTimer: ReturnType<typeof setInterval> | undefined;
+const NEXT_COUNTDOWN_SEC = 5;
 
 let firstFrameTimer: ReturnType<typeof setTimeout> | undefined;
 let saveTimer: ReturnType<typeof setInterval> | undefined;
@@ -111,6 +127,33 @@ const episodeLine = computed(() => {
   return d.lines.find((l) => l.id === current.value?.lineId) ?? d.lines.reduce((a, b) => (b.episodes.length > a.episodes.length ? b : a), d.lines[0]!);
 });
 const skip = computed(() => info.value?.skip ?? { introSec: null, outroSec: null });
+/** 当前集在选集线路里的位置；它前面的集算看过（和追剧页的算法一致） */
+const curEpIdx = computed(() => episodeLine.value?.episodes.findIndex((e) => e.key === info.value?.episode.key) ?? -1);
+const posPct = computed(() => (dur.value > 0 ? pos.value / dur.value : 0));
+/** 去广告失败时可以提供“关掉去广告再试” */
+const canDropAdFilter = computed(() => prefs.adFilter && (info.value?.candidates ?? []).some((c) => c.adFiltered));
+const meta = computed(() => {
+  const v = detail.value?.video;
+  if (!v) return '';
+  const status = !v.isFinished && v.latestEp && v.latestEp > 1 ? `更新至 ${v.latestEp} 集` : v.isFinished && v.totalEps && v.totalEps > 1 ? `全 ${v.totalEps} 集` : v.remarks;
+  return [v.year, v.area, v.genres?.split(/[,，/]/).slice(0, 2).join(' / '), status].filter(Boolean).join(' · ');
+});
+const nextAirText = computed(() => {
+  const n = detail.value?.video.nextAir;
+  if (!n) return '';
+  const d = new Date(`${n.date}T00:00:00`);
+  const wd = '日一二三四五六'[d.getDay()];
+  return `${n.ep ? `第 ${n.ep} 集` : '下一集'}预计 ${d.getMonth() + 1} 月 ${d.getDate()} 日 周${wd}更新`;
+});
+const failedReason = (c: PlayCandidate) => failures.value.find((f) => f.name === candName(c))?.reason;
+function lineNote(c: PlayCandidate, i: number) {
+  const parts = [c.sourceName !== c.label ? c.sourceName : '', HEALTH_TEXT[c.health]];
+  if (i === candIdx.value && proxied.value) parts.push('去广告代理');
+  const why = failedReason(c);
+  if (why) return `这一集打不开：${why}`;
+  if (c.demoted) return '最近 10 分钟播放失败较多，已排到后面';
+  return parts.filter(Boolean).join(' · ');
+}
 /** 测速最快的线路 */
 const fastest = computed(() => {
   let best: { lineId: number; bps: number } | null = null;
@@ -279,6 +322,7 @@ function start(i: number, startAt: number) {
   teardown();
   candIdx.value = i;
   pendingStart = startAt;
+  resumeFrom.value = startAt;
   state.value = 'loading';
   adInfo.value = null;
   mediaRecovered = false;
@@ -355,6 +399,18 @@ async function load() {
   const seq = ++loadSeq;
   teardown();
   cancelSpeed();
+  cancelCountdown();
+  pos.value = 0;
+  dur.value = 0;
+  descOpen.value = false;
+  if (detail.value?.video.id !== videoId.value) {
+    similar.value = [];
+    const id = videoId.value;
+    void api
+      .similar(id)
+      .then((r) => id === videoId.value && (similar.value = r))
+      .catch(() => undefined);
+  }
   speed.value = {};
   error.value = '';
   failures.value = [];
@@ -408,9 +464,16 @@ async function load() {
 
 function pick(i: number) {
   save();
+  cancelCountdown();
   failures.value = [];
   switchedNotice.value = '';
   start(i, videoEl.value?.currentTime ?? 0);
+}
+
+/** 全部线路都失败时：关掉去广告，用原始地址从头再试 */
+function retryWithoutAds() {
+  prefs.adFilter = false;
+  retry();
 }
 
 function retry() {
@@ -434,15 +497,45 @@ function goNext() {
   if (i?.next) void router.replace({ query: { ep: i.next.key, line: current.value?.lineId } });
 }
 
+function cancelCountdown() {
+  clearInterval(countdownTimer);
+  countdownTimer = undefined;
+  countdown.value = null;
+}
+
+/** 自动下一集前倒数几秒，给用户留出“取消 / 看完片尾”的机会 */
+function startCountdown(fromOutro: boolean) {
+  if (countdown.value !== null || !info.value?.next) return;
+  countdownFromOutro.value = fromOutro;
+  countdown.value = NEXT_COUNTDOWN_SEC;
+  countdownTimer = setInterval(() => {
+    if (countdown.value === null) return;
+    countdown.value -= 1;
+    if (countdown.value <= 0) {
+      cancelCountdown();
+      goNext();
+    }
+  }, 1000);
+}
+
+function playNextNow() {
+  cancelCountdown();
+  goNext();
+}
+
 function onEnded() {
-  // 看完了：进度记为片长；开了自动连播就进入下一集
-  if (prefs.autoNext) goNext();
-  else save();
+  // 看完了：进度记为片长；开了自动连播就倒数后进入下一集
+  save();
+  if (prefs.autoNext && info.value?.next) startCountdown(false);
 }
 
 /** 跳过片头 / 片尾：每集只自动跳一次，用户手动拖回去不会再被跳走 */
 function onTimeUpdate() {
   const v = videoEl.value;
+  if (v) {
+    pos.value = v.currentTime;
+    dur.value = Number.isFinite(v.duration) ? v.duration : 0;
+  }
   if (!v || state.value !== 'ready' || !prefs.skip) return;
   const { introSec, outroSec } = skip.value;
   if (!introDone && introSec && v.currentTime < introSec - 1) {
@@ -455,8 +548,7 @@ function onTimeUpdate() {
   if (!outroDone && outroSec && Number.isFinite(v.duration) && v.duration > outroSec + 30 && v.currentTime >= v.duration - outroSec) {
     outroDone = true;
     if (prefs.autoNext && info.value?.next) {
-      showToast('已跳过片尾，进入下一集');
-      goNext();
+      startCountdown(true);
     } else {
       showToast('片尾开始了');
     }
@@ -491,6 +583,40 @@ function markOutro() {
   if (v && Number.isFinite(v.duration)) void savePrefs({ outroSec: Math.max(1, Math.floor(v.duration - v.currentTime)) });
 }
 
+async function toggleFollow() {
+  const d = detail.value;
+  if (!d || followBusy.value) return;
+  followBusy.value = true;
+  try {
+    if (d.follow) {
+      await api.unfollow(d.video.id);
+      d.follow = null;
+      showToast('已取消追剧');
+    } else {
+      await api.follow(d.video.id);
+      d.follow = { notify: true };
+      showToast('已追剧，出了新集会提醒你');
+    }
+  } catch (e) {
+    showToast((e as Error).message);
+  } finally {
+    followBusy.value = false;
+  }
+}
+
+async function toggleFavorite() {
+  const d = detail.value;
+  if (!d || followBusy.value) return;
+  followBusy.value = true;
+  try {
+    d.favorite = (d.favorite ? await api.unfavorite(d.video.id) : await api.favorite(d.video.id)).favorite;
+  } catch (e) {
+    showToast((e as Error).message);
+  } finally {
+    followBusy.value = false;
+  }
+}
+
 watch(
   () => [route.params.id, route.query.ep, route.query.line],
   (_n, old) => {
@@ -517,178 +643,290 @@ onBeforeUnmount(() => {
   window.removeEventListener('pagehide', saveOnUnload);
   teardown();
   cancelSpeed();
+  cancelCountdown();
   document.title = 'VodHub';
 });
 </script>
 
 <template>
   <div class="play-page">
-    <div class="container">
-      <p v-if="error" class="error-box top">{{ error }}</p>
-      <div class="layout">
-        <div class="stage">
-          <div class="player">
-            <!-- 连接时先不要原生控件：Chrome 的控件自带一个加载圈，会和下面的叠在一起 -->
-            <video ref="videoEl" :controls="state !== 'loading'" playsinline preload="auto" @pause="save" @ended="onEnded" @timeupdate="onTimeUpdate" />
-            <div v-if="state === 'loading'" class="overlay loading" aria-live="polite">
-              <svg class="spinner" viewBox="0 0 50 50" aria-hidden="true">
-                <circle class="track" cx="25" cy="25" r="20" />
-                <circle class="arc" cx="25" cy="25" r="20" />
-              </svg>
-              <template v-if="current">
-                <span class="ltext">正在连接 <strong>{{ candName(current) }}</strong></span>
-                <span class="lsub">
-                  <template v-if="proxied">去广告代理</template>
-                  <template v-if="proxied && info && info.candidates.length > 1"> · </template>
-                  <template v-if="info && info.candidates.length > 1">线路 {{ candIdx + 1 }} / {{ info.candidates.length }}</template>
-                </span>
-              </template>
-              <span v-else class="ltext">正在加载…</span>
+    <section class="theater">
+      <div class="container">
+        <p v-if="error" class="error-box top">{{ error }}</p>
+        <div class="layout">
+          <div class="stage">
+            <div class="player">
+              <!-- 连接时先不要原生控件：Chrome 的控件自带一个加载圈，会和下面的叠在一起 -->
+              <video ref="videoEl" :controls="state !== 'loading'" playsinline preload="auto" @pause="save" @ended="onEnded" @timeupdate="onTimeUpdate" />
+              <div v-if="state === 'loading'" class="overlay loading" aria-live="polite">
+                <svg class="spinner" viewBox="0 0 50 50" aria-hidden="true">
+                  <circle class="track" cx="25" cy="25" r="20" />
+                  <circle class="arc" cx="25" cy="25" r="20" />
+                </svg>
+                <template v-if="current">
+                  <span class="ltext">正在连接 <strong>{{ candName(current) }}</strong></span>
+                  <span class="pills">
+                    <span v-if="info && info.candidates.length > 1">线路 {{ candIdx + 1 }} / {{ info.candidates.length }}</span>
+                    <span v-if="proxied">去广告代理</span>
+                    <span v-if="resumeFrom > 1">将从 {{ fmt(resumeFrom) }} 续播</span>
+                  </span>
+                  <span v-if="info && info.candidates.length > 1" class="lsub">连不上会自动换下一条线路</span>
+                </template>
+                <span v-else class="ltext">正在加载…</span>
+              </div>
+              <div v-else-if="state === 'failed'" class="overlay failed" role="alert">
+                <div class="fail-box">
+                  <strong>{{ failures.length ? `${failures.length} 条线路都没能播放` : '这一集没有可用的播放地址' }}</strong>
+                  <ul v-if="failures.length" class="fails">
+                    <li v-for="f in failures" :key="f.name"><span>{{ f.name }}</span><span>{{ f.reason }}</span></li>
+                  </ul>
+                  <div v-if="info?.candidates.length" class="fail-actions">
+                    <button type="button" class="btn primary pill" @click="retry">全部重试</button>
+                    <button v-if="canDropAdFilter" type="button" class="btn pill glass" @click="retryWithoutAds">关掉去广告再试</button>
+                    <button type="button" class="link-btn" @click="sideTab = 'lines'">看线路详情</button>
+                  </div>
+                </div>
+              </div>
+              <div v-if="countdown !== null && info?.next" class="next-card" role="status">
+                <div class="next-row">
+                  <span class="next-thumb mono" aria-hidden="true">{{ info.next.label.replace(/\D/g, '').slice(-3) || '›' }}</span>
+                  <span class="next-text">
+                    <span class="next-sub">下一集 · <b>{{ countdown }}</b> 秒后播放</span>
+                    <strong>{{ info.next.label }}</strong>
+                  </span>
+                </div>
+                <span class="next-bar" aria-hidden="true"><i :style="{ width: `${((NEXT_COUNTDOWN_SEC - countdown) / NEXT_COUNTDOWN_SEC) * 100}%` }" /></span>
+                <div class="next-actions">
+                  <button type="button" class="btn primary pill" @click="playNextNow">立即播放</button>
+                  <button type="button" class="btn pill glass" @click="cancelCountdown">{{ countdownFromOutro ? '看完片尾' : '取消' }}</button>
+                </div>
+              </div>
+              <p v-if="toast" class="toast" role="status">{{ toast }}</p>
             </div>
-            <div v-else-if="state === 'failed'" class="overlay failed" role="alert">
-              <strong>所有线路都无法播放</strong>
-              <ul v-if="failures.length" class="fails">
-                <li v-for="f in failures" :key="f.name">{{ f.name }}：{{ f.reason }}</li>
-              </ul>
-              <span v-else class="faint">这一集没有可用的播放地址</span>
-              <button v-if="info?.candidates.length" type="button" class="btn" @click="retry">重试</button>
-            </div>
-            <p v-if="toast" class="toast" role="status">{{ toast }}</p>
-          </div>
 
-          <p v-if="switchedNotice" class="notice" role="status">
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h13l-3-3M20 17H7l3 3" /></svg>
-            {{ switchedNotice }}
-          </p>
+            <p v-if="switchedNotice" class="notice" role="status">
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h13l-3-3M20 17H7l3 3" /></svg>
+              {{ switchedNotice }}
+            </p>
 
-          <div v-if="info" class="bar">
-            <div class="ttl">
-              <RouterLink :to="`/v/${info.video.id}`" class="title-serif name">{{ info.video.title }}</RouterLink>
-              <span class="muted">{{ info.episode.label }}</span>
-              <span v-if="proxied && adInfo && adInfo.removed > 0" class="ad-badge" title="由服务端在 m3u8 里识别并移除的插播分片">
-                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><path d="M9 12l2 2 4-4" /></svg>
-                已去除 {{ adInfo.removed }} 段广告 · {{ Math.round(adInfo.seconds) }} 秒
-              </span>
-              <span v-else-if="proxied && adInfo?.skipped" class="ad-badge dim" title="疑似广告占比过高，为避免误删正片，这一集没有过滤">广告过多，未过滤</span>
+            <div v-if="info" class="head">
+              <div class="head-main">
+                <h1 class="ttl">
+                  <RouterLink :to="`/v/${info.video.id}`" class="title-serif name">{{ info.video.title }}</RouterLink>
+                  <span class="ep-label">{{ info.episode.label }}</span>
+                </h1>
+                <div class="meta-row">
+                  <span v-if="meta">{{ meta }}</span>
+                  <span v-if="detail?.video.rating" class="rating">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" /></svg>
+                    <span class="sr-only">评分</span>{{ detail.video.rating.toFixed(1) }}
+                  </span>
+                  <span v-if="proxied && adInfo && adInfo.removed > 0" class="ad-badge" title="由服务端在 m3u8 里识别并移除的插播分片">
+                    <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><path d="M9 12l2 2 4-4" /></svg>
+                    这一集去掉了 {{ adInfo.removed }} 段广告，共 {{ Math.round(adInfo.seconds) }} 秒
+                  </span>
+                  <span v-else-if="proxied && adInfo?.skipped" class="ad-badge dim" title="疑似广告占比过高，为避免误删正片，这一集没有过滤">广告过多，这一集没有过滤</span>
+                </div>
+              </div>
+              <div class="nav-eps">
+                <RouterLink v-if="info.prev" class="btn pill" :to="{ query: { ep: info.prev.key, line: current?.lineId } }">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+                  <span class="sr-only">上一集</span>{{ info.prev.label }}
+                </RouterLink>
+                <RouterLink v-if="info.next" class="btn primary pill" :to="{ query: { ep: info.next.key, line: current?.lineId } }">
+                  下一集<span class="hide-sm">&nbsp;{{ info.next.label }}</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>
+                </RouterLink>
+              </div>
             </div>
-            <div class="row nav-eps">
-              <RouterLink v-if="info.prev" class="btn small" :to="{ query: { ep: info.prev.key, line: current?.lineId } }">上一集</RouterLink>
-              <RouterLink v-if="info.next" class="btn small" :to="{ query: { ep: info.next.key, line: current?.lineId } }">下一集</RouterLink>
-            </div>
-          </div>
 
-          <div v-if="info && info.candidates.length > 1" class="cands">
-            <span class="faint label">线路</span>
-            <button
-              v-for="(c, i) in info.candidates"
-              :key="c.lineId"
-              type="button"
-              class="chip"
-              :class="{ on: i === candIdx, dead: failures.some((f) => f.name === candName(c)), weak: c.demoted }"
-              :title="candTitle(c)"
-              @click="pick(i)"
-            >
-              <span class="hdot" :class="c.health" aria-hidden="true"></span>
-              {{ candName(c) }}
-              <span class="sr-only">（{{ candTitle(c) }}）</span>
-              <span v-if="c.demoted" class="weak-tag" aria-hidden="true">不稳定</span>
-              <span v-if="speed[c.lineId]" class="spd mono" :class="{ bad: speed[c.lineId] !== 'pending' && !(speed[c.lineId] as SpeedResult).ok }">
-                {{ speedLabel(speed[c.lineId]!) }}
-              </span>
-              <span v-if="fastest === c.lineId && !speedBusy" class="fast-tag">最快</span>
-              <span v-else-if="preferred === c.lineId" class="pref-tag" :title="syncSpeedsOn ? '测速记录（包括同步过来的）显示这条线路明显更快，所以先用它' : '这台设备上测得这条线路明显更快，所以先用它'">{{ syncSpeedsOn ? '测得较快' : '本机较快' }}</span>
-            </button>
-            <button
-              type="button"
-              class="btn ghost small speed-btn"
-              :title="'依次下载每条线路的一小段视频，比较速度（会占用一些流量）'"
-              @click="speedBusy ? cancelSpeed() : speedTest()"
-            >
-              {{ speedBusy ? '停止测速' : '测速' }}
-            </button>
-            <span class="sr-only" role="status">{{ speedBusy ? '正在测速' : fastest !== null ? '测速完成' : '' }}</span>
-          </div>
-
-          <section v-if="info" class="tools card" aria-label="播放设置">
-            <div class="toggles">
-              <label class="switch">
-                <input type="checkbox" :checked="prefs.adFilter" @change="toggleAdFilter" />
-                <span>去广告</span>
-              </label>
-              <label class="switch">
-                <input v-model="prefs.skip" type="checkbox" />
-                <span>跳过片头片尾</span>
-              </label>
-              <label class="switch">
-                <input v-model="prefs.autoNext" type="checkbox" />
-                <span>自动播放下一集</span>
-              </label>
-              <label class="switch" title="根据这台设备的测速和播放速度，先用明显更快的线路；记录 14 天后过期">
-                <input v-model="prefs.preferFast" type="checkbox" />
-                <span>优先用测得较快的线路</span>
-              </label>
-              <label
-                class="switch"
-                title="打开后，这台设备的测速记录会和同一账号下也打开了同步的设备合并（存在服务器上，只有线路的源和速度，不含播放地址）；家里和外面网络不同时可以只在常用的设备上打开"
-              >
-                <input type="checkbox" :checked="syncSpeedsOn" @change="toggleSpeedSync" />
-                <span>在我的设备间同步测速记录</span>
-              </label>
-              <button type="button" class="btn ghost small" @click="forgetSpeeds">{{ syncSpeedsOn ? '清除测速记录' : '清除本机测速记录' }}</button>
-            </div>
-            <div class="skip-row">
-              <span class="faint">本剧片头</span>
-              <strong class="mono">{{ skip.introSec ? fmt(skip.introSec) : '未设置' }}</strong>
-              <span class="faint">片尾</span>
-              <strong class="mono">{{ skip.outroSec ? `最后 ${fmt(skip.outroSec)}` : '未设置' }}</strong>
-              <span class="spacer" />
-              <button type="button" class="btn small" :disabled="skipBusy || state !== 'ready'" @click="markIntro">片头到此结束</button>
-              <button type="button" class="btn small" :disabled="skipBusy || state !== 'ready'" @click="markOutro">片尾从此开始</button>
-              <button
-                v-if="skip.introSec || skip.outroSec"
-                type="button"
-                class="btn small ghost"
-                :disabled="skipBusy"
-                @click="savePrefs({ introSec: null, outroSec: null })"
-              >
-                清除
+            <div v-if="detail" class="actions">
+              <button type="button" class="btn pill outline" :class="{ on: !!detail.follow }" :aria-pressed="!!detail.follow" :disabled="followBusy" @click="toggleFollow">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" /></svg>
+                {{ detail.follow ? '在追 · 新集会提醒' : '追剧' }}
               </button>
+              <button type="button" class="btn pill outline" :class="{ on: detail.favorite }" :aria-pressed="detail.favorite" :disabled="followBusy" @click="toggleFavorite">
+                <svg width="16" height="16" viewBox="0 0 24 24" :fill="detail.favorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" /></svg>
+                {{ detail.favorite ? '已收藏' : '收藏' }}
+              </button>
+              <RouterLink :to="`/v/${detail.video.id}`" class="btn pill outline">影片详情</RouterLink>
             </div>
-          </section>
-        </div>
+          </div>
 
-        <aside v-if="episodeLine && info" class="side card">
-          <EpisodeGrid
-            :key="episodeLine.id"
-            class="side-eps"
-            variant="side"
-            :episodes="episodeLine.episodes"
-            :current="info.episode.key"
-            :to="(ep) => ({ query: { ep: ep.key, line: episodeLine!.id } })"
-          >
-            <template #head>
-              <strong>选集</strong>
-              <span class="faint side-sub">{{ episodeLine.label }} · {{ episodeLine.episodes.length }} 集</span>
-            </template>
-          </EpisodeGrid>
-        </aside>
+          <aside v-if="info" class="side" aria-label="选集与线路">
+            <div class="side-in">
+              <div class="tabs" role="group" aria-label="切换">
+                <button type="button" :aria-pressed="sideTab === 'eps'" @click="sideTab = 'eps'">
+                  选集<span v-if="episodeLine" class="mono">{{ episodeLine.episodes.length }}</span>
+                </button>
+                <button type="button" :aria-pressed="sideTab === 'lines'" @click="sideTab = 'lines'">
+                  线路<span class="mono">{{ info.candidates.length }}</span>
+                </button>
+              </div>
+
+              <div v-show="sideTab === 'eps'" class="pane">
+                <EpisodeGrid
+                  v-if="episodeLine"
+                  :key="episodeLine.id"
+                  class="side-eps"
+                  variant="side"
+                  :episodes="episodeLine.episodes"
+                  :current="info.episode.key"
+                  :watched="curEpIdx > 0 ? curEpIdx : undefined"
+                  :progress="posPct"
+                  :to="(ep) => ({ query: { ep: ep.key, line: episodeLine!.id } })"
+                >
+                  <template #head>
+                    <span class="side-sub faint">{{ episodeLine.label }} · {{ episodeLine.episodes.length }} 集</span>
+                  </template>
+                </EpisodeGrid>
+                <div v-if="nextAirText || detail" class="side-foot">
+                  <span class="foot-text">{{ nextAirText || (detail?.video.isFinished ? '已完结' : '更新时间未知') }}</span>
+                  <button v-if="detail" type="button" class="btn pill small" :class="detail.follow ? 'glass' : 'primary'" :aria-pressed="!!detail.follow" :disabled="followBusy" @click="toggleFollow">
+                    {{ detail.follow ? '在追' : '追剧' }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-show="sideTab === 'lines'" class="pane lines-pane">
+                <ul class="lines">
+                  <li v-for="(c, i) in info.candidates" :key="c.lineId">
+                    <button type="button" :class="{ on: i === candIdx, dead: !!failedReason(c) }" :aria-pressed="i === candIdx" :title="candTitle(c)" @click="pick(i)">
+                      <span class="hdot" :class="c.health" aria-hidden="true"></span>
+                      <span class="l-text">
+                        <span class="l-name">{{ candName(c) }}</span>
+                        <span class="l-note">{{ lineNote(c, i) }}</span>
+                      </span>
+                      <span v-if="fastest === c.lineId && !speedBusy" class="tag fast">最快</span>
+                      <span
+                        v-else-if="preferred === c.lineId"
+                        class="tag pref"
+                        :title="syncSpeedsOn ? '测速记录（包括同步过来的）显示这条线路明显更快，所以先用它' : '这台设备上测得这条线路明显更快，所以先用它'"
+                        >{{ syncSpeedsOn ? '测得较快' : '本机较快' }}</span
+                      >
+                      <span v-else-if="c.demoted" class="tag weak">不稳定</span>
+                      <span v-if="speed[c.lineId]" class="spd mono" :class="{ bad: speed[c.lineId] !== 'pending' && !(speed[c.lineId] as SpeedResult).ok }">
+                        {{ speedLabel(speed[c.lineId]!) }}
+                      </span>
+                    </button>
+                  </li>
+                </ul>
+                <button type="button" class="speed-btn" @click="speedBusy ? cancelSpeed() : speedTest()">
+                  {{ speedBusy ? '停止测速' : '给每条线路测速' }}
+                </button>
+                <p class="hint faint">依次下载每条线路的一小段视频比较速度，会用掉一些流量。</p>
+                <span class="sr-only" role="status">{{ speedBusy ? '正在测速' : fastest !== null ? '测速完成' : '' }}</span>
+                <div class="lines-foot">
+                  <label class="check" title="根据这台设备的测速和播放速度，先用明显更快的线路；记录 14 天后过期">
+                    <input v-model="prefs.preferFast" type="checkbox" />
+                    <span>优先用测得较快的线路</span>
+                  </label>
+                  <label
+                    class="check"
+                    title="打开后，这台设备的测速记录会和同一账号下也打开了同步的设备合并（存在服务器上，只有线路的源和速度，不含播放地址）；家里和外面网络不同时可以只在常用的设备上打开"
+                  >
+                    <input type="checkbox" :checked="syncSpeedsOn" @change="toggleSpeedSync" />
+                    <span>在我的设备间同步测速记录</span>
+                  </label>
+                  <button type="button" class="link-btn" @click="forgetSpeeds">{{ syncSpeedsOn ? '清除测速记录' : '清除本机测速记录' }}</button>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
       </div>
+    </section>
+
+    <div v-if="info" class="container below">
+      <div class="below-main">
+        <section class="card panel" aria-labelledby="h-skip">
+          <div class="panel-head">
+            <h2 id="h-skip">片头片尾</h2>
+            <span class="faint small">本剧所有集通用，跳过时会提示</span>
+          </div>
+          <div class="timeline" aria-hidden="true">
+            <i v-if="skip.introSec && dur" class="seg" :style="{ left: 0, width: `${Math.min(100, (skip.introSec / dur) * 100)}%` }" />
+            <i v-if="skip.outroSec && dur" class="seg" :style="{ right: 0, width: `${Math.min(100, (skip.outroSec / dur) * 100)}%` }" />
+            <template v-if="dur">
+              <i class="head-line" :style="{ left: `${posPct * 100}%` }" />
+              <span class="head-time mono" :class="{ flip: posPct > 0.85 }" :style="{ left: `${posPct * 100}%` }">{{ fmt(pos) }}</span>
+            </template>
+          </div>
+          <div class="skip-row">
+            <span class="faint">片头 <strong class="mono">{{ skip.introSec ? `0:00 – ${fmt(skip.introSec)}` : '未设置' }}</strong></span>
+            <span class="faint">片尾 <strong class="mono">{{ skip.outroSec ? `最后 ${fmt(skip.outroSec)}` : '未设置' }}</strong></span>
+            <span class="spacer" />
+            <button type="button" class="btn" :disabled="skipBusy || state !== 'ready'" @click="markIntro">片头到 {{ fmt(pos) }} 结束</button>
+            <button type="button" class="btn" :disabled="skipBusy || state !== 'ready'" @click="markOutro">片尾从 {{ fmt(pos) }} 开始</button>
+            <button v-if="skip.introSec || skip.outroSec" type="button" class="btn ghost" :disabled="skipBusy" @click="savePrefs({ introSec: null, outroSec: null })">清除</button>
+          </div>
+        </section>
+
+        <section class="card panel opts" aria-label="播放设置">
+          <label class="opt">
+            <span class="opt-text"><span>去广告</span><span class="faint small">在服务端去掉 m3u8 里插播的广告分片</span></span>
+            <input type="checkbox" role="switch" class="switch" :checked="prefs.adFilter" @change="toggleAdFilter" />
+          </label>
+          <label class="opt">
+            <span class="opt-text"><span>跳过片头片尾</span><span class="faint small">按上面设置的时间点自动跳过</span></span>
+            <input v-model="prefs.skip" type="checkbox" role="switch" class="switch" />
+          </label>
+          <label class="opt">
+            <span class="opt-text"><span>自动播放下一集</span><span class="faint small">放完后倒数 {{ NEXT_COUNTDOWN_SEC }} 秒接着放</span></span>
+            <input v-model="prefs.autoNext" type="checkbox" role="switch" class="switch" />
+          </label>
+        </section>
+
+        <section v-if="detail && (detail.video.description || detail.video.director || detail.video.actors)" class="about" aria-labelledby="h-about">
+          <h2 id="h-about">简介</h2>
+          <p v-if="detail.video.description" class="desc" :class="{ open: descOpen }">{{ detail.video.description }}</p>
+          <button v-if="detail.video.description && detail.video.description.length > 120" type="button" class="link-btn" :aria-expanded="descOpen" @click="descOpen = !descOpen">
+            {{ descOpen ? '收起' : '展开' }}
+          </button>
+          <dl v-if="detail.video.director || detail.video.actors" class="credits">
+            <template v-if="detail.video.director"><dt>导演</dt><dd>{{ detail.video.director }}</dd></template>
+            <template v-if="detail.video.actors"><dt>主演</dt><dd>{{ detail.video.actors }}</dd></template>
+          </dl>
+        </section>
+      </div>
+
+      <aside v-if="similar.length" class="similar" aria-labelledby="h-similar">
+        <h2 id="h-similar">相似影片</h2>
+        <ul>
+          <li v-for="s in similar.slice(0, 8)" :key="s.id">
+            <RouterLink :to="`/v/${s.id}`" class="sim">
+              <span class="sim-cover" aria-hidden="true">
+                <img v-if="s.poster" :src="s.poster" alt="" loading="lazy" referrerpolicy="no-referrer" />
+                <span v-else class="title-serif">{{ s.title.slice(0, 1) }}</span>
+              </span>
+              <span class="sim-text">
+                <span class="sim-title">{{ s.title }}</span>
+                <span class="faint small">{{ [s.year, s.area].filter(Boolean).join(' · ') }}</span>
+                <span class="sim-status small">{{ !s.isFinished && s.latestEp && s.latestEp > 1 ? `更新至 ${s.latestEp} 集` : s.isFinished && s.totalEps && s.totalEps > 1 ? `全 ${s.totalEps} 集` : (s.remarks ?? '') }}</span>
+              </span>
+            </RouterLink>
+          </li>
+        </ul>
+      </aside>
     </div>
   </div>
 </template>
 
 <style scoped>
-.play-page { padding: 20px 0 56px; }
-.top { margin-bottom: 12px; }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
-.player { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; }
+.play-page { padding-bottom: 64px; }
+.top { margin: 0 0 12px; }
+
+/* ---------------------------------------------------------------- 剧场区：播放器 + 选集 / 线路 */
+.theater { background: #080707; border-bottom: 1px solid #1a1816; padding: 20px 0 24px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: stretch; }
+.stage { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.player { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; }
 .player video { width: 100%; height: 100%; display: block; background: #000; }
-.overlay { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; background: rgb(0 0 0 / 0.65); text-align: center; padding: 20px; }
-.overlay.failed { background: rgb(14 13 12 / 0.92); }
-.fails { margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--bad); }
-.overlay.loading { gap: 6px; background: radial-gradient(circle at center, rgb(14 13 12 / 0.7), rgb(0 0 0 / 0.85)); }
+.overlay { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; padding: 20px; }
+.overlay.loading { gap: 10px; background: radial-gradient(circle at center, rgb(14 13 12 / 0.7), rgb(0 0 0 / 0.85)); }
+.overlay.failed { background: rgb(8 7 7 / 0.9); text-align: left; justify-items: stretch; }
 /* 加载圈：弧长一伸一缩地转，和 Material 的进度圈一个思路 */
-.spinner { width: 40px; height: 40px; margin-bottom: 8px; animation: spin 1.6s linear infinite; }
+.spinner { width: 44px; height: 44px; margin-bottom: 4px; animation: spin 1.6s linear infinite; }
 .spinner circle { fill: none; stroke-width: 3.5; }
 .spinner .track { stroke: rgb(255 255 255 / 0.1); }
 .spinner .arc { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 1 150; stroke-dashoffset: 0; animation: dash 1.4s ease-in-out infinite; }
@@ -702,47 +940,173 @@ onBeforeUnmount(() => {
   .spinner { animation-duration: 3s; }
   .spinner .arc { animation: none; stroke-dasharray: 60 150; }
 }
-.ltext { font-size: 15px; color: var(--text); }
-.ltext strong { font-weight: 600; }
-.lsub { min-height: 1.4em; font-size: 12px; color: var(--text-3); }
-.toast { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 14px; border-radius: 999px; background: rgb(14 13 12 / 0.85); color: var(--text); font-size: 13px; pointer-events: none; }
-.notice { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; background: #2a2414; color: var(--warn); font-size: 13px; }
-.bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
-.ttl { display: flex; align-items: baseline; gap: 12px; min-width: 0; flex-wrap: wrap; }
-.name { font-size: 22px; }
-.ad-badge { display: inline-flex; align-items: center; gap: 5px; align-self: center; padding: 3px 10px; border-radius: 999px; background: rgb(124 156 255 / 0.14); color: var(--ad); font-size: 12px; }
+.ltext { font-size: 17px; color: var(--text); }
+.ltext strong { font-weight: 700; }
+.pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.pills span { padding: 2px 10px; border-radius: 999px; background: rgb(255 255 255 / 0.08); color: var(--text-2); font-size: 13px; }
+.lsub { font-size: 13px; color: var(--text-3); }
+.fail-box { width: min(440px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.fail-box > strong { font-size: 20px; }
+.fails { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.fails li { display: flex; gap: 12px; padding: 8px 12px; border-radius: 8px; background: rgb(255 255 255 / 0.05); }
+.fails li span:first-child { flex: 0 0 auto; min-width: 96px; }
+.fails li span:last-child { color: #e8a397; }
+.fail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.toast { position: absolute; top: 16px; left: 20px; margin: 0; padding: 7px 14px; border-radius: 999px; background: rgb(14 13 12 / 0.82); color: var(--text); font-size: 13px; pointer-events: none; }
+
+.next-card {
+  position: absolute; right: 20px; bottom: 72px; width: min(320px, calc(100% - 40px)); box-sizing: border-box; padding: 14px;
+  border-radius: 14px; background: rgb(20 18 16 / 0.95); box-shadow: 0 12px 40px rgb(0 0 0 / 0.5); display: flex; flex-direction: column; gap: 12px;
+}
+.next-row { display: flex; align-items: center; gap: 12px; }
+.next-thumb {
+  flex: 0 0 88px; height: 50px; border-radius: 8px; background: linear-gradient(150deg, #4a3a2e, #1c1410);
+  display: grid; place-items: center; font-weight: 600; color: rgb(255 255 255 / 0.65);
+}
+.next-text { display: flex; flex-direction: column; min-width: 0; }
+.next-sub { font-size: 13px; color: var(--text-2); }
+.next-sub b { color: var(--accent); }
+.next-bar { height: 3px; border-radius: 999px; background: rgb(255 255 255 / 0.12); overflow: hidden; }
+.next-bar i { display: block; height: 100%; background: var(--accent); transition: width 1s linear; }
+.next-actions { display: flex; gap: 8px; }
+.next-actions .btn { flex: 1; }
+
+.notice { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: 8px; background: #2a2414; color: var(--warn); font-size: 13px; }
+
+.btn.pill { border-radius: 999px; min-height: 44px; padding: 0 18px; }
+.btn.pill.small { min-height: 34px; padding: 0 14px; font-size: 13px; }
+.btn.glass { background: rgb(255 255 255 / 0.1); border-color: transparent; color: var(--text); }
+.btn.glass:hover { background: rgb(255 255 255 / 0.16); }
+.btn.outline { background: transparent; min-height: 40px; font-size: 14px; }
+.btn.outline.on { color: var(--accent); border-color: rgb(243 167 60 / 0.5); }
+.link-btn { min-height: 32px; padding: 0; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
+.link-btn:hover { color: var(--text); }
+
+.head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
+.head-main { flex: 1 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ttl { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-weight: 400; }
+.name { font-size: 28px; line-height: 1.25; font-weight: 900; color: var(--text); }
+.name:hover { color: var(--accent); }
+.ep-label { font-size: 17px; color: #d9d2c8; }
+.meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 14px; color: var(--text-2); }
+.rating { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); }
+.ad-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: rgb(124 156 255 / 0.12); color: #a9bcff; font-size: 13px; }
 .ad-badge.dim { background: var(--surface-2); color: var(--text-2); }
-.cands { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 10px; }
-.cands .label { font-size: 13px; margin-right: 6px; }
-.chip.dead { color: var(--bad); text-decoration: line-through; }
-.chip { gap: 6px; }
-.hdot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--text-3); }
+.nav-eps { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.side { position: relative; min-height: 420px; border-radius: 12px; background: #141210; border: 1px solid #221f1c; }
+.side-in { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 6px; border-bottom: 1px solid #221f1c; }
+.tabs button {
+  min-height: 40px; border-radius: 8px; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 15px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-pressed='true'] { background: #2a2520; color: var(--text); font-weight: 700; }
+.tabs .mono { font-size: 12px; color: var(--text-3); font-weight: 400; }
+.pane { flex: 1; min-height: 0; padding: 12px 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+.side-eps { flex: 1; min-height: 0; }
+.side-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.side-foot { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: #1a1714; }
+.foot-text { flex: 1; min-width: 0; font-size: 13px; color: #d9d2c8; }
+
+.lines-pane { overflow-y: auto; }
+.lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.lines button {
+  width: 100%; min-height: 56px; padding: 8px 10px; border-radius: 10px; border: 1px solid transparent; background: transparent;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 10px;
+}
+.lines button:hover { background: #1b1815; }
+.lines button.on { background: #221e1a; border-color: #3a332c; }
+.lines button.dead .l-name { color: var(--text-3); text-decoration: line-through; }
+.hdot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--text-3); }
 .hdot.healthy { background: var(--ok); }
 .hdot.degraded { background: var(--warn); }
 .hdot.down { background: var(--bad); }
-.weak-tag { font-size: 11px; color: var(--warn); }
-.spd { font-size: 11px; color: var(--text-2); }
-.spd.bad { color: var(--bad); }
-.fast-tag { padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 600; }
-.speed-btn { margin-left: 4px; }
-.pref-tag { padding: 1px 6px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); font-size: 11px; }
-.tools { margin-top: 14px; padding: 12px 14px; display: grid; gap: 10px; }
-.toggles { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-.switch { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; cursor: pointer; }
-.switch input { width: 16px; height: 16px; accent-color: var(--accent); }
-.skip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
+.l-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.l-name { font-weight: 700; }
+.l-note { font-size: 12px; color: var(--text-3); }
+.dead .l-note { color: #e8a397; }
+.tag { flex: none; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; }
+.tag.fast { background: rgb(79 192 141 / 0.16); color: #7fd9ae; }
+.tag.pref { border: 1px solid var(--accent); color: var(--accent); font-weight: 400; }
+.tag.weak { background: rgb(243 211 92 / 0.14); color: var(--warn); }
+.spd { flex: none; font-size: 12px; color: var(--text-2); text-align: right; }
+.spd.bad { color: #e8a397; }
+.speed-btn {
+  flex: none; min-height: 40px; border-radius: 10px; border: 1px dashed #3a332c; background: transparent; color: #d9d2c8; font: inherit; font-size: 14px; cursor: pointer;
+}
+.speed-btn:hover { border-color: var(--accent); color: var(--text); }
+.hint { margin: 0; font-size: 12px; }
+.lines-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid #221f1c; display: flex; flex-direction: column; gap: 2px; }
+.check { min-height: 40px; display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; }
+.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.lines-foot .link-btn { align-self: flex-start; }
+
+/* ---------------------------------------------------------------- 下方：片头片尾、设置、简介、相似 */
+.below { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; padding-top: 24px; }
+.below-main { flex: 999 1 600px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.panel { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; border-radius: 14px; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.panel h2, .about h2, .similar h2 { margin: 0; font-size: 17px; }
+.timeline { position: relative; height: 28px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
+.timeline .seg { position: absolute; top: 0; bottom: 0; background: rgb(243 167 60 / 0.35); }
+.timeline .head-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); }
+.timeline .head-time { position: absolute; top: 5px; margin-left: 6px; font-size: 12px; color: #d9d2c8; white-space: nowrap; }
+.timeline .head-time.flip { transform: translateX(calc(-100% - 12px)); }
+.skip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; font-size: 14px; }
+.skip-row strong { color: var(--text); font-weight: 600; margin-left: 4px; }
 .skip-row .spacer { flex: 1; }
-.side { display: flex; flex-direction: column; padding: 14px 12px 14px 14px; max-height: calc(100vh - 96px); position: sticky; top: 76px; }
-.side-eps { flex: 1; min-height: 0; }
-.side-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.opts { gap: 0; padding: 4px 20px; }
+.opt { min-height: 60px; display: flex; align-items: center; gap: 16px; cursor: pointer; }
+.opt + .opt { border-top: 1px solid #221f1c; }
+.opt-text { flex: 1; display: flex; flex-direction: column; }
+.switch {
+  appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; border-radius: 999px;
+  background: #3a332c; cursor: pointer; transition: background 0.15s;
+}
+.switch::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); transition: left 0.15s;
+}
+.switch:checked { background: var(--accent); }
+.switch:checked::after { left: 21px; }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.about { display: flex; flex-direction: column; gap: 8px; }
+.desc { margin: 0; color: #d9d2c8; max-width: 760px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.desc.open { display: block; }
+.about .link-btn { align-self: flex-start; }
+.credits { margin: 4px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 14px; }
+.credits dt { color: var(--text-3); }
+.credits dd { margin: 0; color: #d9d2c8; }
+
+.similar { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.similar ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.sim { display: flex; align-items: center; gap: 14px; padding: 6px; border-radius: 10px; color: var(--text); }
+.sim:hover { background: var(--surface); }
+.sim:hover .sim-title { color: var(--accent); }
+.sim-cover { position: relative; flex: 0 0 56px; height: 84px; border-radius: 6px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); font-size: 20px; }
+.sim-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sim-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sim-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sim-status { color: var(--text-2); }
+
 @media (max-width: 960px) {
   .layout { grid-template-columns: 1fr; }
-  .side { position: static; max-height: none; }
+  .side { min-height: 0; }
+  .side-in { position: static; }
+  .pane { padding-bottom: 14px; }
 }
 @media (max-width: 640px) {
-  .play-page { padding-top: 0; }
-  .play-page > .container { padding: 0; }
+  .theater { padding-top: 0; }
+  .theater > .container { padding: 0; }
   .player { border-radius: 0; }
-  .bar, .cands, .notice, .side, .tools { margin-left: 14px; margin-right: 14px; }
+  .stage > :not(.player), .side { margin-left: 14px; margin-right: 14px; }
+  .name { font-size: 22px; }
+  .hide-sm { display: none; }
+  .nav-eps { width: 100%; }
+  .nav-eps .btn { flex: 1; }
+  .next-card { bottom: 12px; right: 12px; }
+  .skip-row .spacer { display: none; }
 }
 </style>
