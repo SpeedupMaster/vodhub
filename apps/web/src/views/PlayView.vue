@@ -106,12 +106,21 @@ const NEXT_COUNTDOWN_SEC = 5;
 let firstFrameTimer: ReturnType<typeof setTimeout> | undefined;
 let saveTimer: ReturnType<typeof setInterval> | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let seekShowTimer: ReturnType<typeof setTimeout> | undefined;
+let seekWatchdogTimer: ReturnType<typeof setTimeout> | undefined;
+let seekSeq = 0;
+let scrubPointerId: number | null = null;
 let mediaRecovered = false;
 let loadSeq = 0;
 let introDone = false;
 /** 本次加载要从哪里开始；线路加载失败时 video 还没有进度，靠它接着原来的位置 */
 let pendingStart = 0;
 let outroDone = false;
+/** 正在定位的目标时间点（seeked 后清空）与延迟显示的加载态 */
+const seekingTo = ref<number | null>(null);
+const seekPending = ref(false);
+/** 拖动时间轴时的即时预览位置（松开后再真正 seek，避免频繁打断分片下载） */
+const scrubSec = ref<number | null>(null);
 
 const videoId = computed(() => Number(route.params.id));
 const current = computed<PlayCandidate | undefined>(() => info.value?.candidates[candIdx.value]);
@@ -129,7 +138,8 @@ const episodeLine = computed(() => {
 const skip = computed(() => info.value?.skip ?? { introSec: null, outroSec: null });
 /** 当前集在选集线路里的位置；它前面的集算看过（和追剧页的算法一致） */
 const curEpIdx = computed(() => episodeLine.value?.episodes.findIndex((e) => e.key === info.value?.episode.key) ?? -1);
-const posPct = computed(() => (dur.value > 0 ? pos.value / dur.value : 0));
+const displayPos = computed(() => scrubSec.value ?? seekingTo.value ?? pos.value);
+const posPct = computed(() => (dur.value > 0 ? Math.max(0, Math.min(1, displayPos.value / dur.value)) : 0));
 /** 去广告失败时可以提供“关掉去广告再试” */
 const canDropAdFilter = computed(() => prefs.adFilter && (info.value?.candidates ?? []).some((c) => c.adFiltered));
 const meta = computed(() => {
@@ -248,8 +258,40 @@ function clearTimers() {
 /** 每次 start 绑定在 video 上的监听器；换线路时一起解绑，避免旧线路的回调在新线路上触发 */
 let listeners: AbortController | null = null;
 
+function clearSeekState() {
+  clearTimeout(seekShowTimer);
+  clearTimeout(seekWatchdogTimer);
+  seekShowTimer = undefined;
+  seekWatchdogTimer = undefined;
+  seekingTo.value = null;
+  seekPending.value = false;
+}
+
+function isTimeBuffered(v: HTMLVideoElement, sec: number) {
+  for (let i = 0; i < v.buffered.length; i++) {
+    if (v.buffered.start(i) <= sec + 0.15 && sec <= v.buffered.end(i) - 0.05) return true;
+  }
+  return false;
+}
+
+/** 暂停态或去广告断点后可能存在微小 PTS 偏移（如目标 110.0s，实际缓冲从 110.18s 起），找出紧邻目标后的已缓冲起点 */
+function findNearbyBufferedStart(v: HTMLVideoElement, sec: number): number | null {
+  let best: number | null = null;
+  for (let i = 0; i < v.buffered.length; i++) {
+    const start = v.buffered.start(i);
+    const end = v.buffered.end(i);
+    if (start > sec && start - sec <= 2.5 && end - start > 0.1) {
+      if (best === null || start < best) best = start;
+    }
+  }
+  return best !== null ? best + 0.02 : null;
+}
+
 function teardown() {
   clearTimers();
+  clearSeekState();
+  scrubSec.value = null;
+  scrubPointerId = null;
   listeners?.abort();
   listeners = null;
   hls.value?.destroy();
@@ -364,6 +406,14 @@ function start(i: number, startAt: number) {
       const st = data.frag.stats;
       const ms = st.loading.end - st.loading.start;
       if (st.loaded >= 256 * 1024 && ms > 0) saveSpeed(sampleKey, st.loaded / (ms / 1000));
+    });
+    // 暂停态 seek 到去广告断点附近时，新分片缓冲好后若目标点落在微小空洞前，主动对齐到已缓冲起点让浏览器立刻出帧
+    h.on(Events.FRAG_BUFFERED, () => {
+      if (seekingTo.value === null || !v.seeking) return;
+      if (!isTimeBuffered(v, v.currentTime)) {
+        const holeStart = findNearbyBufferedStart(v, v.currentTime);
+        if (holeStart !== null) v.currentTime = holeStart;
+      }
     });
     h.on(Events.ERROR, (_e, data) => {
       if (!data.fatal) {
@@ -538,12 +588,35 @@ function onEnded() {
   if (prefs.autoNext && info.value?.next) startCountdown(false);
 }
 
+function syncMediaTime() {
+  const v = videoEl.value;
+  if (!v) return;
+  if (Number.isFinite(v.duration) && v.duration > 0) dur.value = v.duration;
+  if (seekingTo.value === null) pos.value = v.currentTime;
+}
+
+function onSeeking() {
+  const v = videoEl.value;
+  if (!v) return;
+  if (Number.isFinite(v.duration) && v.duration > 0) dur.value = v.duration;
+  // 原生播放器拖动进度条时也同步到时间轴
+  if (seekingTo.value === null) pos.value = v.currentTime;
+}
+
+function onSeeked() {
+  const v = videoEl.value;
+  clearSeekState();
+  if (!v) return;
+  pos.value = v.currentTime;
+  if (Number.isFinite(v.duration) && v.duration > 0) dur.value = v.duration;
+}
+
 /** 跳过片头 / 片尾：每集只自动跳一次，用户手动拖回去不会再被跳走 */
 function onTimeUpdate() {
   const v = videoEl.value;
   if (v) {
-    pos.value = v.currentTime;
-    dur.value = Number.isFinite(v.duration) ? v.duration : 0;
+    if (seekingTo.value === null) pos.value = v.currentTime;
+    if (Number.isFinite(v.duration) && v.duration > 0) dur.value = v.duration;
   }
   if (!v || state.value !== 'ready' || !prefs.skip) return;
   const { introSec, outroSec } = skip.value;
@@ -665,26 +738,103 @@ function markOutro() {
 
 function seekTo(sec: number) {
   const v = videoEl.value;
-  if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return;
-  const target = Math.max(0, Math.min(sec, v.duration - 0.5));
+  const total = v && Number.isFinite(v.duration) && v.duration > 0 ? v.duration : dur.value;
+  if (!v || total <= 0) return;
+  const target = Math.max(0, Math.min(sec, Math.max(0, total - 0.5)));
   introDone = true;
   outroDone = true;
-  v.currentTime = target;
+  clearSeekState();
+  seekingTo.value = target;
   pos.value = target;
+  const seq = ++seekSeq;
+
+  // 延迟 150ms 显示定位提示：已缓冲区间瞬间出帧不闪烁，未缓冲的远程分片拉取时给出清晰反馈
+  seekShowTimer = setTimeout(() => {
+    if (seekSeq === seq && seekingTo.value !== null) seekPending.value = true;
+  }, 150);
+
+  // 兜底：若 3.5 秒后仍卡在 seeking（如 backward seek 被旧分片阻塞、或断点处有微小 PTS 空洞），主动唤醒加载或对齐到已缓冲起点
+  seekWatchdogTimer = setTimeout(() => {
+    if (seekSeq !== seq || seekingTo.value === null) return;
+    const cur = videoEl.value;
+    if (!cur || !cur.seeking) {
+      clearSeekState();
+      return;
+    }
+    const holeStart = findNearbyBufferedStart(cur, target);
+    if (holeStart !== null) {
+      cur.currentTime = holeStart;
+      return;
+    }
+    if (hls.value) {
+      hls.value.startLoad(target);
+      cur.currentTime = target;
+    }
+  }, 3500);
+
+  v.currentTime = target;
+  if (!v.seeking && isTimeBuffered(v, target)) clearSeekState();
 }
 
-function onTimelineMove(e: MouseEvent) {
-  if (!dur.value) return;
-  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-  tlHover.value = { pct, sec: Math.floor(pct * dur.value) };
+function timelineSecAt(el: HTMLElement, clientX: number) {
+  const rect = el.getBoundingClientRect();
+  const pct = rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0;
+  return { pct, sec: pct * dur.value };
 }
 
-function onTimelineClick(e: MouseEvent) {
+function onTimelineDown(e: PointerEvent) {
+  if (!dur.value || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  const el = e.currentTarget as HTMLElement;
+  el.setPointerCapture(e.pointerId);
+  scrubPointerId = e.pointerId;
+  const { pct, sec } = timelineSecAt(el, e.clientX);
+  scrubSec.value = sec;
+  tlHover.value = { pct, sec: Math.floor(sec) };
+}
+
+function onTimelineMove(e: PointerEvent) {
   if (!dur.value) return;
-  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-  seekTo(pct * dur.value);
+  const { pct, sec } = timelineSecAt(e.currentTarget as HTMLElement, e.clientX);
+  tlHover.value = { pct, sec: Math.floor(sec) };
+  if (scrubPointerId === e.pointerId) scrubSec.value = sec;
+}
+
+function onTimelineUp(e: PointerEvent) {
+  if (scrubPointerId !== e.pointerId) return;
+  const el = e.currentTarget as HTMLElement;
+  if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+  scrubPointerId = null;
+  const { sec } = timelineSecAt(el, e.clientX);
+  scrubSec.value = null;
+  seekTo(sec);
+}
+
+function onTimelineCancel(e: PointerEvent) {
+  if (scrubPointerId !== e.pointerId) return;
+  scrubPointerId = null;
+  scrubSec.value = null;
+}
+
+function onTimelineLeave() {
+  if (scrubPointerId === null) tlHover.value = null;
+}
+
+function onTimelineKey(e: KeyboardEvent) {
+  if (!dur.value) return;
+  const step = e.shiftKey ? 15 : 5;
+  if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    seekTo(displayPos.value - step);
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    seekTo(displayPos.value + step);
+  } else if (e.key === 'Home') {
+    e.preventDefault();
+    seekTo(0);
+  } else if (e.key === 'End') {
+    e.preventDefault();
+    seekTo(dur.value - 1);
+  }
 }
 
 async function toggleFollow() {
@@ -768,7 +918,20 @@ onBeforeUnmount(() => {
           <div class="stage">
             <div class="player">
               <!-- 连接时先不要原生控件：Chrome 的控件自带一个加载圈，会和下面的叠在一起 -->
-              <video ref="videoEl" :controls="state !== 'loading'" playsinline preload="auto" @pause="save" @ended="onEnded" @timeupdate="onTimeUpdate" />
+              <video
+                ref="videoEl"
+                :controls="state !== 'loading'"
+                playsinline
+                preload="auto"
+                @loadedmetadata="syncMediaTime"
+                @durationchange="syncMediaTime"
+                @loadeddata="syncMediaTime"
+                @seeking="onSeeking"
+                @seeked="onSeeked"
+                @pause="save"
+                @ended="onEnded"
+                @timeupdate="onTimeUpdate"
+              />
               <div v-if="state === 'loading'" class="overlay loading" aria-live="polite">
                 <svg class="spinner" viewBox="0 0 50 50" aria-hidden="true">
                   <circle class="track" cx="25" cy="25" r="20" />
@@ -812,6 +975,10 @@ onBeforeUnmount(() => {
                   <button type="button" class="btn pill glass" @click="cancelCountdown">{{ countdownFromOutro ? '看完片尾' : '取消' }}</button>
                 </div>
               </div>
+              <p v-if="seekPending && seekingTo !== null && state === 'ready'" class="seek-pill mono" role="status" aria-live="polite">
+                <i class="mini-spin" aria-hidden="true" />
+                正在定位 {{ fmt(seekingTo) }}…
+              </p>
               <p v-if="toast" class="toast" role="status">{{ toast }}</p>
             </div>
           </div>
@@ -988,31 +1155,39 @@ onBeforeUnmount(() => {
 
           <div class="tl-wrap">
             <div class="tl-meta mono">
-              <span class="faint">{{ tlHover ? `点击跳转到 ${fmt(tlHover.sec)}` : dur ? '点击时间轴可快速定位检查画面' : '等待视频时长加载…' }}</span>
-              <span v-if="dur" class="tl-now">{{ fmt(pos) }} <span class="faint">/ {{ fmt(dur) }}</span></span>
+              <span v-if="scrubSec !== null" class="tl-seeking">松开跳转到 {{ fmt(scrubSec) }}</span>
+              <span v-else-if="seekPending && seekingTo !== null" class="tl-seeking">
+                <i class="mini-spin" aria-hidden="true" />正在定位到 {{ fmt(seekingTo) }}…
+              </span>
+              <span v-else class="faint">{{ tlHover ? `点击或拖动跳转到 ${fmt(tlHover.sec)}` : dur ? '点击或拖动时间轴可快速定位检查画面' : '等待视频时长加载…' }}</span>
+              <span v-if="dur" class="tl-now">{{ fmt(displayPos) }} <span class="faint">/ {{ fmt(dur) }}</span></span>
             </div>
             <div
               class="timeline"
-              :class="{ ready: dur > 0 }"
+              :class="{ ready: dur > 0, dragging: scrubSec !== null, seeking: seekPending }"
               role="slider"
+              tabindex="0"
               :aria-label="'播放时间轴'"
               :aria-valuemin="0"
               :aria-valuemax="Math.floor(dur)"
-              :aria-valuenow="Math.floor(pos)"
-              @mousemove="onTimelineMove"
-              @mouseleave="tlHover = null"
-              @click="onTimelineClick"
+              :aria-valuenow="Math.floor(displayPos)"
+              @pointerdown="onTimelineDown"
+              @pointermove="onTimelineMove"
+              @pointerup="onTimelineUp"
+              @pointercancel="onTimelineCancel"
+              @pointerleave="onTimelineLeave"
+              @keydown="onTimelineKey"
             >
               <i v-if="dur" class="played" :style="{ width: `${posPct * 100}%` }" />
               <i v-if="skip.introSec && dur" class="seg intro" :style="{ left: 0, width: `${Math.min(100, (skip.introSec / dur) * 100)}%` }" />
               <i v-if="skip.outroSec && dur" class="seg outro" :style="{ right: 0, width: `${Math.min(100, (skip.outroSec / dur) * 100)}%` }" />
-              <template v-if="tlHover && dur">
+              <template v-if="tlHover && scrubSec === null && dur">
                 <i class="hover-line" :style="{ left: `${tlHover.pct * 100}%` }" />
                 <span class="hover-tip mono" :class="{ flip: tlHover.pct > 0.84 }" :style="{ left: `${tlHover.pct * 100}%` }">{{ fmt(tlHover.sec) }}</span>
               </template>
               <template v-if="dur">
-                <i class="head-line" :style="{ left: `${posPct * 100}%` }" />
-                <span class="head-time mono" :class="{ flip: posPct > 0.84 }" :style="{ left: `${posPct * 100}%` }">{{ fmt(pos) }}</span>
+                <i class="head-line" :class="{ seeking: seekPending }" :style="{ left: `${posPct * 100}%` }" />
+                <span class="head-time mono" :class="{ flip: posPct > 0.84, seeking: seekPending }" :style="{ left: `${posPct * 100}%` }">{{ fmt(displayPos) }}</span>
               </template>
             </div>
             <div v-if="dur" class="tl-axis mono faint">
@@ -1230,6 +1405,17 @@ onBeforeUnmount(() => {
 .fails li span:first-child { flex: 0 0 auto; min-width: 96px; }
 .fails li span:last-child { color: #e8a397; }
 .fail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.seek-pill {
+  position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%); margin: 0;
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px;
+  background: rgb(14 13 12 / 0.86); border: 1px solid var(--accent-border); backdrop-filter: blur(10px);
+  color: var(--text); font-size: 12.5px; pointer-events: none; box-shadow: var(--shadow-md);
+}
+.mini-spin {
+  width: 12px; height: 12px; border-radius: 50%; flex: none;
+  border: 1.8px solid rgb(242 166 59 / 0.25); border-top-color: var(--accent);
+  animation: spin 0.75s linear infinite;
+}
 .toast { position: absolute; top: 16px; left: 20px; margin: 0; padding: 7px 14px; border-radius: 999px; background: rgb(14 13 12 / 0.82); color: var(--text); font-size: 13px; pointer-events: none; }
 
 .next-card {
@@ -1355,6 +1541,7 @@ onBeforeUnmount(() => {
 
 .tl-wrap { display: grid; gap: 6px; }
 .tl-meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; }
+.tl-seeking { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 500; }
 .tl-now { color: var(--text); font-weight: 500; }
 .timeline {
   position: relative;
@@ -1363,10 +1550,15 @@ onBeforeUnmount(() => {
   background: var(--surface-0);
   border: 1px solid var(--line);
   overflow: hidden;
+  touch-action: none;
+  user-select: none;
   transition: border-color var(--t-fast) var(--ease);
 }
 .timeline.ready { cursor: pointer; }
+.timeline.dragging { cursor: grabbing; border-color: var(--accent-border); }
+.timeline.seeking { border-color: var(--accent-border); }
 .timeline.ready:hover { border-color: var(--line-strong); }
+.timeline:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .timeline .played { position: absolute; left: 0; top: 0; bottom: 0; background: rgb(244 239 230 / 0.055); pointer-events: none; }
 .timeline .seg { position: absolute; top: 0; bottom: 0; pointer-events: none; transition: width var(--t-mid) var(--ease); }
 .timeline .seg.intro {
@@ -1384,11 +1576,14 @@ onBeforeUnmount(() => {
 }
 .timeline .hover-tip.flip { transform: translate(calc(-100% - 12px), -50%); }
 .timeline .head-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); box-shadow: 0 0 8px rgb(244 239 230 / 0.45); pointer-events: none; }
+.timeline .head-line.seeking { background: var(--accent); box-shadow: 0 0 10px rgb(242 166 59 / 0.7); animation: seekPulse 1s ease-in-out infinite; }
 .timeline .head-time {
   position: absolute; top: 50%; transform: translateY(-50%); margin-left: 7px; padding: 1px 6px; border-radius: 4px;
   background: rgb(12 11 10 / 0.72); color: var(--text); font-size: 11.5px; white-space: nowrap; pointer-events: none;
 }
+.timeline .head-time.seeking { border: 1px solid var(--accent-border); color: var(--accent); }
 .timeline .head-time.flip { transform: translate(calc(-100% - 14px), -50%); }
+@keyframes seekPulse { 50% { opacity: 0.45; } }
 .tl-axis { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; }
 .ax-group { display: inline-flex; align-items: center; gap: 10px; }
 .ax-right { margin-left: auto; }
