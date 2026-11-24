@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 首页 · 重构</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6">
+
+  <header style="position: sticky; top: 0; z-index: 5; background: rgba(14,13,12,0.94); border-bottom: 1px solid #221F1C">
+    <div style="max-width: 1360px; margin: 0 auto; padding: 12px 32px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px">
+      <a href="HomeV2.dc.html" style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 24px; color: {{accent}}">VodHub</a>
+      <nav aria-label="主导航" style="display: flex; flex-wrap: wrap; gap: 24px; font-size: 16px">
+        <a href="HomeV2.dc.html" aria-current="page" style="color: #F2EEE8; font-weight: 700">首页</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电视剧</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电影</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">综艺</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">动漫</a>
+      </nav>
+      <form action="../Search.dc.html" style="flex: 1 1 280px; max-width: 450px; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px; box-sizing: border-box; border-radius: 999px; border: 1px solid #2C2824; background: #171513; color: #8F877D">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"></path></svg>
+        <label for="home-q" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜索影片</label>
+        <input id="home-q" type="search" placeholder="片名、拼音首字母、演员" style="flex: 1; min-width: 0; border: 0; background: transparent; color: #F2EEE8; font: inherit; font-size: 15px; outline: none">
+      </form>
+      <nav aria-label="我的" style="margin-left: auto; display: flex; align-items: center; gap: 24px; font-size: 16px">
+        <a href="../following-v2/FollowingV2.dc.html" style="color: #D9D2C8; display: inline-flex; align-items: center; gap: 6px">我的追剧<sc-if value="{{hasQueue}}" hint-placeholder-val="{{ true }}"><span aria-label="3 部有新集" style="min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: {{accent}}; color: #1A1206; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center">3</span></sc-if></a>
+        <a href="../following-v2/FollowingV2.dc.html" style="color: #D9D2C8">观看记录</a>
+        <a href="../admin-v2/Dashboard.dc.html" style="color: #D9D2C8">管理</a>
+      </nav>
+    </div>
+  </header>
+
+  <main style="max-width: 1360px; margin: 0 auto; padding: 28px 32px 80px; box-sizing: border-box; display: flex; flex-direction: column; gap: 48px">
+
+    <section aria-labelledby="h-hero" style="display: flex; flex-wrap: wrap; gap: 20px; align-items: stretch">
+      <div style="flex: 999 1 600px; min-width: 0; position: relative; min-height: 460px; border-radius: 20px; overflow: hidden; background: {{hero.tint}}; display: flex; align-items: flex-end">
+        <span aria-hidden="true" style="position: absolute; right: 24px; top: -70px; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 420px; line-height: 1; color: rgba(255,255,255,0.06); white-space: nowrap">{{hero.glyph}}</span>
+        <span aria-hidden="true" style="position: absolute; right: 64px; top: 56px; width: 168px; aspect-ratio: 2 / 3; border-radius: 10px; background: {{hero.posterTint}}; box-shadow: 0 24px 60px rgba(0,0,0,0.5), inset 0 0 0 1px rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: center; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 56px; color: rgba(255,255,255,0.55)">{{hero.glyph}}</span>
+        <div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(14,13,12,0.94) 0%, rgba(14,13,12,0.7) 42%, rgba(14,13,12,0.05) 78%), linear-gradient(0deg, rgba(14,13,12,0.6) 0%, rgba(14,13,12,0) 40%)"></div>
+        <div style="position: relative; padding: 44px 44px 40px; max-width: 600px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+          <span style="align-self: flex-start; height: 28px; padding: 0 12px; border-radius: 999px; background: {{hero.kickerBg}}; color: {{hero.kickerFg}}; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center">{{hero.kicker}}</span>
+          <h1 id="h-hero" style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 54px; line-height: 1.15">{{hero.title}}</h1>
+          <span style="font-size: 15px; color: #D9D2C8">{{hero.meta}}</span>
+          <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 4px; max-width: 360px">
+            <span style="font-size: 14px; color: #D9D2C8">{{hero.progressLabel}}</span>
+            <span aria-hidden="true" style="height: 4px; border-radius: 999px; background: rgba(255,255,255,0.16); overflow: hidden">
+              <span style="display: block; height: 100%; width: {{hero.pct}}; background: {{accent}}"></span>
+            </span>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px">
+            <a href="../Player.dc.html" style="height: 52px; padding: 0 26px; border-radius: 999px; background: {{accent}}; color: #1A1206; font-size: 16px; font-weight: 700; display: inline-flex; align-items: center; gap: 10px">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z"></path></svg>{{hero.cta}}</a>
+            <a href="../Detail.dc.html" style="height: 52px; padding: 0 22px; border-radius: 999px; background: rgba(255,255,255,0.1); color: #F2EEE8; font-size: 16px; display: inline-flex; align-items: center">{{hero.secondary}}</a>
+          </div>
+        </div>
+      </div>
+
+      <sc-if value="{{hasQueue}}" hint-placeholder-val="{{ true }}">
+        <aside aria-labelledby="h-queue" style="flex: 1 1 340px; min-width: 0; border-radius: 20px; background: #141210; border: 1px solid #221F1C; padding: 20px 14px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; align-items: baseline; gap: 10px; padding: 0 8px">
+            <h2 id="h-queue" style="margin: 0; font-size: 18px; font-weight: 700">接着看</h2>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #8F877D">{{queueCount}}</span>
+            <a href="../following-v2/FollowingV2.dc.html" style="margin-left: auto; font-size: 14px; color: #B5ADA3">全部在追 →</a>
+          </div>
+          <span style="padding: 0 8px; font-size: 13px; color: #8F877D">在追的新集和没看完的，按最近动静排</span>
+          <ul style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px">
+            <sc-for list="{{queue}}" as="q" hint-placeholder-count="4">
+              <li>
+                <button type="button" aria-pressed="{{q.pressed}}" onClick="{{q.pick}}" style="width: 100%; min-height: 80px; display: flex; align-items: center; gap: 14px; padding: 10px; box-sizing: border-box; border-radius: 12px; border: 1px solid {{q.border}}; background: {{q.bg}}; color: #F2EEE8; font: inherit; text-align: left; cursor: pointer">
+                  <span aria-hidden="true" style="position: relative; flex: 0 0 104px; height: 58px; border-radius: 8px; overflow: hidden; background: {{q.tint}}; display: flex; align-items: center; justify-content: center; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 26px; color: rgba(255,255,255,0.4)">{{q.glyph}}<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255,255,255,0.14)"><span style="display: block; height: 100%; width: {{q.pct}}; background: {{accent}}"></span></span></span>
+                  <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                    <span style="font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{q.title}}</span>
+                    <span style="font-size: 13px; color: {{q.tagColor}}; font-weight: {{q.tagWeight}}">{{q.tag}}</span>
+                    <span style="font-size: 12px; color: #8F877D">{{q.next}}</span>
+                  </span>
+                </button>
+              </li>
+            </sc-for>
+          </ul>
+        </aside>
+      </sc-if>
+
+      <sc-if value="{{isNewUser}}" hint-placeholder-val="{{ false }}">
+        <aside aria-labelledby="h-start" style="flex: 1 1 340px; min-width: 0; border-radius: 20px; border: 1px dashed #2C2824; background: #131110; padding: 32px 28px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 14px">
+          <span aria-hidden="true" style="width: 52px; height: 52px; border-radius: 999px; background: #201D1A; color: {{accent}}; display: flex; align-items: center; justify-content: center">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"></path></svg>
+          </span>
+          <h2 id="h-start" style="margin: 0; font-size: 20px">接着看会排在这里</h2>
+          <p style="margin: 0; font-size: 14px; color: #B5ADA3">看到一半的剧、追的剧出了新集，都会出现在首页最上面，点一下就从上次的位置接着放。</p>
+          <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px">
+            <a href="../Browse.dc.html" style="height: 44px; padding: 0 18px; border-radius: 999px; background: #201D1A; color: #F2EEE8; display: inline-flex; align-items: center">按分类找剧</a>
+            <a href="../Search.dc.html" style="height: 44px; padding: 0 18px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">搜索片名</a>
+          </div>
+        </aside>
+      </sc-if>
+    </section>
+
+    <sc-if value="{{hasQueue}}" hint-placeholder-val="{{ true }}">
+      <section aria-labelledby="h-picks" style="display: flex; flex-direction: column; gap: 18px">
+        <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px">
+          <h2 id="h-picks" style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 26px">为你推荐</h2>
+          <span style="font-size: 14px; color: #8F877D">根据你看过、在追和收藏的剧，每张卡片写着理由</span>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 28px 20px">
+          <sc-for list="{{picks}}" as="p" hint-placeholder-count="7">
+            <a href="../Detail.dc.html" aria-label="{{p.aria}}" style="min-width: 0; display: flex; flex-direction: column; gap: 10px; color: #F2EEE8">
+              <span style="position: relative; display: block; aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: {{p.tint}}; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06)">
+                <span aria-hidden="true" style="position: absolute; left: 14px; top: 28%; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 76px; line-height: 1; color: rgba(255,255,255,0.12)">{{p.glyph}}</span>
+                <span aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 42%; background: linear-gradient(0deg, rgba(14,13,12,0.85), rgba(14,13,12,0))"></span>
+                <span style="position: absolute; left: 10px; bottom: 8px; font-size: 12px; color: #E8E2D9">{{p.status}}</span>
+              </span>
+              <span style="display: flex; flex-direction: column; gap: 4px; padding: 0 2px; min-width: 0">
+                <span style="font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.title}}</span>
+                <span style="align-self: flex-start; max-width: 100%; box-sizing: border-box; padding: 2px 8px; border-radius: 6px; background: #1C1916; font-size: 12px; color: #C9C1B6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.sub}}</span>
+              </span>
+            </a>
+          </sc-for>
+        </div>
+      </section>
+    </sc-if>
+
+    <section aria-labelledby="h-latest" style="display: flex; flex-direction: column; gap: 18px">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px">
+        <h2 id="h-latest" style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 26px">片库最新</h2>
+        <div role="group" aria-label="分类" style="display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 999px; background: #171513; border: 1px solid #221F1C">
+          <sc-for list="{{cats}}" as="c" hint-placeholder-count="4">
+            <button type="button" aria-pressed="{{c.pressed}}" onClick="{{c.pick}}" style="height: 36px; padding: 0 16px; border-radius: 999px; border: 0; background: {{c.bg}}; color: {{c.fg}}; font: inherit; font-size: 14px; font-weight: {{c.weight}}; cursor: pointer; display: inline-flex; align-items: center; gap: 6px">{{c.name}}<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; opacity: 0.8">{{c.today}}</span></button>
+          </sc-for>
+        </div>
+        <span style="font-size: 13px; color: #8F877D">数字是今天更新的部数</span>
+        <a href="../Browse.dc.html" style="margin-left: auto; font-size: 14px; color: #B5ADA3">全部{{catName}} →</a>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 28px 20px">
+        <sc-for list="{{latest}}" as="p" hint-placeholder-count="14">
+          <a href="../Detail.dc.html" aria-label="{{p.aria}}" style="min-width: 0; display: flex; flex-direction: column; gap: 10px; color: #F2EEE8">
+            <span style="position: relative; display: block; aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: {{p.tint}}; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06)">
+              <span aria-hidden="true" style="position: absolute; left: 14px; top: 28%; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 76px; line-height: 1; color: rgba(255,255,255,0.12)">{{p.glyph}}</span>
+              <span aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 42%; background: linear-gradient(0deg, rgba(14,13,12,0.85), rgba(14,13,12,0))"></span>
+              <sc-if value="{{p.hasBadge}}" hint-placeholder-val="{{ false }}">
+                <span style="position: absolute; left: 8px; top: 8px; height: 22px; padding: 0 8px; border-radius: 6px; background: {{accent}}; color: #1A1206; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center">{{p.badge}}</span>
+              </sc-if>
+              <span style="position: absolute; left: 10px; bottom: 8px; font-size: 12px; color: #E8E2D9">{{p.status}}</span>
+            </span>
+            <span style="display: flex; flex-direction: column; gap: 2px; padding: 0 2px; min-width: 0">
+              <span style="font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.title}}</span>
+              <span style="font-size: 13px; color: #8F877D; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.sub}}</span>
+            </span>
+          </a>
+        </sc-for>
+      </div>
+      <a href="../Browse.dc.html" style="align-self: center; height: 44px; padding: 0 24px; border-radius: 999px; border: 1px solid #2C2824; color: #D9D2C8; display: inline-flex; align-items: center; margin-top: 8px">去看全部{{catName}}</a>
+    </section>
+
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["有追剧","新用户"],"default":"有追剧"},"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const HUES = [
+      ['#34495C', '#141C24'], ['#5C3A30', '#20140F'], ['#35503F', '#121C16'], ['#4B3A5E', '#1A1322'],
+      ['#5E4F33', '#211B10'], ['#2F4F57', '#10191C'], ['#5A3644', '#21131A'], ['#41444C', '#17181B']
+    ];
+    function tintOf(h) {
+      const p = HUES[h % HUES.length];
+      return 'linear-gradient(150deg, ' + p[0] + ' 0%, ' + p[1] + ' 100%)';
+    }
+    function heroTintOf(h) {
+      const p = HUES[h % HUES.length];
+      return 'radial-gradient(120% 140% at 85% 20%, ' + p[0] + ' 0%, ' + p[1] + ' 60%, #0E0D0C 100%)';
+    }
+
+    const QUEUE = [
+      { title: '独一无二的浪漫', hue: 6, isNew: true, tag: '新出 5 集', next: '下一集 · 第 02 集',
+        kicker: '追剧更新 · 新出 5 集', meta: '2026 · 韩国 · 更新至第 6 集，共 16 集',
+        progressLabel: '第 1 集已看完，还有 5 集没看', pct: '17%', cta: '继续看 第 02 集' },
+      { title: '勇者处刑', hue: 3, isNew: true, tag: '新出 12 集', next: '还没开始看',
+        kicker: '追剧更新 · 新出 12 集', meta: '2026 · 日本 · 动漫 · 更新至第 12 集',
+        progressLabel: '追了还没开始看', pct: '0%', cta: '开始看 第 01 集' },
+      { title: '代考风暴', hue: 7, isNew: false, tag: '看到 31:05', next: '第 01 集 · 还剩 27 分钟',
+        kicker: '没看完', meta: '2026 · 韩国 · 更新至第 2 集',
+        progressLabel: '第 1 集看到 31:05 / 58:00', pct: '53%', cta: '从 31:05 接着看' },
+      { title: '完美世界', hue: 5, isNew: false, tag: '看到 12:40', next: '第 01 集 · 还剩 8 分钟',
+        kicker: '没看完 · 更新至 288 集', meta: '2021 · 中国大陆 · 国漫 · 每周二更新',
+        progressLabel: '第 1 集看到 12:40 / 20:00', pct: '63%', cta: '从 12:40 接着看' }
+    ];
+
+    const PICKS = '第二次相遇|在追《独一无二的浪漫》|更新至 12 集;还有一天|在追《独一无二的浪漫》|更新至 8 集;无声证词|看过《代考风暴》|更新至 6 集;前夫们|看过《代考风暴》|全 10 集;科搜研主妇|看过《代考风暴》|更新至 9 集;剑来少年|在追《完美世界》|更新至 64 集;星海旅人|在追《勇者处刑》|更新至 10 集';
+
+    const LIB = {
+      tv: '雾港来信|2026 · 中国大陆|更新至 24 集|今天更新;长夜将尽|2026 · 中国大陆|更新至 18 集|今天更新;第二次相遇|2026 · 韩国|更新至 12 集|今天更新;山河故人录|2026 · 中国大陆|更新至 30 集;南方有乔木|2026 · 中国大陆|全 36 集;白日焰火|2026 · 中国台湾|更新至 8 集;归途如虹|2026 · 中国大陆|更新至 21 集;繁星落海|2026 · 韩国|更新至 4 集;小城大事|2026 · 中国大陆|全 40 集;庭院往事|2025 · 中国香港|全 25 集;无声证词|2026 · 韩国|更新至 6 集;前夫们|2026 · 韩国|全 10 集;晚风知意|2026 · 中国大陆|更新至 14 集;十八岁的夏天|2026 · 日本|更新至 7 集',
+      movie: '夜行列车|2026 · 中国大陆|正片|今天更新;孤岛灯塔|2026 · 美国|正片|今天更新;末班渡轮|2026 · 中国香港|正片;风过麦田|2025 · 法国|正片;寻光者|2026 · 中国大陆|正片;冬日来客|2025 · 日本|正片;雨夜追凶|2026 · 韩国|正片;山海之间|2026 · 中国大陆|正片;失重时刻|2025 · 美国|正片;归乡|2025 · 中国大陆|正片;河岸往事|2026 · 中国台湾|正片;云上的家|2025 · 中国大陆|正片;午夜邮差|2026 · 英国|正片;北方以北|2025 · 中国大陆|正片',
+      show: '一路向南|2026 · 中国大陆|第 8 期|今天更新;今晚唱什么|2026 · 中国大陆|第 5 期|今天更新;厨房里的秘密|2026 · 中国大陆|第 12 期|今天更新;周末去露营|2026 · 中国大陆|第 3 期|今天更新;喜剧练习生|2026 · 中国大陆|第 9 期;侦探事务所|2026 · 中国大陆|第 6 期;慢生活日记|2026 · 中国大陆|第 10 期;城市漫游指南|2026 · 中国大陆|第 4 期;你好，室友|2026 · 韩国|第 7 期;夏日乐队|2026 · 中国大陆|第 2 期;野外求生记|2026 · 中国大陆|第 11 期;花样旅途|2026 · 韩国|第 6 期;深夜食话|2026 · 日本|第 9 期;舞台背后|2026 · 中国大陆|第 5 期',
+      anime: '勇者处刑|2026 · 日本|更新至 12 集|今天更新;完美世界|2021 · 中国大陆|更新至 288 集|今天更新;剑来少年|2025 · 中国大陆|更新至 64 集;星海旅人|2026 · 日本|更新至 10 集;猫咪便利店|2026 · 日本|更新至 6 集;时之回廊|2026 · 日本|全 12 集;机巧少女|2026 · 日本|更新至 9 集;灵域之外|2025 · 中国大陆|更新至 40 集;风之旅团|2026 · 日本|更新至 5 集;月下剑客|2026 · 中国大陆|更新至 18 集;魔法学徒日常|2026 · 日本|全 13 集;银河铁道少年|2025 · 日本|全 24 集;狐妖书院|2026 · 中国大陆|更新至 32 集;深海少女|2026 · 日本|更新至 3 集'
+    };
+    const CATS = [
+      { id: 'tv', name: '电视剧' }, { id: 'movie', name: '电影' },
+      { id: 'show', name: '综艺' }, { id: 'anime', name: '动漫' }
+    ];
+
+    function parseCards(str, offset, withReason) {
+      return str.split(';').map(function (row, i) {
+        const f = row.split('|');
+        const badge = withReason ? '' : (f[3] || '');
+        const status = withReason ? f[2] : f[2];
+        return {
+          title: f[0], glyph: f[0].slice(0, 1), sub: f[1], status: status,
+          badge: badge, hasBadge: !!badge, tint: tintOf(i + offset),
+          aria: f[0] + '，' + status + (withReason ? '，推荐理由：' + f[1] : '') + (badge ? '，' + badge : '')
+        };
+      });
+    }
+
+    const accent = this.props.accent ?? '#F3A73C';
+    const scene = this.props.scene ?? '有追剧';
+    const st = this.state || {};
+    const sel = st.sel ?? 0;
+    const cat = st.cat ?? 'tv';
+    const isNewUser = scene === '新用户';
+
+    const queue = QUEUE.map((q, i) => {
+      const on = i === sel;
+      return {
+        title: q.title, glyph: q.title.slice(0, 1), tag: q.tag, next: q.next, pct: q.pct,
+        tint: tintOf(q.hue),
+        tagColor: q.isNew ? accent : '#B5ADA3', tagWeight: q.isNew ? 700 : 400,
+        bg: on ? '#221E1A' : 'transparent', border: on ? '#3A332C' : 'transparent',
+        pressed: on ? 'true' : 'false',
+        pick: () => this.setState({ sel: i })
+      };
+    });
+
+    let hero;
+    if (isNewUser) {
+      hero = {
+        title: '雾港来信', glyph: '雾', tint: heroTintOf(0), posterTint: tintOf(0),
+        kicker: '片库刚更新', kickerBg: 'rgba(255,255,255,0.12)', kickerFg: '#F2EEE8',
+        meta: '2026 · 中国大陆 · 悬疑 · 更新至第 24 集',
+        progressLabel: '今天更新了第 23、24 集', pct: '0%',
+        cta: '开始看 第 01 集', secondary: '加入追剧'
+      };
+    } else {
+      const q = QUEUE[sel] || QUEUE[0];
+      hero = {
+        title: q.title, glyph: q.title.slice(0, 1), tint: heroTintOf(q.hue), posterTint: tintOf(q.hue),
+        kicker: q.kicker,
+        kickerBg: q.isNew ? accent : 'rgba(255,255,255,0.12)', kickerFg: q.isNew ? '#1A1206' : '#F2EEE8',
+        meta: q.meta, progressLabel: q.progressLabel, pct: q.pct, cta: q.cta, secondary: '详情与选集'
+      };
+    }
+
+    const cats = CATS.map((c) => {
+      const on = c.id === cat;
+      const today = LIB[c.id].split(';').filter((r) => r.split('|')[3]).length;
+      return {
+        name: c.name, today: today,
+        bg: on ? '#2A2520' : 'transparent', fg: on ? '#F2EEE8' : '#B5ADA3', weight: on ? 700 : 400,
+        pressed: on ? 'true' : 'false',
+        pick: () => this.setState({ cat: c.id })
+      };
+    });
+    const catName = (CATS.find((c) => c.id === cat) || CATS[0]).name;
+
+    return {
+      accent: accent,
+      hasQueue: !isNewUser,
+      isNewUser: isNewUser,
+      queueCount: QUEUE.length,
+      queue: queue,
+      hero: hero,
+      picks: parseCards(PICKS, 2, true),
+      cats: cats,
+      catName: catName,
+      latest: parseCards(LIB[cat], CATS.findIndex((c) => c.id === cat) * 3, false)
+    };
+  }
+}
+</script>
+</body>
+</html>

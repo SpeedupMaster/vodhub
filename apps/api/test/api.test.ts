@@ -193,6 +193,9 @@ describe('前台接口', () => {
 
     const home = (await json('GET', '/api/home')).body;
     expect(home.continueWatching[0].video.title).toBe('雾港来信');
+    // 第 3 集看到 600/2700 秒，没看完：进“接着看”，按钮是继续这一集
+    expect(home.upNext[0]).toMatchObject({ following: false, cta: { label: '继续 第03集', epKey: 'n3' }, history: { positionSec: 600 } });
+    expect(home.latest.every((l: { todayCount: number }) => typeof l.todayCount === 'number')).toBe(true);
     expect(home.latest.map((l: { category: { slug: string } }) => l.category.slug)).toEqual(['tv', 'movie', 'variety', 'anime']);
   });
 
@@ -721,6 +724,10 @@ describe('追剧与通知', () => {
   it('首页“追剧有更新”，取消追剧', async () => {
     const home = (await json('GET', '/api/home')).body;
     expect(home.followUpdates.map((i: { video: { id: number } }) => i.video.id)).toContain(videoId2);
+    // 追剧有新集的也在“接着看”里，同一部剧只出现一次
+    const up = home.upNext as { video: { id: number }; following: boolean }[];
+    expect(up.filter((i) => i.video.id === videoId2)).toMatchObject([{ following: true }]);
+    expect(new Set(up.map((i) => i.video.id)).size).toBe(up.length);
     await app.inject({ method: 'DELETE', url: `/api/follows/${videoId2}` });
     expect((await json('GET', `/api/videos/${videoId2}`)).body.follow).toBeNull();
   });

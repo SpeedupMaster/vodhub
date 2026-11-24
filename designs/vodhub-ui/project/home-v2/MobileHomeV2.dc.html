@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 手机首页 · 重构</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', system-ui, sans-serif; font-size: 15px; line-height: 1.55; display: flex; flex-direction: column">
+
+  <header style="position: sticky; top: 0; z-index: 3; background: rgba(14,13,12,0.96); padding: 8px 8px 8px 16px; display: flex; align-items: center; gap: 4px">
+    <a href="MobileHomeV2.dc.html" style="flex: 1; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 24px; color: {{accent}}">VodHub</a>
+    <a href="../Search.dc.html" aria-label="搜索" style="width: 44px; height: 44px; border-radius: 999px; color: #D9D2C8; display: flex; align-items: center; justify-content: center">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"></path></svg>
+    </a>
+    <a href="../Settings.dc.html" aria-label="通知" style="width: 44px; height: 44px; border-radius: 999px; color: #D9D2C8; display: flex; align-items: center; justify-content: center">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>
+    </a>
+  </header>
+
+  <main style="flex: 1; padding: 4px 0 32px; display: flex; flex-direction: column; gap: 32px">
+
+    <section aria-labelledby="m-hero" style="padding: 0 16px">
+      <div style="position: relative; border-radius: 16px; overflow: hidden; background: {{hero.tint}}; min-height: 300px; display: flex; align-items: flex-end">
+        <span aria-hidden="true" style="position: absolute; right: -10px; top: -40px; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 240px; line-height: 1; color: rgba(255,255,255,0.07)">{{hero.glyph}}</span>
+        <div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(0deg, rgba(14,13,12,0.95) 0%, rgba(14,13,12,0.55) 55%, rgba(14,13,12,0.1) 100%)"></div>
+        <div style="position: relative; width: 100%; padding: 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+          <span style="align-self: flex-start; height: 24px; padding: 0 10px; border-radius: 999px; background: {{hero.kickerBg}}; color: {{hero.kickerFg}}; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center">{{hero.kicker}}</span>
+          <h1 id="m-hero" style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 32px; line-height: 1.2">{{hero.title}}</h1>
+          <span style="font-size: 13px; color: #D9D2C8">{{hero.progressLabel}}</span>
+          <span aria-hidden="true" style="height: 3px; border-radius: 999px; background: rgba(255,255,255,0.16); overflow: hidden">
+            <span style="display: block; height: 100%; width: {{hero.pct}}; background: {{accent}}"></span>
+          </span>
+          <a href="../MobilePlayer.dc.html" style="margin-top: 6px; height: 48px; border-radius: 999px; background: {{accent}}; color: #1A1206; font-size: 16px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 8px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z"></path></svg>{{hero.cta}}</a>
+        </div>
+      </div>
+    </section>
+
+    <sc-if value="{{hasQueue}}" hint-placeholder-val="{{ true }}">
+      <section aria-labelledby="m-queue" style="display: flex; flex-direction: column; gap: 12px">
+        <div style="padding: 0 16px; display: flex; align-items: baseline; gap: 8px">
+          <h2 id="m-queue" style="margin: 0; font-size: 18px; font-weight: 700">接着看</h2>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #8F877D">{{queueCount}}</span>
+          <a href="../following-v2/MobileFollowingV2.dc.html" style="margin-left: auto; font-size: 13px; color: #B5ADA3">全部在追</a>
+        </div>
+        <ul style="list-style: none; margin: 0; padding: 0 16px; display: flex; gap: 12px; overflow-x: auto">
+          <sc-for list="{{queue}}" as="q" hint-placeholder-count="4">
+            <li style="flex: 0 0 168px">
+              <button type="button" aria-pressed="{{q.pressed}}" onClick="{{q.pick}}" style="width: 100%; padding: 0; border: 0; background: transparent; color: #F2EEE8; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 8px">
+                <span aria-hidden="true" style="position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: {{q.tint}}; box-shadow: inset 0 0 0 2px {{q.ring}}; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 30px; color: rgba(255,255,255,0.4)">{{q.glyph}}<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255,255,255,0.14)"><span style="display: block; height: 100%; width: {{q.pct}}; background: {{accent}}"></span></span></span>
+                <span style="display: flex; flex-direction: column; gap: 0">
+                  <span style="font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{q.title}}</span>
+                  <span style="font-size: 12px; color: {{q.tagColor}}; font-weight: {{q.tagWeight}}">{{q.tag}}</span>
+                </span>
+              </button>
+            </li>
+          </sc-for>
+        </ul>
+      </section>
+    </sc-if>
+
+    <sc-if value="{{isNewUser}}" hint-placeholder-val="{{ false }}">
+      <section aria-labelledby="m-start" style="margin: 0 16px; padding: 20px; border-radius: 16px; border: 1px dashed #2C2824; background: #131110; display: flex; flex-direction: column; gap: 8px">
+        <h2 id="m-start" style="margin: 0; font-size: 17px">接着看会排在这里</h2>
+        <p style="margin: 0; font-size: 13px; color: #B5ADA3">看到一半的剧、追的剧出了新集，都会出现在首页最上面。</p>
+        <a href="../Browse.dc.html" style="align-self: flex-start; margin-top: 4px; height: 44px; padding: 0 18px; border-radius: 999px; background: #201D1A; color: #F2EEE8; display: inline-flex; align-items: center">按分类找剧</a>
+      </section>
+    </sc-if>
+
+    <sc-if value="{{hasQueue}}" hint-placeholder-val="{{ true }}">
+      <section aria-labelledby="m-picks" style="display: flex; flex-direction: column; gap: 12px">
+        <div style="padding: 0 16px">
+          <h2 id="m-picks" style="margin: 0; font-size: 18px; font-weight: 700">为你推荐</h2>
+        </div>
+        <ul style="list-style: none; margin: 0; padding: 0 16px; display: flex; gap: 12px; overflow-x: auto">
+          <sc-for list="{{picks}}" as="p" hint-placeholder-count="5">
+            <li style="flex: 0 0 116px; min-width: 0">
+              <a href="../Detail.dc.html" aria-label="{{p.aria}}" style="display: flex; flex-direction: column; gap: 6px; color: #F2EEE8">
+                <span style="position: relative; display: block; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: {{p.tint}}">
+                  <span aria-hidden="true" style="position: absolute; left: 10px; top: 26%; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 52px; line-height: 1; color: rgba(255,255,255,0.12)">{{p.glyph}}</span>
+                  <span aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 40%; background: linear-gradient(0deg, rgba(14,13,12,0.85), rgba(14,13,12,0))"></span>
+                  <span style="position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: #E8E2D9">{{p.status}}</span>
+                </span>
+                <span style="font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.title}}</span>
+                <span style="margin-top: -4px; font-size: 11px; color: #B5ADA3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.sub}}</span>
+              </a>
+            </li>
+          </sc-for>
+        </ul>
+      </section>
+    </sc-if>
+
+    <section aria-labelledby="m-latest" style="padding: 0 16px; display: flex; flex-direction: column; gap: 12px">
+      <h2 id="m-latest" style="margin: 0; font-size: 18px; font-weight: 700">片库最新</h2>
+      <div role="group" aria-label="分类" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 999px; background: #171513; border: 1px solid #221F1C">
+        <sc-for list="{{cats}}" as="c" hint-placeholder-count="4">
+          <button type="button" aria-pressed="{{c.pressed}}" onClick="{{c.pick}}" style="height: 36px; border-radius: 999px; border: 0; background: {{c.bg}}; color: {{c.fg}}; font: inherit; font-size: 14px; font-weight: {{c.weight}}; cursor: pointer">{{c.name}}</button>
+        </sc-for>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 10px">
+        <sc-for list="{{latest}}" as="p" hint-placeholder-count="9">
+          <a href="../Detail.dc.html" aria-label="{{p.aria}}" style="min-width: 0; display: flex; flex-direction: column; gap: 6px; color: #F2EEE8">
+            <span style="position: relative; display: block; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: {{p.tint}}">
+              <span aria-hidden="true" style="position: absolute; left: 10px; top: 26%; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 48px; line-height: 1; color: rgba(255,255,255,0.12)">{{p.glyph}}</span>
+              <span aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 40%; background: linear-gradient(0deg, rgba(14,13,12,0.85), rgba(14,13,12,0))"></span>
+              <sc-if value="{{p.hasBadge}}" hint-placeholder-val="{{ false }}">
+                <span style="position: absolute; left: 6px; top: 6px; height: 20px; padding: 0 6px; border-radius: 5px; background: {{accent}}; color: #1A1206; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center">{{p.badge}}</span>
+              </sc-if>
+              <span style="position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: #E8E2D9">{{p.status}}</span>
+            </span>
+            <span style="font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.title}}</span>
+          </a>
+        </sc-for>
+      </div>
+      <a href="../Browse.dc.html" style="height: 44px; border-radius: 999px; border: 1px solid #2C2824; color: #D9D2C8; display: flex; align-items: center; justify-content: center; margin-top: 4px">去看全部{{catName}}</a>
+    </section>
+  </main>
+
+  <nav aria-label="底部导航" style="position: sticky; bottom: 0; background: rgba(19,17,16,0.97); border-top: 1px solid #2E2A26; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 4px 0 10px">
+    <a href="MobileHomeV2.dc.html" aria-current="page" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: {{accent}}; font-size: 11px; font-weight: 700">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg>首页</a>
+    <a href="../Browse.dc.html" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #B5ADA3; font-size: 11px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>分类</a>
+    <a href="../following-v2/MobileFollowingV2.dc.html" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #B5ADA3; font-size: 11px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"></path></svg>追剧</a>
+    <a href="../Settings.dc.html" style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #B5ADA3; font-size: 11px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>我的</a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["有追剧","新用户"],"default":"有追剧"},"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const HUES = [
+      ['#34495C', '#141C24'], ['#5C3A30', '#20140F'], ['#35503F', '#121C16'], ['#4B3A5E', '#1A1322'],
+      ['#5E4F33', '#211B10'], ['#2F4F57', '#10191C'], ['#5A3644', '#21131A'], ['#41444C', '#17181B']
+    ];
+    function tintOf(h) {
+      const p = HUES[h % HUES.length];
+      return 'linear-gradient(150deg, ' + p[0] + ' 0%, ' + p[1] + ' 100%)';
+    }
+    function heroTintOf(h) {
+      const p = HUES[h % HUES.length];
+      return 'radial-gradient(140% 120% at 80% 10%, ' + p[0] + ' 0%, ' + p[1] + ' 65%, #0E0D0C 100%)';
+    }
+    const QUEUE = [
+      { title: '独一无二的浪漫', hue: 6, isNew: true, tag: '新出 5 集', kicker: '追剧更新 · 新出 5 集', progressLabel: '第 1 集已看完，还有 5 集没看', pct: '17%', cta: '继续看 第 02 集' },
+      { title: '勇者处刑', hue: 3, isNew: true, tag: '新出 12 集', kicker: '追剧更新 · 新出 12 集', progressLabel: '追了还没开始看', pct: '0%', cta: '开始看 第 01 集' },
+      { title: '代考风暴', hue: 7, isNew: false, tag: '看到 31:05', kicker: '没看完', progressLabel: '第 1 集看到 31:05 / 58:00', pct: '53%', cta: '从 31:05 接着看' },
+      { title: '完美世界', hue: 5, isNew: false, tag: '看到 12:40', kicker: '没看完 · 更新至 288 集', progressLabel: '第 1 集看到 12:40 / 20:00', pct: '63%', cta: '从 12:40 接着看' }
+    ];
+    const PICKS = '第二次相遇|在追《独一无二的浪漫》|更新至 12 集;还有一天|在追《独一无二的浪漫》|更新至 8 集;无声证词|看过《代考风暴》|更新至 6 集;前夫们|看过《代考风暴》|全 10 集;剑来少年|在追《完美世界》|更新至 64 集;星海旅人|在追《勇者处刑》|更新至 10 集';
+    const LIB = {
+      tv: '雾港来信|2026 · 中国大陆|更新至 24 集|今天更新;长夜将尽|2026 · 中国大陆|更新至 18 集|今天更新;第二次相遇|2026 · 韩国|更新至 12 集|今天更新;山河故人录|2026 · 中国大陆|更新至 30 集;南方有乔木|2026 · 中国大陆|全 36 集;白日焰火|2026 · 中国台湾|更新至 8 集;归途如虹|2026 · 中国大陆|更新至 21 集;繁星落海|2026 · 韩国|更新至 4 集;小城大事|2026 · 中国大陆|全 40 集',
+      movie: '夜行列车|2026 · 中国大陆|正片|今天更新;孤岛灯塔|2026 · 美国|正片|今天更新;末班渡轮|2026 · 中国香港|正片;风过麦田|2025 · 法国|正片;寻光者|2026 · 中国大陆|正片;冬日来客|2025 · 日本|正片;雨夜追凶|2026 · 韩国|正片;山海之间|2026 · 中国大陆|正片;失重时刻|2025 · 美国|正片',
+      show: '一路向南|2026 · 中国大陆|第 8 期|今天更新;今晚唱什么|2026 · 中国大陆|第 5 期|今天更新;厨房里的秘密|2026 · 中国大陆|第 12 期|今天更新;周末去露营|2026 · 中国大陆|第 3 期|今天更新;喜剧练习生|2026 · 中国大陆|第 9 期;侦探事务所|2026 · 中国大陆|第 6 期;慢生活日记|2026 · 中国大陆|第 10 期;城市漫游指南|2026 · 中国大陆|第 4 期;你好，室友|2026 · 韩国|第 7 期',
+      anime: '勇者处刑|2026 · 日本|更新至 12 集|今天更新;完美世界|2021 · 中国大陆|更新至 288 集|今天更新;剑来少年|2025 · 中国大陆|更新至 64 集;星海旅人|2026 · 日本|更新至 10 集;猫咪便利店|2026 · 日本|更新至 6 集;时之回廊|2026 · 日本|全 12 集;机巧少女|2026 · 日本|更新至 9 集;灵域之外|2025 · 中国大陆|更新至 40 集;风之旅团|2026 · 日本|更新至 5 集'
+    };
+    const CATS = [{ id: 'tv', name: '电视剧' }, { id: 'movie', name: '电影' }, { id: 'show', name: '综艺' }, { id: 'anime', name: '动漫' }];
+    function parseCards(str, offset, withReason) {
+      return str.split(';').map(function (row, i) {
+        const f = row.split('|');
+        const badge = withReason ? '' : (f[3] || '');
+        return {
+          title: f[0], glyph: f[0].slice(0, 1), sub: f[1], status: f[2],
+          badge: badge, hasBadge: !!badge, tint: tintOf(i + offset),
+          aria: f[0] + '，' + f[2] + (withReason ? '，推荐理由：' + f[1] : '') + (badge ? '，' + badge : '')
+        };
+      });
+    }
+
+    const accent = this.props.accent ?? '#F3A73C';
+    const scene = this.props.scene ?? '有追剧';
+    const st = this.state || {};
+    const sel = st.sel ?? 0;
+    const cat = st.cat ?? 'tv';
+    const isNewUser = scene === '新用户';
+
+    const queue = QUEUE.map((q, i) => {
+      const on = i === sel;
+      return {
+        title: q.title, glyph: q.title.slice(0, 1), tag: q.tag, pct: q.pct, tint: tintOf(q.hue),
+        ring: on ? accent : 'rgba(255,255,255,0.06)',
+        tagColor: q.isNew ? accent : '#B5ADA3', tagWeight: q.isNew ? 700 : 400,
+        pressed: on ? 'true' : 'false',
+        pick: () => this.setState({ sel: i })
+      };
+    });
+
+    let hero;
+    if (isNewUser) {
+      hero = { title: '雾港来信', glyph: '雾', tint: heroTintOf(0), kicker: '片库刚更新', kickerBg: 'rgba(255,255,255,0.14)', kickerFg: '#F2EEE8', progressLabel: '今天更新了第 23、24 集', pct: '0%', cta: '开始看 第 01 集' };
+    } else {
+      const q = QUEUE[sel] || QUEUE[0];
+      hero = {
+        title: q.title, glyph: q.title.slice(0, 1), tint: heroTintOf(q.hue), kicker: q.kicker,
+        kickerBg: q.isNew ? accent : 'rgba(255,255,255,0.14)', kickerFg: q.isNew ? '#1A1206' : '#F2EEE8',
+        progressLabel: q.progressLabel, pct: q.pct, cta: q.cta
+      };
+    }
+
+    const cats = CATS.map((c) => {
+      const on = c.id === cat;
+      return {
+        name: c.name, bg: on ? '#2A2520' : 'transparent', fg: on ? '#F2EEE8' : '#B5ADA3', weight: on ? 700 : 400,
+        pressed: on ? 'true' : 'false', pick: () => this.setState({ cat: c.id })
+      };
+    });
+
+    return {
+      accent: accent,
+      hasQueue: !isNewUser,
+      isNewUser: isNewUser,
+      queueCount: QUEUE.length,
+      queue: queue,
+      hero: hero,
+      picks: parseCards(PICKS, 2, true),
+      cats: cats,
+      catName: (CATS.find((c) => c.id === cat) || CATS[0]).name,
+      latest: parseCards(LIB[cat], CATS.findIndex((c) => c.id === cat) * 3, false)
+    };
+  }
+}
+</script>
+</body>
+</html>

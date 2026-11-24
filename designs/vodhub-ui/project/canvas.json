@@ -240,6 +240,23 @@
       "h": 1500,
       "title": "我的 · 账号",
       "expand": "fill"
+    },
+    "home-v2/HomeV2.dc.html": {
+      "x": 0,
+      "y": 14500,
+      "w": 1440,
+      "h": 1900,
+      "title": "首页重构 · 桌面",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "home-v2/MobileHomeV2.dc.html": {
+      "x": 1520,
+      "y": 14500,
+      "w": 390,
+      "h": 844,
+      "title": "首页重构 · 手机",
+      "is_interactive": true
     }
   },
   "order": [
@@ -271,7 +288,9 @@
     "my-v2/MyCalendar.dc.html",
     "my-v2/MyStats.dc.html",
     "my-v2/MyPush.dc.html",
-    "my-v2/MyAccount.dc.html"
+    "my-v2/MyAccount.dc.html",
+    "home-v2/HomeV2.dc.html",
+    "home-v2/MobileHomeV2.dc.html"
   ],
   "notes": {
     "row1": {
@@ -322,6 +341,13 @@
       "text": "我的 · 重构版（收藏、日历、统计、推送、账号）",
       "kind": "title1",
       "maxW": 7520
+    },
+    "row8": {
+      "x": 0,
+      "y": 14200,
+      "text": "首页 · 重构版",
+      "kind": "title1",
+      "maxW": 1910
     }
   },
   "designSystems": []

@@ -6,24 +6,27 @@ import {
   serverTimeZone,
   versionTags,
   zonedDate,
+  zonedTimeToUtc,
   type Category,
   type FavoriteFolder,
   type FavoriteItem,
   type FavoritesData,
+  type FollowItem,
   type HistoryEntry,
   type HomeData,
   type LineInfo,
   type Paged,
   type PlayInfo,
   type SkipPrefs,
+  type UpNextItem,
   type VideoCard,
   type VideoDetail,
 } from '@vodhub/shared';
-import { and, asc, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import { areaTokens } from '../collector/area.ts';
 import type { Db } from '../db/client.ts';
 import { categories, episodes, favoriteFolders, favorites, playLines, sources, subscriptions, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
-import type { FollowService } from '../follow/service.ts';
+import { seenFromHistory, type FollowService } from '../follow/service.ts';
 import type { HealthService } from '../health/service.ts';
 import type { HlsProxy } from '../hls/proxy.ts';
 import type { SettingsService } from './settings.ts';
@@ -415,13 +418,70 @@ export class CatalogService {
   async home(userKey: string): Promise<HomeData> {
     const hidden = new Set(await this.people.hiddenCategories(userKey));
     const cats = (await this.categories()).filter((c) => !hidden.has(c.slug));
-    const [continueWatching, followUpdates, ...latest] = await Promise.all([
-      // 6 部：宽屏一行（6 列）、手机两行（3 列）；4 列时前端只显示 4 部
-      this.history(userKey, 6),
+    const tz = await this.timezone(userKey);
+    const dayStart = new Date(zonedTimeToUtc(zonedDate(Date.now(), tz), 0, tz));
+    const [recent, followUpdates, todayRows, ...latest] = await Promise.all([
+      this.history(userKey, 20),
       this.follows.homeUpdates(userKey),
+      this.db
+        .select({ cat: videos.categoryId, n: sql<number>`count(*)::int` })
+        .from(videos)
+        .where(and(hasEnabledSource, gte(videos.updatedAt, dayStart)))
+        .groupBy(videos.categoryId),
       ...cats.map((c) => this.list({ category: c.slug, page: 1, pageSize: 12 }).then((p) => ({ category: c, items: p.items }))),
     ]);
-    return { continueWatching, followUpdates, latest };
+    const today = new Map(todayRows.map((r) => [r.cat, r.n]));
+    return {
+      // 6 部：宽屏一行（6 列）、手机两行（3 列）；4 列时前端只显示 4 部
+      continueWatching: recent.slice(0, 6),
+      followUpdates,
+      upNext: await this.upNext(recent, followUpdates),
+      latest: latest.map((b) => ({ ...b, todayCount: today.get(b.category.id) ?? 0 })),
+    };
+  }
+
+  /**
+   * 首页“接着看”：追剧有新集的，加上最近看过还没看完（或下一集已经出了）的，按影片去重，
+   * 按最近动静（新集到达、最后一次观看，取较晚的）排，最多 8 部。
+   */
+  private async upNext(recent: (HistoryEntry & { video: VideoCard })[], follows: FollowItem[]): Promise<UpNextItem[]> {
+    const byVideo = new Map(recent.map(({ video, ...h }) => [video.id, h]));
+    const items: Omit<UpNextItem, 'backdrop'>[] = [];
+    const seen = new Set<number>();
+    for (const f of follows) {
+      if (!f.cta) continue;
+      const h = byVideo.get(f.video.id) ?? null;
+      items.push({
+        video: f.video,
+        following: true,
+        newEps: f.newEps,
+        freshEps: f.freshEps,
+        history: h,
+        cta: f.cta,
+        at: h && h.updatedAt > f.video.updatedAt ? h.updatedAt : f.video.updatedAt,
+      });
+      seen.add(f.video.id);
+    }
+    for (const { video, ...h } of recent) {
+      if (seen.has(video.id)) continue;
+      const s = seenFromHistory(h);
+      let cta: UpNextItem['cta'] | null = null;
+      if (s && !s.done) cta = { label: `继续 ${h.epLabel}`, epKey: h.epKey };
+      else if (s?.kind === 'n' && video.latestEp != null && s.current < video.latestEp)
+        cta = { label: `看 第 ${s.current + 1} 集`, epKey: `n${s.current + 1}` };
+      if (!cta) continue;
+      items.push({ video, following: false, newEps: 0, freshEps: 0, history: h, cta, at: h.updatedAt });
+      seen.add(video.id);
+    }
+    items.sort((a, b) => b.at.localeCompare(a.at));
+    const top = items.slice(0, 8);
+    if (!top.length) return [];
+    const rows = await this.db
+      .select({ id: videos.id, backdrop: backdropUrl })
+      .from(videos)
+      .where(inArray(videos.id, top.map((i) => i.video.id)));
+    const backdrops = new Map(rows.map((r) => [r.id, r.backdrop]));
+    return top.map((i) => ({ ...i, backdrop: backdrops.get(i.video.id) ?? null }));
   }
 
   // ---------------------------------------------------------------- 收藏

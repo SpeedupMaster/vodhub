@@ -124,11 +124,32 @@ export interface RecommendItem {
   reason: string;
 }
 
+/** 首页“接着看”的一项：追剧有新集的和没看完的合成一个队列 */
+export interface UpNextItem {
+  video: VideoCard;
+  /** 横幅图（TMDB），本站图片代理地址；没有时前端用海报 */
+  backdrop: string | null;
+  following: boolean;
+  /** 在追且没看的集数；不在追为 0 */
+  newEps: number;
+  /** 上次看过以后新出的集数 */
+  freshEps: number;
+  /** 最近一次观看，含进度；还没看过为空 */
+  history: HistoryEntry | null;
+  /** 主按钮：继续 / 下一集 / 开始看 */
+  cta: { label: string; epKey: string | null };
+  /** 排序用：新集到达或最后一次观看，取较晚的 */
+  at: string;
+}
+
 export interface HomeData {
   continueWatching: (HistoryEntry & { video: VideoCard })[];
   /** 追的剧里有新集没看的 */
   followUpdates: FollowItem[];
-  latest: { category: Category; items: VideoCard[] }[];
+  /** 接着看：followUpdates 和没看完的 continueWatching 合并去重，按最近动静排 */
+  upNext: UpNextItem[];
+  /** todayCount：这个分类今天（用户时区）有新集的影片数 */
+  latest: { category: Category; items: VideoCard[]; todayCount: number }[];
 }
 
 export interface SourceSummary {
