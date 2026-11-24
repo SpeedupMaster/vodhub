@@ -512,8 +512,8 @@ async function merge() {
 .vt th:first-child, .vt td:first-child { padding-left: 18px; }
 .vt th:last-child, .vt td:last-child { padding-right: 18px; }
 .vt tbody tr:not(.none) { cursor: pointer; }
-.vt tbody tr:not(.none):hover td { background: var(--surface-2); }
-.vt tr.on td { background: #1d1a16; }
+.vt tbody tr:not(.none):hover td { background: rgb(244 239 230 / 0.03); }
+.vt tr.on td { background: rgb(242 166 59 / 0.06); }
 .vt tr.on td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .c-id { width: 64px; }
 .c-src { width: 56px; text-align: center; }

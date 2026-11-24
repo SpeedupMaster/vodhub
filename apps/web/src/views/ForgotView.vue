@@ -71,21 +71,25 @@ function goLogin() {
 <template>
   <div class="login">
     <div class="panel card">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z" /></svg></span>
+        <span class="brand-name title-serif">VodHub</span>
+      </div>
       <h1 class="title-serif">找回密码</h1>
 
       <template v-if="available === false">
         <p class="muted">这个站点没有配置邮件服务，不能自助找回密码。请联系管理员在后台“用户”里重置。</p>
-        <p class="faint small">站长忘记密码：在服务器的 <span class="mono">.env</span> 里加 <span class="mono">RESET_OWNER_PASSWORD=true</span> 并重启。</p>
+        <p class="faint small tip-box">站长忘记密码：在服务器的 <span class="mono">.env</span> 里加 <span class="mono">RESET_OWNER_PASSWORD=true</span> 并重启。</p>
       </template>
 
       <form v-else-if="step === 'ask'" class="form" @submit.prevent="send">
-        <p class="muted">验证码会发到你在“推送设置”里验证过的邮箱。</p>
+        <p class="muted small">验证码会发到你在“推送设置”里验证过的邮箱。</p>
         <label class="field">
           用户名或邮箱
           <input v-model="login" class="input" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus />
         </label>
         <p v-if="error" class="error-box" role="alert">{{ error }}</p>
-        <button class="btn primary" type="submit" :disabled="busy || !login.trim() || available === null">{{ busy ? '发送中…' : '发送验证码' }}</button>
+        <button class="btn primary submit" type="submit" :disabled="busy || !login.trim() || available === null">{{ busy ? '发送中…' : '发送验证码' }}</button>
       </form>
 
       <template v-else-if="step === 'code'">
@@ -110,24 +114,53 @@ function goLogin() {
           <input v-model="password2" class="input" type="password" autocomplete="new-password" required />
         </label>
         <p v-if="error" class="error-box" role="alert">{{ error }}</p>
-        <button class="btn primary" type="submit" :disabled="busy || code.trim().length !== 6 || password.length < 8 || !password2">
+        <button class="btn primary submit" type="submit" :disabled="busy || code.trim().length !== 6 || password.length < 8 || !password2">
           {{ busy ? '提交中…' : '设置新密码并登录' }}
         </button>
         <button class="btn ghost small" type="button" :disabled="busy" @click="(step = 'ask'), (error = '')">重新发送验证码</button>
       </form>
 
-      <p class="faint small"><RouterLink to="/login" class="link">返回登录</RouterLink></p>
+      <div class="auth-foot">
+        <RouterLink to="/login" class="link small">← 返回登录</RouterLink>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-.panel { width: min(400px, 100%); padding: 32px; display: grid; gap: 16px; }
+.login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 28px 20px;
+  background: radial-gradient(ellipse 64% 48% at 50% 0%, rgb(242 166 59 / 0.11), transparent 72%), var(--bg);
+}
+.panel {
+  width: min(420px, 100%);
+  padding: 34px 32px 28px;
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-lg), var(--rim);
+  display: grid;
+  gap: 18px;
+}
+.brand { display: inline-flex; align-items: center; gap: 10px; }
+.mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 4px 12px rgb(242 166 59 / 0.28);
+}
+.brand-name { font-size: 19px; color: var(--text); }
 .form { display: grid; gap: 16px; }
-h1 { margin: 0; font-size: 28px; color: var(--accent); }
+h1 { margin: 0; font-size: 26px; line-height: 1.25; color: var(--text); }
 p { margin: 0; }
 .small { font-size: 13px; }
-.code { font-family: var(--mono); letter-spacing: 0.3em; font-size: 18px; }
-.link { color: var(--accent); text-decoration: underline; }
+.tip-box { padding: 11px 13px; border-radius: var(--radius); background: var(--surface-0); border: 1px solid var(--line-soft); line-height: 1.6; }
+.code { font-family: var(--mono); letter-spacing: 0.3em; font-size: 18px; text-align: center; }
+.submit { min-height: 44px; border-radius: var(--radius); font-size: 15px; }
+.auth-foot { padding-top: 14px; border-top: 1px solid var(--line-soft); }
 </style>

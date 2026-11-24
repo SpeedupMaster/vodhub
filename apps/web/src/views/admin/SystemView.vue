@@ -686,26 +686,28 @@ const every = (t: AdminTask) => (t.intervalMin >= 1440 ? `每 ${t.intervalMin / 
 </template>
 
 <style scoped>
-/* 顶部服务状态：一排可点的卡片，跳到下面对应的设置 */
-.svc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 10px; }
-.svc { display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
-.svc:hover { border-color: #3a352f; }
-.svc.bad { border-color: #3a231e; background: #1a1311; }
-.svc.warn { border-color: #3a3320; }
+/* 顶部服务状态：宽屏六列一行，中屏三列两行，窄屏两列三行，彻底消除参差 */
+.svc-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1220px) { .svc-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .svc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+.svc { display: grid; gap: 3px; padding: 14px 16px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--rim); color: var(--text); text-decoration: none; transition: border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+.svc:hover { border-color: var(--line-strong); transform: translateY(-2px); background: var(--surface-2); color: var(--text); }
+.svc.bad { border-color: rgb(234 111 94 / 0.32); background: rgb(234 111 94 / 0.06); }
+.svc.warn { border-color: rgb(242 207 91 / 0.3); }
 .svc-k { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
-.svc-v { font-size: 16px; font-weight: 700; }
+.svc-v { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .svc.bad .svc-v { color: var(--bad-text); }
 .svc.warn .svc-v { color: var(--warn); }
 .svc.off .svc-v { color: var(--text-3); }
 .svc-s { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 每块设置：面板样式，标题行带分隔线 */
-.pad { padding: 0 18px 18px; display: grid; gap: 12px; scroll-margin-top: 72px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.pad { padding: 0 20px 20px; display: grid; gap: 14px; scroll-margin-top: 72px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--rim); }
 .pad.flash { animation: hl 1.4s ease-out; }
 @keyframes hl { from { border-color: var(--accent); } }
 @media (prefers-reduced-motion: reduce) { .pad.flash { animation: none; } }
-.sh { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 -18px; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
-.sh h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.sh { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 -20px; padding: 14px 20px; border-bottom: 1px solid var(--line-soft); }
+.sh h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .small { font-size: 13px; }
 .pad p { margin: 0; }
 .pad a { color: var(--accent); }

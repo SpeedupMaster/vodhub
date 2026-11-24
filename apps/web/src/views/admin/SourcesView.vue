@@ -948,8 +948,8 @@ code { font-family: var(--mono); color: var(--accent); }
 /* 源列表：整行可点，选中行左侧一条强调色 */
 .src-table td { vertical-align: middle; }
 .src-table tbody tr { cursor: pointer; }
-.src-table tbody tr:hover td { background: var(--surface-2); }
-.src-table tbody tr.sel td { background: #1d1a16; }
+.src-table tbody tr:hover td { background: rgb(244 239 230 / 0.03); }
+.src-table tbody tr.sel td { background: rgb(242 166 59 / 0.06); }
 .src-table tbody tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .src-table tbody tr.off .src-name, .src-table tbody tr.off .score { opacity: 0.55; }
 .src-cell { display: grid; grid-template-columns: 8px minmax(0, 1fr); column-gap: 10px; align-items: center; min-width: 200px; }
@@ -1029,8 +1029,8 @@ code { font-family: var(--mono); color: var(--accent); }
 .log .brk { color: var(--warn); }
 
 /* 弹窗：新增/编辑、分类绑定 */
-.modal { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; padding: 20px; }
-.dialog { width: min(520px, 100%); max-height: calc(100vh - 40px); overflow: auto; padding: 24px; display: grid; gap: 14px; }
+.modal { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.65); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 20px; }
+.dialog { width: min(520px, 100%); max-height: calc(100vh - 40px); overflow: auto; padding: 24px; display: grid; gap: 14px; border-radius: var(--r-lg); box-shadow: var(--shadow-lg), var(--rim); }
 .dialog h2 { margin: 0; font-size: 20px; }
 .dialog p { margin: 0; font-size: 13px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

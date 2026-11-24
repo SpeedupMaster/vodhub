@@ -354,11 +354,11 @@ function hours(sec: number) {
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .row.end { justify-content: flex-end; align-items: center; }
 .check { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); cursor: pointer; font-weight: 400; }
-.created { display: grid; gap: 8px; padding: 12px 14px; border-radius: 10px; background: #2e2614; }
+.created { display: grid; gap: 8px; padding: 14px 16px; border-radius: var(--radius); background: var(--accent-soft); border: 1px solid var(--accent-border); }
 .code { font-size: 20px; letter-spacing: 0.06em; color: var(--accent); user-select: all; word-break: break-all; }
 .list { list-style: none; margin: 0; display: grid; }
 .list:not(.panel-b) { padding: 0; }
-.list li { display: flex; align-items: center; gap: 10px 12px; padding: 12px 0; border-top: 1px solid var(--row-line); flex-wrap: wrap; }
+.list li { display: flex; align-items: center; gap: 10px 12px; padding: 13px 0; border-top: 1px solid var(--row-line); flex-wrap: wrap; }
 .list li:first-child { border-top: 0; }
 .list li.off .lmain { opacity: 0.6; }
 .users.panel-b { padding-top: 4px; padding-bottom: 4px; }
@@ -370,9 +370,9 @@ function hours(sec: number) {
 .ops { display: flex; gap: 4px; flex-wrap: wrap; }
 .users li { align-items: flex-start; }
 .users .ops, .users li > .btn { align-self: center; }
-.avatar { flex: none; width: 34px; height: 34px; border-radius: 999px; display: grid; place-items: center; background: var(--surface-2); color: var(--accent); font-weight: 700; }
-.backdrop { position: fixed; inset: 0; z-index: 70; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; padding: 20px; }
-.dialog { width: min(420px, 100%); padding: 22px; display: grid; gap: 12px; }
+.avatar { flex: none; width: 36px; height: 36px; border-radius: 999px; display: grid; place-items: center; background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent); font-weight: 700; }
+.backdrop { position: fixed; inset: 0; z-index: 70; background: rgb(0 0 0 / 0.65); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 20px; }
+.dialog { width: min(420px, 100%); padding: 24px; display: grid; gap: 12px; border-radius: var(--r-lg); box-shadow: var(--shadow-lg), var(--rim); }
 .dialog h2 { margin: 0; font-size: 18px; }
 .dialog p { margin: 0; }
 </style>

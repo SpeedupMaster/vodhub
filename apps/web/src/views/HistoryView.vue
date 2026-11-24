@@ -84,7 +84,7 @@ async function remove(videoId: number) {
     </div>
 
     <section v-for="g in groups" :key="g.label" class="group" :aria-label="g.label">
-      <h2 class="glabel">{{ g.label }}</h2>
+      <h2 class="glabel"><span>{{ g.label }}</span><span class="gcount mono">{{ g.items.length }}</span></h2>
       <ul class="list">
         <li v-for="h in g.items" :key="h.videoId" class="item card">
           <!-- 封面和片名都直接接着播 -->
@@ -132,22 +132,39 @@ async function remove(videoId: number) {
 </template>
 
 <style scoped>
-.head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
-.heading { margin: 0; font-size: 28px; }
-.count { font-size: 14px; }
-.blank { display: grid; gap: 8px; justify-items: start; padding: 24px; margin-top: 12px; }
+.head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+.heading { margin: 0; font-size: 32px; }
+.count { font-size: 14px; font-variant-numeric: tabular-nums; }
+.blank { display: grid; gap: 10px; justify-items: center; text-align: center; padding: 52px 24px; margin-top: 12px; border-radius: var(--r-lg); }
 .blank p { margin: 0; }
-.group { margin-top: 22px; }
-.glabel { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text-2); letter-spacing: 0.04em; }
+.group { margin-top: 26px; }
+.glabel {
+  margin: 0 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  letter-spacing: 0.02em;
+}
+.glabel::after { content: ''; flex: 1; height: 1px; background: var(--line-soft); }
+.gcount { font-size: 11.5px; font-weight: 500; color: var(--text-3); padding: 1px 7px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line-soft); }
 /* 宽屏两三列，窄屏一列 */
-.list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; }
-.item { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 14px; padding: 12px; transition: border-color 0.15s; }
-.item:hover { border-color: var(--text-3); }
+.list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
+.item {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 15px;
+  padding: 13px;
+  transition: border-color var(--t-fast) var(--ease), transform var(--t-mid) var(--ease), box-shadow var(--t-mid) var(--ease);
+}
+.item:hover { border-color: var(--line-strong); transform: translateY(-2px); box-shadow: var(--shadow-md), var(--rim); }
 
-.cover { position: relative; display: block; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--surface-2); }
-.cover img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.25s; }
-.ph { display: grid; place-items: center; height: 100%; font-size: 22px; color: var(--text-3); background: #1c1916; }
-.play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgb(0 0 0 / 0.45); opacity: 0; transition: opacity 0.15s; }
+.cover { position: relative; display: block; aspect-ratio: 2 / 3; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); box-shadow: inset 0 0 0 1px rgb(255 248 235 / 0.08); }
+.cover img { width: 100%; height: 100%; object-fit: cover; transition: transform 300ms var(--ease); }
+.ph { display: grid; place-items: center; height: 100%; font-size: 22px; color: var(--text-3); background: linear-gradient(155deg, #211d19, #13110f); }
+.play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgb(12 11 10 / 0.48); opacity: 0; transition: opacity var(--t-fast) var(--ease); }
 .cover:hover .play, .cover:focus-visible .play { opacity: 1; }
 .cover:hover img { transform: scale(1.05); }
 
@@ -155,20 +172,20 @@ async function remove(videoId: number) {
 .top { display: flex; align-items: flex-start; gap: 8px; }
 .name { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name:hover { color: var(--accent); }
-.del { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -4px 0 0; border: 0; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
-.del:hover { background: var(--surface-2); color: var(--bad); }
+.del { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -4px 0 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-3); cursor: pointer; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.del:hover { background: var(--bad-soft); color: var(--bad-text); }
 .meta { font-size: 12px; }
 
 .prog { display: grid; gap: 6px; margin-top: auto; padding-top: 8px; }
 .pline { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; color: var(--text-2); }
-.pline strong { color: var(--text); font-weight: 500; }
+.pline strong { color: var(--text); font-weight: 600; }
 .pline .mono { font-size: 12px; white-space: nowrap; }
-.bar { height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
-.bar i { display: block; height: 100%; min-width: 3px; border-radius: 2px; background: var(--accent); }
+.bar { height: 4px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.bar i { display: block; height: 100%; min-width: 3px; border-radius: 99px; background: var(--accent); }
 .bar i.done { background: var(--ok); }
 
-.foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
-.go { min-height: 30px; }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.go { min-height: 30px; border-radius: 999px; padding: 0 13px; }
 @media (max-width: 480px) {
   .list { grid-template-columns: 1fr; }
   .item { grid-template-columns: 72px minmax(0, 1fr); gap: 12px; }

@@ -221,22 +221,22 @@ async function copyCodes() {
 .set-body p { margin: 0; }
 .set-body .input { width: 100%; min-width: 0; }
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
-.shield { flex: 0 0 48px; height: 48px; border-radius: 12px; background: var(--surface-2); color: var(--text-3); display: grid; place-items: center; }
-.shield.on { background: rgb(79 192 141 / 0.12); color: #7fd8ae; }
-.top-text { flex: 1 1 280px; display: grid; gap: 2px; min-width: 0; }
+.shield { flex: 0 0 46px; height: 46px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line-soft); color: var(--text-3); display: grid; place-items: center; }
+.shield.on { background: var(--ok-soft); border-color: transparent; color: var(--ok-text); }
+.top-text { flex: 1 1 280px; display: grid; gap: 3px; min-width: 0; }
 .title-row { display: flex; align-items: center; gap: 8px; }
-h2 { margin: 0; font-size: 18px; font-weight: 700; }
-.state { font-size: 12px; color: var(--text-3); }
-.state.on { color: #7fd8ae; }
-.desc { font-size: 13px; color: var(--text-3); }
+h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.state { font-size: 12px; color: var(--text-3); padding: 1px 8px; border-radius: 999px; background: var(--surface-2); }
+.state.on { background: var(--ok-soft); color: var(--ok-text); font-weight: 600; }
+.desc { font-size: 13px; color: var(--text-3); line-height: 1.55; }
 .desc b { color: var(--text); }
-.danger { color: #ff9c8c; }
+.danger { color: var(--bad-text); }
 .ops { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ops .btn { max-width: 100%; white-space: normal; }
 .small { font-size: 13px; }
-.ok { color: var(--ok); }
-.bad { color: var(--bad); }
-.form, .codes-step { display: grid; gap: 14px; max-width: 460px; padding-top: 16px; border-top: 1px solid #221f1c; }
+.ok { color: var(--ok-text); }
+.bad { color: var(--bad-text); }
+.form, .codes-step { display: grid; gap: 14px; max-width: 460px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
 .qr { width: 200px; max-width: 100%; aspect-ratio: 1; padding: 8px; border-radius: 10px; background: #fff; color: #000; }
 .qr :deep(svg) { width: 100%; height: 100%; display: block; }
 .secret { margin: 8px 0 4px; word-break: break-all; font-size: 15px; letter-spacing: 0.05em; }

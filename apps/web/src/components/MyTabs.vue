@@ -27,14 +27,43 @@ const TABS = [
       :aria-current="active(t.to) ? 'page' : undefined"
     >
       {{ t.label }}
-      <span v-if="t.to === '/following' && followCount != null" class="mono">{{ followCount }}</span>
+      <span v-if="t.to === '/following' && followCount != null" class="mono cnt">{{ followCount }}</span>
     </RouterLink>
   </nav>
 </template>
 
 <style scoped>
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.tab { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 999px; color: var(--text-2); }
-.tab:hover { color: var(--text); }
-.tab.on { background: var(--surface-2); color: var(--accent); }
+.tabs {
+  display: inline-flex;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--rim);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 13.5px;
+  white-space: nowrap;
+  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.tab:hover { color: var(--text); background: rgb(244 239 230 / 0.045); }
+.tab.on {
+  background: var(--surface-3);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: var(--rim);
+}
+.cnt { font-size: 12px; opacity: 0.85; }
 </style>

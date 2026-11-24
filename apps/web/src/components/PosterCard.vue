@@ -25,6 +25,10 @@ const status = computed(() => {
         @error="broken = true"
       />
       <div v-else class="placeholder title-serif" aria-hidden="true">{{ video.title.slice(0, 2) }}</div>
+      <span class="scrim" aria-hidden="true" />
+      <span class="hover-play" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" /></svg>
+      </span>
       <span v-if="badge" class="badge-new">{{ badge }}</span>
       <span v-if="status" class="status">{{ status }}</span>
       <div v-if="progress !== undefined" class="progress" aria-hidden="true">
@@ -37,16 +41,127 @@ const status = computed(() => {
 </template>
 
 <style scoped>
-.poster-card { display: grid; gap: 6px; min-width: 0; }
-.cover { position: relative; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: var(--surface-2); }
-.cover img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.25s; }
-.poster-card:hover img { transform: scale(1.04); }
-.placeholder { display: grid; place-items: center; height: 100%; font-size: 30px; color: var(--text-3); background: #1c1916; }
-.status { position: absolute; right: 6px; bottom: 6px; max-width: calc(100% - 12px); padding: 1px 6px; border-radius: 4px; font-size: 12px; background: rgb(0 0 0 / 0.72); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.badge-new { position: absolute; left: 6px; top: 6px; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 700; background: var(--accent); color: var(--accent-ink); }
+.poster-card {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  align-content: start;
+}
+.cover {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface-2);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.34), inset 0 0 0 1px rgb(255 248 235 / 0.08);
+  transition: transform var(--t-mid) var(--ease), box-shadow var(--t-mid) var(--ease);
+}
+.poster-card:hover .cover,
+.poster-card:focus-visible .cover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 32px rgb(0 0 0 / 0.52), 0 0 0 1px rgb(242 166 59 / 0.35);
+}
+.cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 340ms var(--ease);
+}
+.poster-card:hover img { transform: scale(1.045); }
+.placeholder {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font-size: 30px;
+  color: var(--text-3);
+  background: linear-gradient(155deg, #211d19, #13110f);
+}
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 58%, rgb(10 9 8 / 0.78) 100%);
+  pointer-events: none;
+}
+.hover-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  background: rgb(16 14 12 / 0.78);
+  border: 1px solid rgb(255 248 235 / 0.22);
+  backdrop-filter: blur(8px);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.86);
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-mid) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  pointer-events: none;
+}
+.poster-card:hover .hover-play,
+.poster-card:focus-visible .hover-play {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.status {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  max-width: calc(100% - 14px);
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  background: rgb(12 11 10 / 0.76);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgb(255 248 235 / 0.08);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.badge-new {
+  position: absolute;
+  left: 7px;
+  top: 7px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+}
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgb(255 255 255 / 0.18); }
 .progress i { display: block; height: 100%; background: var(--accent); }
-.name { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.38;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color var(--t-fast) var(--ease);
+}
 .poster-card:hover .name { color: var(--accent); }
-.meta { font-size: 12px; margin-top: -4px; min-height: 1em; }
+.meta {
+  font-size: 12px;
+  margin-top: -4px;
+  min-height: 1.2em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: none) {
+  .hover-play { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cover, .cover img, .hover-play { transition: none; }
+  .poster-card:hover .cover, .poster-card:hover img { transform: none; }
+}
 </style>

@@ -321,10 +321,11 @@ const stamp = computed(() => (updatedAt.value ? updatedAt.value.toLocaleTimeStri
 .un .nm { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ust { font-size: 11px; color: var(--text-3); }
 .cells { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; }
-.cell { display: inline-block; height: 22px; min-width: 5px; border-radius: 3px; background: var(--surface-2); }
+.cell { display: inline-block; height: 22px; min-width: 5px; border-radius: 4px; background: var(--surface-2); transition: transform var(--t-fast) var(--ease), filter var(--t-fast) var(--ease); }
+.cells .cell:hover { transform: scaleY(1.12); filter: brightness(1.15); }
 .cell.ok { background: var(--ok); }
 .cell.warn { background: var(--warn); }
-.cell.bad { background: #b0473b; }
+.cell.bad { background: #c55346; }
 .pct { text-align: right; font-size: 13px; }
 .ok { color: var(--ok); }
 .warn { color: var(--warn); }

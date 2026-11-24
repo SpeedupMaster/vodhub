@@ -587,7 +587,7 @@ code { font-size: 12px; }
 /* 调试器 */
 .dbg { display: grid; gap: 14px; }
 .dbg-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
-.field.grow { flex: 1 1 320px; }
+.field.grow { flex: 1 1 200px; }
 .stepper { display: flex; align-items: center; gap: 6px; min-height: 40px; }
 .stepper .btn { min-width: 36px; }
 .thr { min-width: 34px; text-align: center; color: var(--text); font-size: 15px; }
@@ -636,8 +636,8 @@ tr.hit td { background: rgb(124 156 255 / 0.06); }
 .more { justify-self: center; }
 
 /* 弹窗 */
-.modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 0.6); }
-.dialog { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 20px; display: grid; gap: 14px; }
+.modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 0.65); backdrop-filter: blur(6px); }
+.dialog { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 22px 24px; display: grid; gap: 14px; border-radius: var(--r-lg); box-shadow: var(--shadow-lg), var(--rim); }
 .dialog .h2 { margin: 0; font-size: 18px; }
 .two { display: grid; grid-template-columns: 1fr 120px; gap: 12px; }
 .row.end { justify-content: flex-end; }

@@ -123,12 +123,18 @@ const playTo = computed(() => {
 </script>
 
 <template>
-  <div class="container page">
+  <div class="detail-wrap">
+    <div v-if="detail && (detail.video.backdrop || (detail.video.poster && !brokenPoster))" class="backdrop" :class="{ ambient: !detail.video.backdrop }" aria-hidden="true">
+      <img
+        :src="detail.video.backdrop || detail.video.poster!"
+        alt=""
+        referrerpolicy="no-referrer"
+        @error="detail.video.backdrop ? (detail.video.backdrop = null) : (brokenPoster = true)"
+      />
+    </div>
+  <div class="container page detail-inner">
     <p v-if="error" class="error-box">{{ error }}</p>
     <template v-else-if="detail">
-      <div v-if="detail.video.backdrop" class="backdrop" aria-hidden="true">
-        <img :src="detail.video.backdrop" alt="" @error="detail.video.backdrop = null" />
-      </div>
       <section class="hero">
         <div class="poster">
           <img v-if="detail.video.poster && !brokenPoster" :src="`${detail.video.poster}&w=600`" :alt="detail.video.title" @error="brokenPoster = true" />
@@ -242,33 +248,77 @@ const playTo = computed(() => {
     </template>
     <p v-else class="empty">加载中…</p>
   </div>
+  </div>
 </template>
 
 <style scoped>
-.backdrop { position: absolute; left: 0; right: 0; top: 60px; height: 420px; z-index: -1; overflow: hidden; }
-.backdrop img { width: 100%; height: 100%; object-fit: cover; opacity: 0.28; mask-image: linear-gradient(to bottom, #000 30%, transparent); -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent); }
-.rating { color: var(--warn); }
-.hero { display: grid; grid-template-columns: 240px 1fr; gap: 32px; }
-.poster { aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: var(--surface-2); }
+.detail-wrap { position: relative; isolation: isolate; overflow-x: clip; }
+.detail-inner { position: relative; z-index: 1; }
+.backdrop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 460px;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.34;
+  mask-image: linear-gradient(to bottom, #000 18%, transparent 96%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 18%, transparent 96%);
+}
+.backdrop.ambient img {
+  opacity: 0.24;
+  filter: blur(46px) saturate(1.35);
+  transform: scale(1.2);
+}
+.rating { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+.hero { display: grid; grid-template-columns: 248px 1fr; gap: 36px; align-items: start; }
+.poster {
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--surface-2);
+  box-shadow: var(--shadow-lg), 0 0 0 1px rgb(255 248 235 / 0.12);
+}
 .poster img { width: 100%; height: 100%; object-fit: cover; }
-.ph { display: grid; place-items: center; height: 100%; font-size: 48px; color: var(--text-3); }
-.info { display: grid; align-content: start; gap: 14px; min-width: 0; }
-h1 { margin: 0; font-size: 36px; line-height: 1.25; }
+.ph { display: grid; place-items: center; height: 100%; font-size: 48px; color: var(--text-3); background: linear-gradient(155deg, #211d19, #13110f); }
+.info { display: grid; align-content: start; gap: 15px; min-width: 0; }
+h1 { margin: 0; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.22; letter-spacing: -0.015em; }
 .tags { gap: 6px; }
-.meta { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
+.meta { display: grid; grid-template-columns: auto 1fr; gap: 5px 16px; margin: 0; font-size: 14px; line-height: 1.55; }
 .meta dt { color: var(--text-3); }
-.meta dd { margin: 0; }
-.desc { margin: 0; max-width: 760px; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.meta dd { margin: 0; color: var(--text-2); }
+.desc {
+  margin: 0;
+  max-width: 760px;
+  color: var(--text-2);
+  line-height: 1.72;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .desc.open { display: block; }
-.actions { margin-top: 6px; gap: 8px; }
-.following { color: var(--accent); border-color: var(--accent); }
+.actions { margin-top: 6px; gap: 10px; }
+.actions .btn.primary { min-height: 44px; padding: 0 22px; border-radius: 999px; font-size: 15px; }
+.actions .btn:not(.primary) { min-height: 44px; border-radius: 999px; }
+.following { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
 .bell { width: 44px; padding: 0; color: var(--text-3); }
-.bell.on { color: var(--accent); }
+.bell.on { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
 .hint { margin: 0; font-size: 13px; }
-.hint a { color: var(--accent); }
-.lines { gap: 6px; margin-bottom: 14px; }
+.hint a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.eps { margin-top: 8px; }
+.lines { gap: 6px; margin-bottom: 16px; }
+.similar { margin-top: 12px; }
 @media (max-width: 720px) {
-  .hero { grid-template-columns: 120px 1fr; gap: 16px; }
+  .hero { grid-template-columns: 124px 1fr; gap: 18px; }
   h1 { font-size: 24px; }
   .desc { grid-column: 1 / -1; }
 }
