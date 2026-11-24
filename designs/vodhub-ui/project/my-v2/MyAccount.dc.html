@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 账号 · 重构</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6">
+
+  <header style="border-bottom: 1px solid #221F1C">
+    <div style="max-width: 1360px; margin: 0 auto; padding: 12px 32px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px">
+      <a href="../Main.dc.html" style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 24px; color: {{accent}}">VodHub</a>
+      <nav aria-label="主导航" style="display: flex; flex-wrap: wrap; gap: 24px; font-size: 16px">
+        <a href="../Main.dc.html" style="color: #D9D2C8">首页</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电视剧</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电影</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">综艺</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">动漫</a>
+      </nav>
+      <label style="flex: 1 1 280px; max-width: 450px; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-radius: 999px; border: 1px solid #2C2824; background: #171513; color: #8F877D">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"></path></svg>
+        <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜索</span>
+        <input type="search" placeholder="片名、拼音首字母、演员" style="flex: 1; min-width: 0; border: 0; background: transparent; color: #F2EEE8; font: inherit; font-size: 15px; outline: none">
+      </label>
+      <nav aria-label="我的" style="margin-left: auto; display: flex; gap: 24px; font-size: 16px">
+        <a href="../following-v2/FollowingV2.dc.html" style="color: #F2EEE8; font-weight: 700">我的追剧</a>
+        <a href="MyAccount.dc.html" style="color: #D9D2C8">观看记录</a>
+        <a href="../admin-v2/Dashboard.dc.html" style="color: #D9D2C8">管理</a>
+      </nav>
+    </div>
+  </header>
+
+  <main style="max-width: 1360px; margin: 0 auto; padding: 32px 32px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+      <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px">
+        <h1 style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 34px; line-height: 1.2">账号</h1>
+        <span style="font-size: 14px; color: #B5ADA3">站长 · 已开启两步验证 · 3 台设备登录中</span>
+      </div>
+      <nav aria-label="我的" style="display: flex; flex-wrap: wrap; gap: 4px">
+        <a href="../following-v2/FollowingV2.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center; gap: 6px">追剧 <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">7</span></a>
+        <a href="MyFavorites.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">收藏</a>
+        <a href="MyCalendar.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">更新日历</a>
+        <a href="MyStats.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">观看统计</a>
+        <a href="MyPush.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">推送设置</a>
+        <a href="MyAccount.dc.html" aria-current="page" style="min-height: 40px; padding: 0 16px; border-radius: 999px; background: #201D1A; color: {{accent}}; display: inline-flex; align-items: center">账号</a>
+      </nav>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start">
+      <nav aria-label="账号设置" style="flex: 1 1 220px; max-width: 100%; display: flex; flex-direction: column; gap: 2px">
+        <div style="display: flex; align-items: center; gap: 12px; padding: 4px 12px 18px">
+          <span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 999px; background: #33291F; color: #F3D9B0; display: flex; align-items: center; justify-content: center; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 20px">站</span>
+          <span style="display: flex; flex-direction: column; line-height: 1.35">
+            <b style="font-size: 16px">[显示名]</b>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #8F877D">@[username]</span>
+          </span>
+        </div>
+        <sc-for list="{{nav}}" as="n" hint-placeholder-count="6">
+          <a href="{{n.href}}" aria-current="{{n.current}}" style="min-height: 40px; padding: 0 12px; border-radius: 10px; display: flex; align-items: center; gap: 10px; background: {{n.bg}}; color: {{n.fg}}; font-weight: {{n.weight}}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{n.icon}}"></path></svg>
+            <span style="flex: 1">{{n.label}}</span>
+            <span style="font-size: 12px; color: {{n.noteColor}}">{{n.note}}</span>
+          </a>
+        </sc-for>
+      </nav>
+
+      <div style="flex: 999 1 640px; min-width: 0; max-width: 860px; display: flex; flex-direction: column; gap: 24px">
+
+        <form id="profile" aria-labelledby="h-profile" style="border-radius: 14px; background: #131110; border: 1px solid #2C2824; overflow: hidden">
+          <div style="padding: 22px 24px; display: flex; flex-direction: column; gap: 16px">
+            <div style="display: flex; align-items: center; gap: 10px">
+              <h2 id="h-profile" style="margin: 0; font-size: 18px; font-weight: 700">资料</h2>
+              <span style="padding: 0 8px; border-radius: 999px; background: #2A2116; color: {{accent}}; font-size: 12px; font-weight: 700; line-height: 22px">站长</span>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px">
+              <label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #D9D2C8">用户名（登录用）
+                <input value="[username]" autocomplete="username" spellcheck="false" style="height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid #2C2824; background: #0E0D0C; color: #F2EEE8; font: inherit; font-family: 'JetBrains Mono', monospace">
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #D9D2C8">显示名
+                <input value="[显示名]" maxlength="20" style="height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid #2C2824; background: #0E0D0C; color: #F2EEE8; font: inherit">
+              </label>
+            </div>
+          </div>
+          <div style="padding: 12px 24px; border-top: 1px solid #221F1C; background: #171513; display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+            <span style="flex: 1 1 260px; font-size: 13px; color: #8F877D">改了用户名，下次登录要用新的名字。显示名最多 20 个字。</span>
+            <button type="submit" style="height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid #2C2824; background: #201D1A; color: #F2EEE8; font: inherit; font-size: 14px; cursor: pointer">保存</button>
+          </div>
+        </form>
+
+        <section id="tz" aria-labelledby="h-tz" style="border-radius: 14px; background: #131110; border: 1px solid #2C2824; overflow: hidden">
+          <div style="padding: 22px 24px; display: flex; flex-direction: column; gap: 14px">
+            <div style="display: flex; flex-direction: column; gap: 2px">
+              <h2 id="h-tz" style="margin: 0; font-size: 18px; font-weight: 700">时区</h2>
+              <span style="font-size: 13px; color: #8F877D">免打扰时段、每日汇总的推送时间、更新日历和观看统计按这个时区计算</span>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px">
+              <label style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #D9D2C8">选择时区
+                <select style="height: 42px; padding: 0 10px; border-radius: 10px; border: 1px solid #2C2824; background: #0E0D0C; color: #F2EEE8; font: inherit">
+                  <option>跟随服务器（Asia/Shanghai）</option>
+                  <option selected>Asia/Shanghai · UTC+8</option>
+                  <option>Asia/Tokyo · UTC+9</option>
+                  <option>Europe/London · UTC+0</option>
+                </select>
+              </label>
+              <div style="padding: 8px 14px; border-radius: 10px; background: #0E0D0C; border: 1px solid #221F1C; display: flex; flex-direction: column; line-height: 1.35">
+                <span style="font-size: 12px; color: #8F877D">按这个时区，现在是</span>
+                <span style="font-family: 'JetBrains Mono', monospace; font-size: 18px; font-weight: 600">11-24 21:14</span>
+              </div>
+            </div>
+          </div>
+          <div style="padding: 12px 24px; border-top: 1px solid #221F1C; background: #171513; display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+            <span style="flex: 1 1 260px; font-size: 13px; color: #8F877D">这台设备的时区和当前设置一致。</span>
+            <button type="button" style="height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid #2C2824; background: #201D1A; color: #F2EEE8; font: inherit; font-size: 14px; cursor: pointer; opacity: 0.5" disabled>保存</button>
+          </div>
+        </section>
+
+        <section id="library" aria-labelledby="h-lib" style="border-radius: 14px; background: #131110; border: 1px solid #2C2824; overflow: hidden">
+          <div style="padding: 22px 24px; display: flex; flex-direction: column; gap: 14px">
+            <div style="display: flex; flex-direction: column; gap: 2px">
+              <h2 id="h-lib" style="margin: 0; font-size: 18px; font-weight: 700">片库偏好</h2>
+              <span style="font-size: 13px; color: #8F877D">关掉的分类不会出现在首页、顶栏、搜索结果和全站更新日历；追的剧不受影响，只影响你自己</span>
+            </div>
+            <fieldset style="margin: 0; padding: 0; border: 0; display: flex; flex-wrap: wrap; gap: 8px">
+              <legend style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">显示的分类</legend>
+              <sc-for list="{{cats}}" as="c" hint-placeholder-count="7">
+                <label style="height: 40px; padding: 0 14px 0 10px; border-radius: 999px; border: 1px solid {{c.border}}; background: {{c.bg}}; color: {{c.fg}}; display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer">
+                  <input type="checkbox" checked="{{c.on}}" style="width: 16px; height: 16px; margin: 0; accent-color: {{accent}}">
+                  <span style="text-decoration: {{c.deco}}">{{c.name}}</span>
+                </label>
+              </sc-for>
+            </fieldset>
+          </div>
+          <div style="padding: 12px 24px; border-top: 1px solid #221F1C; background: #171513; display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+            <span style="flex: 1 1 260px; font-size: 13px; color: #F3D35C">已隐藏「短剧」「纪录片」，还没保存</span>
+            <button type="button" style="height: 36px; padding: 0 16px; border-radius: 8px; border: 0; background: {{accent}}; color: #1A1206; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer">保存</button>
+          </div>
+        </section>
+
+        <form id="password" aria-labelledby="h-pw" style="border-radius: 14px; background: #131110; border: 1px solid #2C2824; overflow: hidden">
+          <div style="padding: 22px 24px; display: flex; flex-direction: column; gap: 14px">
+            <div style="display: flex; flex-direction: column; gap: 2px">
+              <h2 id="h-pw" style="margin: 0; font-size: 18px; font-weight: 700">修改密码</h2>
+              <span style="font-size: 13px; color: #8F877D">修改后，除了这台设备，其他登录的设备都会退出</span>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px">
+              <label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #D9D2C8">当前密码
+                <input type="password" autocomplete="current-password" style="height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid #2C2824; background: #0E0D0C; color: #F2EEE8; font: inherit">
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #D9D2C8">新密码
+                <input type="password" autocomplete="new-password" minlength="8" style="height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid #2C2824; background: #0E0D0C; color: #F2EEE8; font: inherit">
+                <span aria-hidden="true" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px"><span style="height: 4px; border-radius: 2px; background: {{accent}}"></span><span style="height: 4px; border-radius: 2px; background: {{accent}}"></span><span style="height: 4px; border-radius: 2px; background: #2C2824"></span><span style="height: 4px; border-radius: 2px; background: #2C2824"></span></span>
+                <span style="font-size: 12px; color: #8F877D">至少 8 位</span>
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #D9D2C8">再输一次新密码
+                <input type="password" autocomplete="new-password" aria-invalid="true" style="height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid #E8705F; background: #0E0D0C; color: #F2EEE8; font: inherit">
+                <span style="font-size: 12px; color: #FF9C8C">两次输入的新密码不一样</span>
+              </label>
+            </div>
+          </div>
+          <div style="padding: 12px 24px; border-top: 1px solid #221F1C; background: #171513; display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+            <span style="flex: 1 1 260px; font-size: 13px; color: #8F877D">忘了当前密码？验证过的邮箱可以在登录页找回。</span>
+            <button type="submit" disabled style="height: 36px; padding: 0 16px; border-radius: 8px; border: 0; background: {{accent}}; color: #1A1206; font: inherit; font-size: 14px; font-weight: 700; opacity: 0.5">修改密码</button>
+          </div>
+        </form>
+
+        <section id="twofactor" aria-labelledby="h-2fa" style="border-radius: 14px; background: #131110; border: 1px solid #2C2824; overflow: hidden">
+          <div style="padding: 22px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px">
+            <span aria-hidden="true" style="flex: 0 0 48px; height: 48px; border-radius: 12px; background: rgba(79,192,141,0.12); color: #7FD8AE; display: flex; align-items: center; justify-content: center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path><path d="m9 12 2 2 4-4"></path></svg>
+            </span>
+            <span style="flex: 1 1 280px; display: flex; flex-direction: column; gap: 2px">
+              <span style="display: flex; align-items: center; gap: 8px"><h2 id="h-2fa" style="margin: 0; font-size: 18px; font-weight: 700">两步验证</h2><span style="font-size: 12px; color: #7FD8AE">已开启</span></span>
+              <span style="font-size: 13px; color: #8F877D">登录时除了密码，还要输入验证器 App 里的 6 位数字。还剩 <b style="color: #F2EEE8">8</b> 个恢复码。</span>
+            </span>
+            <button type="button" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2C2824; background: transparent; color: #D9D2C8; font: inherit; font-size: 13px; cursor: pointer">重新生成恢复码</button>
+            <button type="button" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2C2824; background: transparent; color: #FF9C8C; font: inherit; font-size: 13px; cursor: pointer">关闭</button>
+          </div>
+        </section>
+
+        <section id="sessions" aria-labelledby="h-sess" style="border-radius: 14px; background: #131110; border: 1px solid #2C2824; overflow: hidden">
+          <div style="padding: 22px 24px 8px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px">
+            <span style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 2px">
+              <h2 id="h-sess" style="margin: 0; font-size: 18px; font-weight: 700">登录设备</h2>
+              <span style="font-size: 13px; color: #8F877D">不认识或丢了的设备可以单独退出；修改密码会让其他设备全部退出</span>
+            </span>
+            <button type="button" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2C2824; background: transparent; color: #FF9C8C; font: inherit; font-size: 13px; cursor: pointer">退出其他所有设备</button>
+          </div>
+          <ul style="list-style: none; margin: 0; padding: 0 24px 10px">
+            <sc-for list="{{sessions}}" as="s" hint-placeholder-count="3">
+              <li style="display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid {{s.line}}">
+                <span aria-hidden="true" style="flex: 0 0 40px; height: 40px; border-radius: 10px; background: #201D1A; color: #D9D2C8; display: flex; align-items: center; justify-content: center">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{s.icon}}"></path></svg>
+                </span>
+                <span style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+                  <span style="display: flex; align-items: center; gap: 8px"><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{s.device}}</span>
+                    <sc-if value="{{s.current}}" hint-placeholder-val="{{ false }}"><span style="flex: none; padding: 0 7px; border-radius: 999px; background: rgba(79,192,141,0.12); color: #7FD8AE; font-size: 12px; line-height: 20px">这台设备</span></sc-if>
+                  </span>
+                  <span style="font-size: 12px; color: #8F877D">{{s.when}}</span>
+                </span>
+                <sc-if value="{{s.other}}" hint-placeholder-val="{{ true }}">
+                  <button type="button" aria-label="{{s.aria}}" style="height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #2C2824; background: transparent; color: #D9D2C8; font: inherit; font-size: 13px; cursor: pointer">退出</button>
+                </sc-if>
+              </li>
+            </sc-for>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const N = (label, href, icon, note, noteColor, current) => ({
+      label, href, icon, note, noteColor: noteColor || '#8F877D',
+      current: current ? 'page' : 'false',
+      bg: current ? '#201D1A' : 'transparent',
+      fg: current ? '#F2EEE8' : '#B5ADA3',
+      weight: current ? 700 : 400
+    });
+    const catNames = [['电视剧', true], ['电影', true], ['综艺', true], ['动漫', true], ['纪录片', false], ['短剧', false], ['体育', true]];
+    const PHONE = 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2';
+    const PC = 'M3 4h18v12H3zM8 21h8M12 16v5';
+    return {
+      accent,
+      nav: [
+        N('资料', '#profile', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0', '', '', true),
+        N('时区', '#tz', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', 'UTC+8'),
+        N('片库偏好', '#library', 'M4 5h16M4 12h16M4 19h10', '隐藏 2 类', '#F3D35C'),
+        N('密码', '#password', 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4', ''),
+        N('两步验证', '#twofactor', 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z', '已开启', '#7FD8AE'),
+        N('登录设备', '#sessions', PC, '3 台')
+      ],
+      cats: catNames.map((c) => ({
+        name: c[0], on: c[1],
+        bg: c[1] ? '#201D1A' : 'transparent',
+        fg: c[1] ? '#F2EEE8' : '#8F877D',
+        border: c[1] ? '#3A352F' : '#2C2824',
+        deco: c[1] ? 'none' : 'line-through'
+      })),
+      sessions: [
+        { device: 'Chrome · Windows', when: '登录于 11 月 2 日', icon: PC, current: true, other: false, aria: '', line: 'transparent' },
+        { device: 'Chrome · Android', when: '登录于 10 月 18 日', icon: PHONE, current: false, other: true, aria: '退出 Chrome · Android', line: '#221F1C' },
+        { device: 'Safari · iPad', when: '登录于 9 月 30 日', icon: PHONE, current: false, other: true, aria: '退出 Safari · iPad', line: '#221F1C' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 观看统计 · 重构</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6">
+
+  <header style="border-bottom: 1px solid #221F1C">
+    <div style="max-width: 1360px; margin: 0 auto; padding: 12px 32px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px">
+      <a href="../Main.dc.html" style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 24px; color: {{accent}}">VodHub</a>
+      <nav aria-label="主导航" style="display: flex; flex-wrap: wrap; gap: 24px; font-size: 16px">
+        <a href="../Main.dc.html" style="color: #D9D2C8">首页</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电视剧</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电影</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">综艺</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">动漫</a>
+      </nav>
+      <label style="flex: 1 1 280px; max-width: 450px; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-radius: 999px; border: 1px solid #2C2824; background: #171513; color: #8F877D">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"></path></svg>
+        <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜索</span>
+        <input type="search" placeholder="片名、拼音首字母、演员" style="flex: 1; min-width: 0; border: 0; background: transparent; color: #F2EEE8; font: inherit; font-size: 15px; outline: none">
+      </label>
+      <nav aria-label="我的" style="margin-left: auto; display: flex; gap: 24px; font-size: 16px">
+        <a href="../following-v2/FollowingV2.dc.html" style="color: #F2EEE8; font-weight: 700">我的追剧</a>
+        <a href="MyStats.dc.html" style="color: #D9D2C8">观看记录</a>
+        <a href="../admin-v2/Dashboard.dc.html" style="color: #D9D2C8">管理</a>
+      </nav>
+    </div>
+  </header>
+
+  <main style="max-width: 1360px; margin: 0 auto; padding: 32px 32px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+      <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px">
+        <h1 style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 34px; line-height: 1.2">观看统计</h1>
+        <span style="font-size: 14px; color: #B5ADA3">只有你自己能看到 · 按 <span style="font-family: 'JetBrains Mono', monospace">Asia/Shanghai</span> 计算日期</span>
+      </div>
+      <nav aria-label="我的" style="display: flex; flex-wrap: wrap; gap: 4px">
+        <a href="../following-v2/FollowingV2.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center; gap: 6px">追剧 <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">7</span></a>
+        <a href="MyFavorites.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">收藏</a>
+        <a href="MyCalendar.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">更新日历</a>
+        <a href="MyStats.dc.html" aria-current="page" style="min-height: 40px; padding: 0 16px; border-radius: 999px; background: #201D1A; color: {{accent}}; display: inline-flex; align-items: center">观看统计</a>
+        <a href="MyPush.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">推送设置</a>
+        <a href="MyAccount.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">账号</a>
+      </nav>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+      <div role="group" aria-label="统计范围" style="display: flex; flex-wrap: wrap; padding: 3px; border-radius: 10px; background: #131110; border: 1px solid #2C2824">
+        <button type="button" aria-pressed="false" style="height: 34px; padding: 0 14px; border-radius: 7px; border: 0; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">近 7 天</button>
+        <button type="button" aria-pressed="true" style="height: 34px; padding: 0 14px; border-radius: 7px; border: 0; background: #2A2622; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">近 30 天</button>
+        <button type="button" aria-pressed="false" style="height: 34px; padding: 0 14px; border-radius: 7px; border: 0; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">近 90 天</button>
+        <button type="button" aria-pressed="false" style="height: 34px; padding: 0 14px; border-radius: 7px; border: 0; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">近一年</button>
+        <button type="button" aria-pressed="false" style="height: 34px; padding: 0 14px; border-radius: 7px; border: 0; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">全部</button>
+      </div>
+      <span style="flex: 1"></span>
+      <a href="MyStats.dc.html" style="height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid {{accent}}; color: {{accent}}; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"></path></svg>2026 年度回顾</a>
+    </div>
+
+    <ul style="list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px">
+      <sc-for list="{{kpis}}" as="k" hint-placeholder-count="4">
+        <li style="padding: 20px; border-radius: 16px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 6px">
+          <span style="font-size: 13px; color: #B5ADA3">{{k.label}}</span>
+          <span style="display: flex; align-items: baseline; gap: 6px">
+            <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 44px; line-height: 1.1; color: {{k.color}}">{{k.value}}</span>
+            <span style="font-size: 15px; color: #B5ADA3">{{k.unit}}</span>
+          </span>
+          <span style="font-size: 13px; color: #8F877D">{{k.sub}}</span>
+        </li>
+      </sc-for>
+    </ul>
+
+    <section aria-labelledby="h-daily" style="padding: 22px 24px; border-radius: 16px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px">
+        <h2 id="h-daily" style="margin: 0; font-size: 18px; font-weight: 700">每天观看时长</h2>
+        <span style="font-size: 13px; color: #8F877D">10/25 – 今天</span>
+        <span style="flex: 1"></span>
+        <span style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #B5ADA3"><span aria-hidden="true" style="width: 18px; border-top: 2px dashed #7C9CFF"></span>日均 {{avgText}}</span>
+      </div>
+      <div style="position: relative; height: 240px; margin-left: 40px">
+        <sc-for list="{{ticks}}" as="t" hint-placeholder-count="5">
+          <div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: {{t.bottom}}; border-top: 1px solid #221F1C">
+            <span style="position: absolute; left: -40px; top: -9px; width: 32px; text-align: right; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8F877D">{{t.text}}</span>
+          </div>
+        </sc-for>
+        <div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: {{avgBottom}}; border-top: 2px dashed #7C9CFF; z-index: 1"></div>
+        <div style="position: absolute; inset: 0; display: grid; grid-template-columns: repeat(30, minmax(0, 1fr)); gap: 6px; align-items: end">
+          <sc-for list="{{daily}}" as="d" hint-placeholder-count="30">
+            <button type="button" aria-label="{{d.aria}}" style="height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: flex-end">
+              <span style="display: block; width: 100%; height: {{d.h}}; border-radius: 4px 4px 1px 1px; background: {{d.color}}"></span>
+            </button>
+          </sc-for>
+        </div>
+      </div>
+      <div aria-hidden="true" style="margin-left: 40px; display: grid; grid-template-columns: repeat(30, minmax(0, 1fr)); gap: 6px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8F877D">
+        <sc-for list="{{daily}}" as="d" hint-placeholder-count="30">
+          <span style="text-align: center; white-space: nowrap; color: {{d.xColor}}">{{d.x}}</span>
+        </sc-for>
+      </div>
+    </section>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: stretch">
+      <section aria-labelledby="h-top" style="flex: 3 1 520px; min-width: 0; padding: 22px 24px; border-radius: 16px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 14px">
+        <h2 id="h-top" style="margin: 0; font-size: 18px; font-weight: 700">最常看的剧</h2>
+        <ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px">
+          <sc-for list="{{top}}" as="t" hint-placeholder-count="5">
+            <li style="display: flex; align-items: center; gap: 14px">
+              <span style="flex: 0 0 28px; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 26px; line-height: 1; color: {{t.rankColor}}; text-align: center">{{t.rank}}</span>
+              <a href="../Detail.dc.html" aria-label="{{t.title}} 详情" style="flex: 0 0 40px; height: 60px; border-radius: 5px; background: {{t.tint}}; display: flex; align-items: center; justify-content: center; font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 12px; color: rgba(255,255,255,0.65)">{{t.glyph}}</a>
+              <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+                <span style="display: flex; align-items: baseline; gap: 10px">
+                  <a href="../Detail.dc.html" style="flex: 1; min-width: 0; color: #F2EEE8; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{t.title}}</a>
+                  <span style="font-size: 13px; color: #B5ADA3; white-space: nowrap"><b style="color: #F2EEE8">{{t.time}}</b> · {{t.eps}}</span>
+                </span>
+                <span aria-hidden="true" style="height: 6px; border-radius: 3px; background: #221F1C; overflow: hidden"><span style="display: block; height: 100%; width: {{t.pct}}; background: {{t.barColor}}; border-radius: 3px"></span></span>
+              </span>
+            </li>
+          </sc-for>
+        </ol>
+      </section>
+
+      <div style="flex: 2 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+        <section aria-labelledby="h-cat" style="padding: 22px 24px; border-radius: 16px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 14px">
+          <h2 id="h-cat" style="margin: 0; font-size: 18px; font-weight: 700">分类</h2>
+          <div aria-hidden="true" style="display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px">
+            <sc-for list="{{cats}}" as="c" hint-placeholder-count="4">
+              <span style="flex: {{c.flex}} 1 0; background: {{c.color}}"></span>
+            </sc-for>
+          </div>
+          <ul style="list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px">
+            <sc-for list="{{cats}}" as="c" hint-placeholder-count="4">
+              <li style="display: flex; align-items: center; gap: 8px; font-size: 14px">
+                <span aria-hidden="true" style="flex: 0 0 10px; height: 10px; border-radius: 3px; background: {{c.color}}"></span>
+                <span style="flex: 1">{{c.name}}</span>
+                <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #B5ADA3">{{c.share}}</span>
+              </li>
+            </sc-for>
+          </ul>
+        </section>
+
+        <section aria-labelledby="h-wd" style="flex: 1; padding: 22px 24px; border-radius: 16px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; align-items: baseline; gap: 10px">
+            <h2 id="h-wd" style="margin: 0; font-size: 18px; font-weight: 700">一周里哪天看得多</h2>
+            <span style="font-size: 13px; color: #8F877D">周六最多</span>
+          </div>
+          <div style="flex: 1; min-height: 140px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; align-items: end">
+            <sc-for list="{{weekdays}}" as="w" hint-placeholder-count="7">
+              <div style="height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px">
+                <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8F877D">{{w.val}}</span>
+                <span aria-hidden="true" style="width: 100%; max-width: 36px; height: {{w.h}}; border-radius: 6px 6px 2px 2px; background: {{w.color}}"></span>
+                <span style="font-size: 13px; color: #D9D2C8">{{w.name}}</span>
+              </div>
+            </sc-for>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <section aria-labelledby="h-year" style="padding: 22px 24px; border-radius: 16px; background: #131110; border: 1px solid #221F1C; display: flex; flex-direction: column; gap: 14px">
+      <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px">
+        <h2 id="h-year" style="margin: 0; font-size: 18px; font-weight: 700">最近一年</h2>
+        <span style="font-size: 13px; color: #8F877D">每格一天，颜色越亮看得越久 · 当前连续 4 天，最长连续 12 天</span>
+      </div>
+      <div style="overflow-x: auto">
+        <div role="img" aria-label="最近一年每天的观看时长热力图，共 186 天有观看" style="display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 12px); grid-auto-columns: 12px; gap: 3px; width: max-content">
+          <sc-for list="{{heat}}" as="h" hint-placeholder-count="60">
+            <span style="border-radius: 3px; background: {{h.bg}}"></span>
+          </sc-for>
+        </div>
+      </div>
+      <div aria-hidden="true" style="display: flex; align-items: center; gap: 4px; font-size: 12px; color: #8F877D">少
+        <sc-for list="{{levels}}" as="l" hint-placeholder-count="5"><span style="width: 12px; height: 12px; border-radius: 3px; background: {{l.bg}}"></span></sc-for>多 <span style="margin-left: 8px">（不到 30 分 / 1 小时 / 2 小时 / 更多）</span>
+      </div>
+    </section>
+
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: #8F877D">
+      <span style="flex: 1 1 320px">统计从 2026-03-02 开始，按实际播放时长记录，拖动进度条不算。删除观看记录不影响统计。</span>
+      <a href="MyStats.dc.html" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2C2824; color: #D9D2C8; display: inline-flex; align-items: center">导出 CSV</a>
+      <button type="button" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2C2824; background: transparent; color: #FF9C8C; font: inherit; font-size: 13px; cursor: pointer">清空统计</button>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const dur = (m) => (m >= 60 ? Math.floor(m / 60) + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : '') : m + ' 分');
+    const mins = [45, 80, 0, 120, 95, 30, 150, 60, 75, 0, 0, 110, 135, 90, 40, 65, 180, 210, 50, 0, 85, 100, 70, 125, 95, 0, 160, 140, 55, 88];
+    const total = mins.reduce((a, b) => a + b, 0);
+    const avg = Math.round(total / mins.length);
+    const TOP = 240;
+    const daily = mins.map((m, i) => {
+      const day = new Date(2026, 9, 25 + i);
+      const md = (day.getMonth() + 1) + '/' + day.getDate();
+      const today = i === mins.length - 1;
+      return {
+        h: m ? 'max(3px, ' + (m / TOP * 100) + '%)' : '0',
+        color: today ? accent : m >= avg ? accent + 'B3' : accent + '59',
+        aria: md + '：' + (m ? dur(m) : '没有观看'),
+        x: i % 5 === 0 || today ? (today ? '今天' : md) : '',
+        xColor: today ? accent : '#8F877D'
+      };
+    });
+    const ticks = [0, 60, 120, 180, 240].map((v) => ({ bottom: (v / TOP * 100) + '%', text: v ? v / 60 + 'h' : '0' }));
+
+    const topRaw = [
+      ['雾港来信', '#3B2A20', 620, '18 集'], ['山海旧事', '#2B3A2A', 480, '15 集'], ['星河纪元', '#2A2A3D', 410, '24 集'],
+      ['第七站台', '#33243D', 360, '20 集'], ['夏日终曲', '#402626', 112, '电影']
+    ];
+    const top = topRaw.map((t, i) => ({
+      rank: i + 1, title: t[0], tint: t[1], time: dur(t[2]), eps: t[3], glyph: t[0].slice(0, 2),
+      pct: (t[2] / topRaw[0][2] * 100) + '%',
+      rankColor: i === 0 ? accent : '#4A443D',
+      barColor: i === 0 ? accent : accent + '80'
+    }));
+
+    const catRaw = [['电视剧', 1400, accent], ['动漫', 520, '#7C9CFF'], ['电影', 330, '#5BC2A0'], ['综艺', 203, '#B5ADA3']];
+    const cats = catRaw.map((c) => ({ name: c[0], flex: c[1], color: c[2], share: Math.round(c[1] / total * 100) + '% · ' + dur(c[1]) }));
+
+    const wdRaw = [290, 260, 210, 300, 380, 560, 453];
+    const wdMax = Math.max.apply(null, wdRaw);
+    const weekdays = ['一', '二', '三', '四', '五', '六', '日'].map((n, i) => ({
+      name: '周' + n,
+      val: (wdRaw[i] / 60).toFixed(1) + 'h',
+      h: Math.round(wdRaw[i] / wdMax * 100) + 'px',
+      color: wdRaw[i] === wdMax ? accent : '#4A443D'
+    }));
+
+    const levels = ['#1D1A17', accent + '40', accent + '73', accent + 'B3', accent];
+    let seed = 7;
+    const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    const heat = [];
+    for (let i = 0; i < 53 * 7; i++) {
+      const weekend = i % 7 >= 5;
+      const r = rnd() + (weekend ? 0.18 : 0) - (i < 120 ? 0.35 : 0);
+      heat.push({ bg: levels[r < 0.45 ? 0 : r < 0.62 ? 1 : r < 0.8 ? 2 : r < 0.93 ? 3 : 4] });
+    }
+
+    return {
+      accent, daily, ticks, top, cats, weekdays, heat, levels: levels.map((bg) => ({ bg })),
+      avgText: dur(avg),
+      avgBottom: (avg / TOP * 100) + '%',
+      kpis: [
+        { label: '观看时长', value: (total / 60).toFixed(1), unit: '小时', sub: '平均每天 ' + dur(avg), color: accent },
+        { label: '看过的剧', value: '11', unit: '部', sub: '94 集，看完 71 集', color: '#F2EEE8' },
+        { label: '有观看的天数', value: String(mins.filter((m) => m > 0).length), unit: '天', sub: '共 30 天 · 看满 1 分钟才算', color: '#F2EEE8' },
+        { label: '连续观看', value: '4', unit: '天', sub: '最长连续 12 天', color: '#F2EEE8' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

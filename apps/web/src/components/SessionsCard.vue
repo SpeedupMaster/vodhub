@@ -5,12 +5,14 @@ import { api, ApiError } from '../api.ts';
 import { ago } from '../lib/time.ts';
 
 /** 登录设备列表（M10）：可以单独退出某一台，也可以退出其他所有设备 */
+const emit = defineEmits<{ count: [number] }>();
 const list = ref<SessionItem[] | null>(null);
 const busy = ref<string | null>(null);
 const note = ref<{ ok: boolean; text: string } | null>(null);
 
 async function load() {
   list.value = await api.account.sessions().catch(() => []);
+  emit('count', list.value.length);
 }
 onMounted(load);
 
@@ -47,50 +49,63 @@ const logoutOthers = () =>
     return '其他设备已退出登录';
   });
 
+const PHONE = 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2';
+const PC = 'M3 4h18v12H3zM8 21h8M12 16v5';
+const isPhone = (d: string) => /android|ios|iphone|ipad|手机|mobile/i.test(d);
+const day = (iso: string) => new Date(iso).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' });
 const when = (iso: string) => new Date(iso).toLocaleString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 </script>
 
 <template>
-  <section class="card sec" aria-labelledby="h-dev">
-    <h2 id="h-dev">登录设备</h2>
-    <p class="faint small">每次登录记一台设备。不认识的、或者丢了的设备可以单独退出；修改密码会让其他设备全部退出。</p>
-    <p v-if="!list" class="faint small">加载中…</p>
-    <ul v-else class="devices">
-      <li v-for="s in list" :key="s.id" class="dev" :class="{ cur: s.current }">
-        <div class="info">
-          <strong>{{ s.device }}</strong>
-          <span v-if="s.current" class="tag">这台设备</span>
-          <span class="faint small">
-            {{ s.current ? '正在使用' : `最近活动 ${ago(s.lastSeenAt)}` }} · <span class="mono">{{ s.ip || '未知 IP' }}</span>
+  <section class="set-panel" aria-labelledby="h-dev">
+    <div class="set-body">
+      <div class="top">
+        <span class="set-head grow">
+          <h2 id="h-dev">登录设备</h2>
+          <span>每次登录记一台设备。不认识或丢了的设备可以单独退出；修改密码会让其他设备全部退出</span>
+        </span>
+        <button class="btn small ghost danger" type="button" :disabled="busy !== null || (list?.length ?? 0) < 2" @click="logoutOthers">退出其他所有设备</button>
+      </div>
+      <p v-if="!list" class="faint small">加载中…</p>
+      <ul v-else class="devices">
+        <li v-for="s in list" :key="s.id" class="dev">
+          <span class="dev-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="isPhone(s.device) ? PHONE : PC" /></svg>
           </span>
-          <span class="faint small" :title="when(s.createdAt)">登录于 {{ when(s.createdAt) }}</span>
-        </div>
-        <button class="btn ghost small" type="button" :disabled="busy !== null" :aria-label="`退出 ${s.device}${s.current ? `（这台设备）` : ``}`" @click="revoke(s)">退出</button>
-      </li>
-      <li v-if="list.length === 0" class="faint small">没有登录记录。</li>
-    </ul>
-    <div class="ops">
-      <button class="btn" type="button" :disabled="busy !== null || (list?.length ?? 0) < 2" @click="logoutOthers">退出其他所有设备</button>
-      <span v-if="note" class="small" :class="note.ok ? 'ok' : 'bad'" role="status">{{ note.text }}</span>
+          <span class="info">
+            <span class="name-row">
+              <span class="name">{{ s.device }}</span>
+              <span v-if="s.current" class="tag">这台设备</span>
+            </span>
+            <span class="meta">
+              {{ s.current ? '正在使用' : `最近活动 ${ago(s.lastSeenAt)}` }} · <span class="mono">{{ s.ip || '未知 IP' }}</span> ·
+              <span :title="when(s.createdAt)">登录于 {{ day(s.createdAt) }}</span>
+            </span>
+          </span>
+          <button class="btn small ghost" type="button" :disabled="busy !== null" :aria-label="`退出 ${s.device}${s.current ? `（这台设备）` : ``}`" @click="revoke(s)">退出</button>
+        </li>
+        <li v-if="list.length === 0" class="faint small">没有登录记录。</li>
+      </ul>
+      <p v-if="note" class="small" :class="note.ok ? 'ok' : 'bad'" role="status">{{ note.text }}</p>
     </div>
   </section>
 </template>
 
 <style scoped>
-.sec { padding: 20px 22px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
-.sec p { margin: 0; }
-.sec .input { width: 100%; min-width: 0; }
-.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-h2 { margin: 0; font-family: var(--serif); font-size: 20px; }
-.ops { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.ops .btn { max-width: 100%; white-space: normal; }
+.set-body p { margin: 0; }
+.top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.grow { flex: 1 1 320px; }
+.danger { color: #ff9c8c; }
 .small { font-size: 13px; }
 .ok { color: var(--ok); }
 .bad { color: var(--bad); }
-.devices { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.dev { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
-.dev.cur { border-color: var(--accent); }
-.info { display: grid; gap: 2px; min-width: 0; }
-.info strong { font-weight: 600; }
-.tag { justify-self: start; font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); }
+.devices { list-style: none; margin: 0; padding: 0; display: grid; }
+.dev { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
+.dev + .dev { border-top: 1px solid #221f1c; }
+.dev-icon { flex: 0 0 40px; height: 40px; border-radius: 10px; background: var(--surface-2); color: #d9d2c8; display: grid; place-items: center; }
+.info { flex: 1; min-width: 0; display: grid; }
+.name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tag { flex: none; padding: 0 7px; border-radius: 999px; background: rgb(79 192 141 / 0.12); color: #7fd8ae; font-size: 12px; line-height: 20px; }
+.meta { font-size: 12px; color: var(--text-3); }
 </style>

@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 我的收藏 · 重构</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6">
+
+  <header style="border-bottom: 1px solid #221F1C">
+    <div style="max-width: 1360px; margin: 0 auto; padding: 12px 32px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px">
+      <a href="../Main.dc.html" style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 24px; color: {{accent}}">VodHub</a>
+      <nav aria-label="主导航" style="display: flex; flex-wrap: wrap; gap: 24px; font-size: 16px">
+        <a href="../Main.dc.html" style="color: #D9D2C8">首页</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电视剧</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电影</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">综艺</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">动漫</a>
+      </nav>
+      <label style="flex: 1 1 280px; max-width: 450px; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-radius: 999px; border: 1px solid #2C2824; background: #171513; color: #8F877D">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"></path></svg>
+        <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜索</span>
+        <input type="search" placeholder="片名、拼音首字母、演员" style="flex: 1; min-width: 0; border: 0; background: transparent; color: #F2EEE8; font: inherit; font-size: 15px; outline: none">
+      </label>
+      <nav aria-label="我的" style="margin-left: auto; display: flex; gap: 24px; font-size: 16px">
+        <a href="../following-v2/FollowingV2.dc.html" style="color: #F2EEE8; font-weight: 700">我的追剧</a>
+        <a href="MyFavorites.dc.html" style="color: #D9D2C8">观看记录</a>
+        <a href="../admin-v2/Dashboard.dc.html" style="color: #D9D2C8">管理</a>
+      </nav>
+    </div>
+  </header>
+
+  <main style="max-width: 1360px; margin: 0 auto; padding: 32px 32px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+      <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px">
+        <h1 style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 34px; line-height: 1.2">我的收藏</h1>
+        <span style="font-size: 14px; color: #B5ADA3">36 部 · 21 部还没看</span>
+      </div>
+      <nav aria-label="我的" style="display: flex; flex-wrap: wrap; gap: 4px">
+        <a href="../following-v2/FollowingV2.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center; gap: 6px">追剧 <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">3</span></a>
+        <a href="MyFavorites.dc.html" aria-current="page" style="min-height: 40px; padding: 0 16px; border-radius: 999px; background: #201D1A; color: {{accent}}; display: inline-flex; align-items: center">收藏</a>
+        <a href="MyCalendar.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">更新日历</a>
+        <a href="MyStats.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">观看统计</a>
+        <a href="MyPush.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">推送设置</a>
+        <a href="MyAccount.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">账号</a>
+      </nav>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start">
+
+      <aside aria-labelledby="h-folders" style="flex: 1 1 232px; max-width: 100%; display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <h2 id="h-folders" style="margin: 0 0 6px; padding: 0 12px; font-size: 12px; font-weight: 500; letter-spacing: 0.08em; color: #8F877D">分组</h2>
+          <sc-for list="{{folders}}" as="f" hint-placeholder-count="6">
+            <a href="MyFavorites.dc.html" aria-current="{{f.current}}" style="min-height: 40px; padding: 0 12px; border-radius: 10px; display: flex; align-items: center; gap: 10px; background: {{f.bg}}; color: {{f.fg}}; font-weight: {{f.weight}}">
+              <span aria-hidden="true" style="flex: 0 0 22px; height: 30px; border-radius: 4px; background: {{f.swatch}}; box-shadow: 4px -3px 0 -1px {{f.swatch2}}"></span>
+              <span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{f.name}}</span>
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #8F877D">{{f.count}}</span>
+            </a>
+          </sc-for>
+          <button type="button" style="margin-top: 4px; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px dashed #3A352F; background: transparent; color: #B5ADA3; font: inherit; font-size: 14px; cursor: pointer; display: flex; align-items: center; gap: 8px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>新建分组
+          </button>
+        </div>
+        <p style="margin: 0; padding: 14px; border-radius: 12px; background: #131110; border: 1px solid #221F1C; font-size: 13px; color: #8F877D">收藏不会发更新提醒。想在出新集时收到通知，请在详情页点「追剧」。</p>
+      </aside>
+
+      <section aria-labelledby="h-folder" style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 18px">
+        <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; padding-bottom: 18px; border-bottom: 1px solid #221F1C">
+          <div style="flex: 1 1 240px; display: flex; flex-direction: column; gap: 4px">
+            <h2 id="h-folder" style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 28px; line-height: 1.25">想看</h2>
+            <span style="font-size: 14px; color: #B5ADA3">14 部 · 4 部看过 · 最近一次收藏在 2 天前</span>
+          </div>
+          <button type="button" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2C2824; background: transparent; color: #D9D2C8; font: inherit; font-size: 13px; cursor: pointer">重命名</button>
+          <button type="button" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #2C2824; background: transparent; color: #FF9C8C; font: inherit; font-size: 13px; cursor: pointer">删除分组</button>
+        </div>
+
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+          <div role="group" aria-label="观看状态" style="display: flex; padding: 3px; border-radius: 10px; background: #171513; border: 1px solid #2C2824">
+            <button type="button" aria-pressed="true" style="height: 32px; padding: 0 14px; border-radius: 7px; border: 0; background: #2A2622; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">全部 <span style="font-family: 'JetBrains Mono', monospace; color: #B5ADA3">14</span></button>
+            <button type="button" aria-pressed="false" style="height: 32px; padding: 0 14px; border-radius: 7px; border: 0; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">看过 <span style="font-family: 'JetBrains Mono', monospace">4</span></button>
+            <button type="button" aria-pressed="false" style="height: 32px; padding: 0 14px; border-radius: 7px; border: 0; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">还没看 <span style="font-family: 'JetBrains Mono', monospace">10</span></button>
+          </div>
+          <span style="flex: 1"></span>
+          <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #8F877D; white-space: nowrap">排序
+            <select style="height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid #2C2824; background: #171513; color: #F2EEE8; font: inherit; font-size: 13px">
+              <option>最近收藏</option>
+              <option>最近更新</option>
+              <option>片名</option>
+            </select>
+          </label>
+          <div role="group" aria-label="显示方式" style="display: flex; padding: 3px; border-radius: 10px; background: #171513; border: 1px solid #2C2824">
+            <button type="button" aria-pressed="true" aria-label="海报墙" style="width: 36px; height: 32px; border-radius: 7px; border: 0; background: #2A2622; color: #F2EEE8; cursor: pointer; display: flex; align-items: center; justify-content: center">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"></rect><rect x="14" y="3" width="7" height="9" rx="1"></rect><rect x="3" y="15" width="7" height="6" rx="1"></rect><rect x="14" y="15" width="7" height="6" rx="1"></rect></svg>
+            </button>
+            <button type="button" aria-pressed="false" aria-label="列表" style="width: 36px; height: 32px; border-radius: 7px; border: 0; background: transparent; color: #B5ADA3; cursor: pointer; display: flex; align-items: center; justify-content: center">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>
+            </button>
+          </div>
+        </div>
+
+        <p role="status" style="margin: 0; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 10px; background: #1D1A17; border: 1px solid #2C2824; font-size: 14px">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8F877D" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"></path></svg>
+          <span style="flex: 1">已取消收藏《白昼航线》</span>
+          <button type="button" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 0; background: #2A2622; color: {{accent}}; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer">撤销</button>
+        </p>
+
+        <ul style="list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 28px 18px">
+          <sc-for list="{{tiles}}" as="t" hint-placeholder-count="12">
+            <li style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+              <a href="../Detail.dc.html" aria-label="{{t.title}} 详情" style="position: relative; aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: {{t.tint}}; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: center; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 30px; color: rgba(255,255,255,0.18)">{{t.glyph}}
+                <sc-if value="{{t.following}}" hint-placeholder-val="{{ false }}">
+                  <span style="position: absolute; left: 8px; top: 8px; height: 22px; padding: 0 8px; border-radius: 999px; background: rgba(14,13,12,0.78); color: {{accent}}; font-family: 'Noto Sans SC', sans-serif; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"></path></svg>在追</span>
+                </sc-if>
+                <span style="position: absolute; right: 8px; top: 8px; padding: 0 6px; border-radius: 4px; background: rgba(14,13,12,0.78); color: #D9D2C8; font-family: 'Noto Sans SC', sans-serif; font-size: 11px; line-height: 20px">{{t.badge}}</span>
+                <sc-if value="{{t.started}}" hint-placeholder-val="{{ false }}">
+                  <span aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,0.16)"><span style="display: block; height: 100%; width: {{t.pct}}; background: {{accent}}"></span></span>
+                </sc-if>
+              </a>
+              <span style="display: flex; align-items: flex-start; gap: 4px">
+                <span style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+                  <a href="../Detail.dc.html" style="color: #F2EEE8; font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{t.title}}</a>
+                  <span style="font-size: 12px; color: {{t.subColor}}">{{t.sub}}</span>
+                </span>
+                <button type="button" aria-label="{{t.editLabel}}" style="flex: none; width: 32px; height: 32px; margin-top: -2px; border-radius: 8px; border: 0; background: transparent; color: #8F877D; cursor: pointer; display: flex; align-items: center; justify-content: center">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="12" cy="19" r="1.8"></circle></svg>
+                </button>
+              </span>
+              <sc-if value="{{t.hasNote}}" hint-placeholder-val="{{ false }}">
+                <p style="margin: 0; padding: 6px 8px; border-radius: 6px; background: #171513; font-size: 12px; line-height: 1.5; color: #B5ADA3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">“{{t.note}}”</p>
+              </sc-if>
+            </li>
+          </sc-for>
+        </ul>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const F = (name, count, swatch, swatch2, current) => ({
+      name, count, swatch, swatch2,
+      current: current ? 'page' : 'false',
+      bg: current ? '#201D1A' : 'transparent',
+      fg: current ? '#F2EEE8' : '#B5ADA3',
+      weight: current ? 700 : 400
+    });
+    const T = (title, tint, badge, sub, o) => {
+      const x = Object.assign({ following: false, pct: '', note: '' }, o || {});
+      return {
+        title, tint, badge, sub,
+        glyph: title.slice(0, 2),
+        following: x.following,
+        started: !!x.pct,
+        pct: x.pct,
+        subColor: x.pct ? '#D9D2C8' : '#8F877D',
+        hasNote: !!x.note,
+        note: x.note,
+        editLabel: title + ' 的分组、备注和取消收藏'
+      };
+    };
+    return {
+      accent,
+      folders: [
+        F('全部收藏', 36, '#3A352F', '#2C2824', false),
+        F('想看', 14, '#3B2A20', '#2B3A2A', true),
+        F('值得重看', 6, '#23303F', '#33243D', false),
+        F('等完结再看', 5, '#2B3A2A', '#1F3340', false),
+        F('朋友推荐', 3, '#402626', '#3A2E33', false),
+        F('未分组', 8, '#201D1A', '#171513', false)
+      ],
+      tiles: [
+        T('雾港来信', '#3B2A20', '更新至 18', '看到 第12集 · 剩 24 分', { following: true, pct: '33%' }),
+        T('第七站台', '#33243D', '全 24 集', '还没看 · 2024 · 大陆', { note: '朋友说结局很好，等周末一口气看完' }),
+        T('长夜灯塔', '#1F3340', '更新至 9', '看到 第9集', { following: true, pct: '38%' }),
+        T('海边的四季', '#2B3A2A', '电影', '还没看 · 2023 · 日本'),
+        T('北纬零度', '#2A2A3D', '全 12 集', '还没看 · 2025 · 大陆', { note: '等完结' }),
+        T('夏日终曲', '#402626', '电影', '看过 · 1 小时 52 分', { pct: '100%' }),
+        T('灰烬之城', '#22332E', '更新至 30', '还没看 · 2025 · 美国'),
+        T('无声的证词', '#3A2E33', '全 40 集', '看到 第3集 · 剩 37 集', { pct: '8%' }),
+        T('星河纪元', '#23303F', '更新至 288', '还没看 · 2021 · 动漫'),
+        T('听风者', '#33291F', '电影', '还没看 · 2012 · 香港', { note: '老片，有空重温' }),
+        T('慢慢的旅行', '#2E2633', '全 8 期', '还没看 · 综艺'),
+        T('白鹭湾', '#1F3340', '全 36 集', '还没看 · 2022 · 大陆')
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

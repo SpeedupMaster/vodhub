@@ -8,6 +8,7 @@ import { loadMe } from '../lib/session.ts';
  * 两步验证（M10）：关闭 → 输入密码 → 扫码 / 输入密钥 → 输入 6 位数字确认 → 显示恢复码 → 开启。
  */
 const props = defineProps<{ username: string }>();
+const emit = defineEmits<{ status: [TwoFactorStatus | null] }>();
 
 const status = ref<TwoFactorStatus | null>(null);
 type Step = 'idle' | 'password' | 'scan' | 'codes' | 'disable' | 'regen';
@@ -24,6 +25,7 @@ const recoveryHint = ref<number | null>(null);
 
 async function load() {
   status.value = await api.account.twoFactor().catch(() => null);
+  emit('status', status.value);
 }
 onMounted(() => {
   void load();
@@ -104,33 +106,35 @@ async function copyCodes() {
 </script>
 
 <template>
-  <section id="two-factor" class="card sec" aria-labelledby="h-2fa">
-    <div class="sec-head">
-      <h2 id="h-2fa">两步验证</h2>
-      <span v-if="status" class="badge" :class="{ on: status.enabled }">{{ status.enabled ? '已开启' : '未开启' }}</span>
+  <section class="set-panel" aria-labelledby="h-2fa">
+   <div class="set-body">
+    <div class="top">
+      <span class="shield" :class="{ on: status?.enabled }" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" /><path v-if="status?.enabled" d="m9 12 2 2 4-4" /></svg>
+      </span>
+      <span class="top-text">
+        <span class="title-row">
+          <h2 id="h-2fa">两步验证</h2>
+          <span v-if="status" class="state" :class="{ on: status.enabled }">{{ status.enabled ? '已开启' : '未开启' }}</span>
+        </span>
+        <span v-if="status && !status.enabled" class="desc">登录时除了密码，还要输入手机验证器 App（Google Authenticator、Microsoft Authenticator、1Password 等）里的 6 位数字。密码泄露了别人也登不上。</span>
+        <span v-else-if="status" class="desc">登录时除了密码，还要输入验证器 App 里的 6 位数字。还剩 <b>{{ status.recoveryLeft }}</b> 个恢复码。</span>
+      </span>
+      <template v-if="step === 'idle' && status">
+        <button v-if="!status.enabled" class="btn small primary" type="button" @click="reset('password')">开启两步验证</button>
+        <template v-else>
+          <button class="btn small ghost" type="button" @click="reset('regen')">重新生成恢复码</button>
+          <button class="btn small ghost danger" type="button" @click="reset('disable')">关闭</button>
+        </template>
+      </template>
     </div>
 
     <p v-if="recoveryHint != null" class="warn-box small" role="alert">
       你刚用恢复码登录，还剩 {{ recoveryHint }} 个。{{ recoveryHint <= 3 ? '快用完了，建议重新生成一组。' : '' }}
     </p>
 
-    <!-- 首页 -->
-    <template v-if="step === 'idle' && status">
-      <p class="faint small">
-        <template v-if="!status.enabled">登录时除了密码，还要输入手机验证器 App（Google Authenticator、Microsoft Authenticator、1Password 等）里的 6 位数字。密码泄露了别人也登不上。</template>
-        <template v-else>登录时需要输入验证器的 6 位数字。还剩 {{ status.recoveryLeft }} 个恢复码。</template>
-      </p>
-      <div class="ops">
-        <button v-if="!status.enabled" class="btn primary" type="button" @click="reset('password')">开启两步验证</button>
-        <template v-else>
-          <button class="btn" type="button" @click="reset('regen')">重新生成恢复码</button>
-          <button class="btn ghost" type="button" @click="reset('disable')">关闭</button>
-        </template>
-      </div>
-    </template>
-
     <!-- 1. 验证密码 -->
-    <form v-else-if="step === 'password'" class="form" @submit.prevent="begin">
+    <form v-if="step === 'password'" class="form" @submit.prevent="begin">
       <input type="text" class="sr-only" :value="username" autocomplete="username" tabindex="-1" aria-hidden="true" readonly />
       <label class="field">
         先输入当前密码
@@ -163,7 +167,7 @@ async function copyCodes() {
     </form>
 
     <!-- 3. 恢复码 -->
-    <template v-else-if="step === 'codes'">
+    <div v-else-if="step === 'codes'" class="codes-step">
       <p class="warn-box small">
         把这 10 个恢复码保存好（密码管理器、打印出来都行）。手机丢了的时候，每个恢复码可以代替验证码登录一次。<strong>这些恢复码只显示这一次。</strong>
       </p>
@@ -175,7 +179,7 @@ async function copyCodes() {
         <a class="btn" :href="codesHref" :download="`vodhub-recovery-${username}.txt`">下载 .txt</a>
         <button class="btn primary" type="button" @click="(codes = []), reset()">我已保存</button>
       </div>
-    </template>
+    </div>
 
     <!-- 关闭 -->
     <form v-else-if="step === 'disable'" class="form" @submit.prevent="disable">
@@ -209,22 +213,30 @@ async function copyCodes() {
     </form>
 
     <p v-if="note" class="small" :class="note.ok ? 'ok' : 'bad'" role="status">{{ note.text }}</p>
+   </div>
   </section>
 </template>
 
 <style scoped>
-.sec { padding: 20px 22px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
-.sec p { margin: 0; }
-.sec .input { width: 100%; min-width: 0; }
-.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-h2 { margin: 0; font-family: var(--serif); font-size: 20px; }
+.set-body p { margin: 0; }
+.set-body .input { width: 100%; min-width: 0; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.shield { flex: 0 0 48px; height: 48px; border-radius: 12px; background: var(--surface-2); color: var(--text-3); display: grid; place-items: center; }
+.shield.on { background: rgb(79 192 141 / 0.12); color: #7fd8ae; }
+.top-text { flex: 1 1 280px; display: grid; gap: 2px; min-width: 0; }
+.title-row { display: flex; align-items: center; gap: 8px; }
+h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.state { font-size: 12px; color: var(--text-3); }
+.state.on { color: #7fd8ae; }
+.desc { font-size: 13px; color: var(--text-3); }
+.desc b { color: var(--text); }
+.danger { color: #ff9c8c; }
 .ops { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ops .btn { max-width: 100%; white-space: normal; }
 .small { font-size: 13px; }
 .ok { color: var(--ok); }
 .bad { color: var(--bad); }
-.form { display: grid; gap: 14px; }
-.badge.on { color: var(--ok); }
+.form, .codes-step { display: grid; gap: 14px; max-width: 460px; padding-top: 16px; border-top: 1px solid #221f1c; }
 .qr { width: 200px; max-width: 100%; aspect-ratio: 1; padding: 8px; border-radius: 10px; background: #fff; color: #000; }
 .qr :deep(svg) { width: 100%; height: 100%; display: block; }
 .secret { margin: 8px 0 4px; word-break: break-all; font-size: 15px; letter-spacing: 0.05em; }

@@ -200,6 +200,46 @@
       "h": 844,
       "title": "追剧重构 · 手机",
       "is_interactive": true
+    },
+    "my-v2/MyFavorites.dc.html": {
+      "x": 0,
+      "y": 12200,
+      "w": 1440,
+      "h": 1500,
+      "title": "我的 · 收藏",
+      "expand": "fill"
+    },
+    "my-v2/MyCalendar.dc.html": {
+      "x": 1520,
+      "y": 12200,
+      "w": 1440,
+      "h": 1300,
+      "title": "我的 · 更新日历",
+      "expand": "fill"
+    },
+    "my-v2/MyStats.dc.html": {
+      "x": 3040,
+      "y": 12200,
+      "w": 1440,
+      "h": 1800,
+      "title": "我的 · 观看统计",
+      "expand": "fill"
+    },
+    "my-v2/MyPush.dc.html": {
+      "x": 4560,
+      "y": 12200,
+      "w": 1440,
+      "h": 1500,
+      "title": "我的 · 推送设置",
+      "expand": "fill"
+    },
+    "my-v2/MyAccount.dc.html": {
+      "x": 6080,
+      "y": 12200,
+      "w": 1440,
+      "h": 1500,
+      "title": "我的 · 账号",
+      "expand": "fill"
     }
   },
   "order": [
@@ -226,7 +266,12 @@
     "admin-v2/System.dc.html",
     "admin-v2/MobileDashboard.dc.html",
     "following-v2/FollowingV2.dc.html",
-    "following-v2/MobileFollowingV2.dc.html"
+    "following-v2/MobileFollowingV2.dc.html",
+    "my-v2/MyFavorites.dc.html",
+    "my-v2/MyCalendar.dc.html",
+    "my-v2/MyStats.dc.html",
+    "my-v2/MyPush.dc.html",
+    "my-v2/MyAccount.dc.html"
   ],
   "notes": {
     "row1": {
@@ -270,6 +315,13 @@
       "text": "追剧 · 重构版",
       "kind": "title1",
       "maxW": 1910
+    },
+    "row7": {
+      "x": 0,
+      "y": 11900,
+      "text": "我的 · 重构版（收藏、日历、统计、推送、账号）",
+      "kind": "title1",
+      "maxW": 7520
     }
   },
   "designSystems": []

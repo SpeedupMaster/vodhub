@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VodHub 更新日历 · 重构</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D0C}
+a{color:#F3A73C;text-decoration:none}a:hover{color:#FFC56E}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0E0D0C; color: #F2EEE8; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; font-size: 15px; line-height: 1.6">
+
+  <header style="border-bottom: 1px solid #221F1C">
+    <div style="max-width: 1360px; margin: 0 auto; padding: 12px 32px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px">
+      <a href="../Main.dc.html" style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 24px; color: {{accent}}">VodHub</a>
+      <nav aria-label="主导航" style="display: flex; flex-wrap: wrap; gap: 24px; font-size: 16px">
+        <a href="../Main.dc.html" style="color: #D9D2C8">首页</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电视剧</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">电影</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">综艺</a>
+        <a href="../Browse.dc.html" style="color: #D9D2C8">动漫</a>
+      </nav>
+      <label style="flex: 1 1 280px; max-width: 450px; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-radius: 999px; border: 1px solid #2C2824; background: #171513; color: #8F877D">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"></path></svg>
+        <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜索</span>
+        <input type="search" placeholder="片名、拼音首字母、演员" style="flex: 1; min-width: 0; border: 0; background: transparent; color: #F2EEE8; font: inherit; font-size: 15px; outline: none">
+      </label>
+      <nav aria-label="我的" style="margin-left: auto; display: flex; gap: 24px; font-size: 16px">
+        <a href="../following-v2/FollowingV2.dc.html" style="color: #F2EEE8; font-weight: 700">我的追剧</a>
+        <a href="MyCalendar.dc.html" style="color: #D9D2C8">观看记录</a>
+        <a href="../admin-v2/Dashboard.dc.html" style="color: #D9D2C8">管理</a>
+      </nav>
+    </div>
+  </header>
+
+  <main style="max-width: 1360px; margin: 0 auto; padding: 32px 32px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+      <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px">
+        <h1 style="margin: 0; font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 34px; line-height: 1.2">更新日历</h1>
+        <span style="font-size: 14px; color: #B5ADA3">今天 <b style="color: {{accent}}">2</b> 部有新集 · 本周接下来还有 8 次播出或预计更新</span>
+      </div>
+      <nav aria-label="我的" style="display: flex; flex-wrap: wrap; gap: 4px">
+        <a href="../following-v2/FollowingV2.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center; gap: 6px">追剧 <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">7</span></a>
+        <a href="MyFavorites.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">收藏</a>
+        <a href="MyCalendar.dc.html" aria-current="page" style="min-height: 40px; padding: 0 16px; border-radius: 999px; background: #201D1A; color: {{accent}}; display: inline-flex; align-items: center">更新日历</a>
+        <a href="MyStats.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">观看统计</a>
+        <a href="MyPush.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">推送设置</a>
+        <a href="MyAccount.dc.html" style="min-height: 40px; padding: 0 16px; border-radius: 999px; color: #B5ADA3; display: inline-flex; align-items: center">账号</a>
+      </nav>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 12px 14px; border-radius: 14px; background: #131110; border: 1px solid #221F1C">
+      <div style="display: flex; align-items: center; gap: 6px">
+        <button type="button" aria-label="上一周" style="width: 40px; height: 40px; border-radius: 10px; border: 1px solid #2C2824; background: transparent; color: #D9D2C8; cursor: pointer; display: flex; align-items: center; justify-content: center">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg>
+        </button>
+        <span style="min-width: 190px; padding: 0 6px; display: flex; flex-direction: column; align-items: center; line-height: 1.3">
+          <b style="font-size: 16px">本周</b>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #8F877D">2026-11-23 – 11-29</span>
+        </span>
+        <button type="button" aria-label="下一周" style="width: 40px; height: 40px; border-radius: 10px; border: 1px solid #2C2824; background: transparent; color: #D9D2C8; cursor: pointer; display: flex; align-items: center; justify-content: center">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
+        </button>
+      </div>
+      <div role="group" aria-label="范围" style="display: flex; padding: 3px; border-radius: 10px; background: #0E0D0C; border: 1px solid #2C2824">
+        <button type="button" aria-pressed="true" style="height: 34px; padding: 0 14px; border-radius: 7px; border: 0; background: #2A2622; color: #F2EEE8; font: inherit; font-size: 13px; cursor: pointer">我追的剧</button>
+        <button type="button" aria-pressed="false" style="height: 34px; padding: 0 14px; border-radius: 7px; border: 0; background: transparent; color: #B5ADA3; font: inherit; font-size: 13px; cursor: pointer">全站更新</button>
+      </div>
+      <span style="flex: 1"></span>
+      <div aria-label="图例" style="display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: #B5ADA3">
+        <span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 14px; height: 10px; border-radius: 3px; background: {{accent}}"></span>已更新 · 本站已采集</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 14px; height: 10px; border-radius: 3px; border: 1px solid #7C9CFF; box-sizing: border-box"></span>播出 · TMDB 排期</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 14px; height: 10px; border-radius: 3px; border: 1px dashed #8F877D; box-sizing: border-box"></span>预计 · 按最近 4 周规律</span>
+      </div>
+    </div>
+
+    <div style="overflow-x: auto; border-radius: 16px; border: 1px solid #221F1C">
+      <ol style="list-style: none; margin: 0; padding: 0; min-width: 1040px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr))">
+        <sc-for list="{{days}}" as="d" hint-placeholder-count="7">
+          <li style="min-height: 560px; border-left: 1px solid #221F1C; background: {{d.bg}}; box-shadow: inset 0 3px 0 {{d.topBar}}; display: flex; flex-direction: column">
+            <div style="padding: 14px 14px 12px; display: flex; align-items: baseline; gap: 8px; border-bottom: 1px solid #221F1C">
+              <span style="font-family: 'Noto Serif SC', serif; font-weight: 900; font-size: 30px; line-height: 1; color: {{d.numColor}}">{{d.num}}</span>
+              <span style="display: flex; flex-direction: column; line-height: 1.3">
+                <span style="font-size: 13px; font-weight: 700; color: {{d.labelColor}}">{{d.label}}</span>
+                <span style="font-size: 11px; color: #8F877D">{{d.count}}</span>
+              </span>
+            </div>
+            <div style="padding: 10px; display: flex; flex-direction: column; gap: 8px">
+              <sc-for list="{{d.entries}}" as="e" hint-placeholder-count="2">
+                <a href="{{e.href}}" style="display: flex; gap: 10px; padding: 8px; border-radius: 10px; background: {{e.bg}}; border: 1px {{e.borderStyle}} {{e.border}}; color: #F2EEE8; opacity: {{e.opacity}}">
+                  <span aria-hidden="true" style="flex: 0 0 36px; height: 54px; border-radius: 5px; background: {{e.tint}}; display: flex; align-items: center; justify-content: center; font-family: 'Noto Serif SC', serif; font-weight: 600; font-size: 12px; color: rgba(255,255,255,0.65)">{{e.glyph}}</span>
+                  <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px">
+                    <span style="font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{e.title}}</span>
+                    <span style="font-size: 12px; color: {{e.lineColor}}">{{e.line}}</span>
+                    <span style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8F877D">
+                      <span style="padding: 0 5px; border-radius: 4px; background: {{e.tagBg}}; color: {{e.tagFg}}; line-height: 17px">{{e.tag}}</span>{{e.time}}
+                    </span>
+                  </span>
+                </a>
+              </sc-for>
+              <sc-if value="{{d.none}}" hint-placeholder-val="{{ false }}">
+                <span style="padding: 8px 4px; font-size: 12px; color: #6E675F">没有更新</span>
+              </sc-if>
+            </div>
+          </li>
+        </sc-for>
+      </ol>
+    </div>
+
+    <p style="margin: 0; font-size: 13px; color: #8F877D">更新记录从开始采集后累积；配置 TMDB 后可以看到未来的播出日期。时间按 <b style="font-family: 'JetBrains Mono', monospace; color: #B5ADA3">Asia/Shanghai</b> 计算，可在 <a href="MyAccount.dc.html" style="color: #B5ADA3; text-decoration: underline">账号</a> 里修改时区。</p>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#F3A73C","options":["#F3A73C","#E8603C","#7C9CFF","#5BC2A0"]},"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#F3A73C';
+    const KIND = {
+      updated: { tag: '已更新', tagBg: '#2A2116', tagFg: accent, bg: '#1D1A17', border: 'transparent', borderStyle: 'solid', lineColor: '#D9D2C8' },
+      fresh: { tag: '新集', tagBg: accent, tagFg: '#1A1206', bg: '#2A2116', border: accent + '55', borderStyle: 'solid', lineColor: accent },
+      aired: { tag: '播出', tagBg: 'rgba(124,156,255,0.14)', tagFg: '#B8C6FF', bg: 'transparent', border: 'rgba(124,156,255,0.45)', borderStyle: 'solid', lineColor: '#D9D2C8' },
+      expected: { tag: '预计', tagBg: '#201D1A', tagFg: '#B5ADA3', bg: 'transparent', border: '#3A352F', borderStyle: 'dashed', lineColor: '#B5ADA3' }
+    };
+    const E = (title, tint, kind, line, time, past) => Object.assign({}, KIND[kind], {
+      title, tint, line, time,
+      glyph: title.slice(0, 2),
+      opacity: past ? 0.72 : 1,
+      href: kind === 'updated' || kind === 'fresh' ? '../Player.dc.html' : '../Detail.dc.html'
+    });
+    const D = (num, label, today, entries) => {
+      const n = entries.length;
+      return {
+        num, label, entries,
+        none: n === 0,
+        count: n ? n + ' 部更新' : '—',
+        bg: today ? '#171410' : '#131110',
+        topBar: today ? accent : 'transparent',
+        numColor: today ? accent : '#F2EEE8',
+        labelColor: today ? accent : '#D9D2C8'
+      };
+    };
+    return {
+      accent,
+      days: [
+        D(23, '周一 · 今天', true, [
+          E('雾港来信', '#3B2A20', 'fresh', '更新至第 18 集', '20:12', false),
+          E('山海旧事', '#2B3A2A', 'fresh', '更新至第 15 集', '09:00', false),
+          E('星河纪元', '#2A2A3D', 'expected', '可能更新', '约 10:00', false)
+        ]),
+        D(24, '周二', false, [
+          E('深蓝回声', '#23303F', 'aired', '第 9 集播出', 'TMDB', false),
+          E('雾港来信', '#3B2A20', 'expected', '可能更新', '约 20:00', false)
+        ]),
+        D(25, '周三', false, []),
+        D(26, '周四', false, [
+          E('长夜灯塔', '#1F3340', 'aired', '第 10 集播出', 'TMDB', false)
+        ]),
+        D(27, '周五', false, [
+          E('星河纪元', '#2A2A3D', 'expected', '可能更新', '约 10:00', false),
+          E('长夜灯塔', '#1F3340', 'expected', '可能更新', '约 20:00', false)
+        ]),
+        D(28, '周六', false, [
+          E('白昼航线', '#402626', 'aired', '第 7 期播出', 'TMDB', false)
+        ]),
+        D(29, '周日', false, [
+          E('深蓝回声', '#23303F', 'expected', '可能更新', '约 18:00', false)
+        ])
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

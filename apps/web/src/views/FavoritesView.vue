@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import type { FavoriteFolder, FavoriteItem } from '@vodhub/shared';
-import { computed, nextTick, onMounted, ref } from 'vue';
+import type { FavoriteFolder, FavoriteItem, VideoCard } from '@vodhub/shared';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
 import MyTabs from '../components/MyTabs.vue';
-import PosterCard from '../components/PosterCard.vue';
+import { ago } from '../lib/time.ts';
 
 const route = useRoute();
 const router = useRouter();
@@ -14,6 +14,10 @@ const folders = ref<FavoriteFolder[]>([]);
 const error = ref('');
 const sort = ref<'added' | 'updated' | 'title'>('added');
 const status = ref<'all' | 'unseen' | 'started'>('all');
+/** 海报墙 / 列表，记在本机 */
+const VIEW_KEY = 'vodhub.favView';
+const view = ref<'grid' | 'list'>(localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid');
+watch(view, (v) => localStorage.setItem(VIEW_KEY, v));
 /** 刚取消的收藏，可以撤销 */
 const undo = ref<FavoriteItem | null>(null);
 
@@ -41,6 +45,22 @@ const setFolder = (f: 'all' | 'none' | number) => void router.replace({ query: f
 const currentFolder = computed(() => (typeof folder.value === 'number' ? folders.value.find((f) => f.id === folder.value) : undefined));
 const ungrouped = computed(() => (items.value ?? []).filter((i) => i.folderId == null).length);
 
+/** 左栏：每个分组用里面最近收藏的两部做封面 */
+const TINTS = ['#3b2a20', '#23303f', '#2b3a2a', '#402626', '#33243d', '#1f3340', '#3a2e33', '#22332e'];
+const tint = (id: number) => TINTS[id % TINTS.length];
+function coversOf(list: FavoriteItem[]): VideoCard[] {
+  return [...list].sort((a, b) => b.addedAt.localeCompare(a.addedAt)).slice(0, 2).map((i) => i.video);
+}
+const sideFolders = computed(() => {
+  const all = items.value ?? [];
+  const rows: { key: 'all' | 'none' | number; name: string; count: number; covers: VideoCard[] }[] = [
+    { key: 'all', name: '全部收藏', count: all.length, covers: coversOf(all) },
+    ...folders.value.map((f) => ({ key: f.id, name: f.name, count: f.count, covers: coversOf(all.filter((i) => i.folderId === f.id)) })),
+  ];
+  if (folders.value.length) rows.push({ key: 'none', name: '未分组', count: ungrouped.value, covers: coversOf(all.filter((i) => i.folderId == null)) });
+  return rows;
+});
+
 const inFolder = computed(() => {
   const all = items.value ?? [];
   if (folder.value === 'all') return all;
@@ -54,6 +74,7 @@ const shown = computed(() => {
   if (status.value === 'started') list = list.filter((i) => i.history);
   if (sort.value === 'updated') list.sort((a, b) => b.video.updatedAt.localeCompare(a.video.updatedAt));
   else if (sort.value === 'title') list.sort((a, b) => a.video.title.localeCompare(b.video.title, 'zh-CN'));
+  else list.sort((a, b) => b.addedAt.localeCompare(a.addedAt));
   return list;
 });
 const counts = computed(() => {
@@ -61,16 +82,42 @@ const counts = computed(() => {
   const started = all.filter((i) => i.history).length;
   return { all: all.length, started, unseen: all.length - started };
 });
+const totalUnseen = computed(() => (items.value ?? []).filter((i) => !i.history).length);
 
-function sub(i: FavoriteItem) {
-  if (i.history) return `看到 ${i.history.epLabel}`;
-  return i.following ? '在追 · 还没看' : '还没看';
+const folderTitle = computed(() => (folder.value === 'all' ? '全部收藏' : folder.value === 'none' ? '未分组' : (currentFolder.value?.name ?? '')));
+const folderLine = computed(() => {
+  const c = counts.value;
+  if (!c.all) return '还是空的';
+  const latest = inFolder.value.reduce((m, i) => (i.addedAt > m ? i.addedAt : m), '');
+  return [`${c.all} 部`, c.started ? `${c.started} 部看过` : '都还没看', latest && `最近一次收藏在 ${ago(latest)}`].filter(Boolean).join(' · ');
+});
+
+// ---------------------------------------------------------------- 每部的文字
+
+function status_(v: VideoCard) {
+  // 和海报卡一致：合并多个源后的最新集数比单个源的备注更准
+  if (!v.isFinished && v.latestEp && v.latestEp > 1) return `更新至 ${v.latestEp}`;
+  if (v.isFinished && v.totalEps && v.totalEps > 1) return `全 ${v.totalEps} 集`;
+  return v.remarks ?? '';
 }
-function progress(i: FavoriteItem) {
+function pct(i: FavoriteItem) {
   const h = i.history;
-  return h && h.durationSec ? h.positionSec / h.durationSec : undefined;
+  return h && h.durationSec ? Math.min(1, h.positionSec / h.durationSec) : undefined;
+}
+function sub(i: FavoriteItem) {
+  const h = i.history;
+  if (h) {
+    const p = pct(i);
+    if (p !== undefined && p >= 0.95) return `看完 ${h.epLabel}`;
+    const left = h.durationSec ? Math.round((h.durationSec - h.positionSec) / 60) : 0;
+    return left > 0 ? `看到 ${h.epLabel} · 剩 ${left} 分` : `看到 ${h.epLabel}`;
+  }
+  return ['还没看', i.video.year, i.video.area].filter(Boolean).join(' · ');
 }
 const folderName = (id: number | null) => (id == null ? '' : (folders.value.find((f) => f.id === id)?.name ?? ''));
+
+/** 海报加载失败的影片 */
+const broken = reactive(new Set<number>());
 
 // ---------------------------------------------------------------- 取消收藏
 
@@ -127,6 +174,12 @@ async function saveEdit() {
     saving.value = false;
   }
 }
+async function removeEditing() {
+  const i = editing.value;
+  if (!i) return;
+  dlg.value?.close();
+  await remove(i);
+}
 
 // ---------------------------------------------------------------- 分组管理
 
@@ -176,7 +229,10 @@ async function deleteCurrent() {
 <template>
   <div class="container page">
     <div class="head">
-      <h1 class="title-serif">我的收藏</h1>
+      <div class="title">
+        <h1 class="title-serif">我的收藏</h1>
+        <span v-if="items?.length" class="summary">{{ items.length }} 部 · {{ totalUnseen ? `${totalUnseen} 部还没看` : '都看过了' }}</span>
+      </div>
       <MyTabs />
     </div>
 
@@ -184,61 +240,137 @@ async function deleteCurrent() {
     <p v-if="!items && !error" class="empty">加载中…</p>
     <template v-else-if="items">
       <div v-if="!items.length && !undo && !folders.length" class="card blank">
-        <p>还没有收藏。</p>
+        <p class="blank-title title-serif">还没有收藏</p>
         <p class="faint small">在影片详情页点“收藏”，想看的、值得重看的都可以放在这里，还可以分组、写备注。和追剧不同，收藏不会发更新提醒。</p>
+        <RouterLink to="/" class="btn">去首页逛逛</RouterLink>
       </div>
-      <template v-else>
-        <nav class="folders" aria-label="分组">
-          <button type="button" class="chip" :aria-pressed="folder === 'all'" @click="setFolder('all')">全部 <span class="mono">{{ items.length }}</span></button>
-          <button v-for="f in folders" :key="f.id" type="button" class="chip" :aria-pressed="folder === f.id" @click="setFolder(f.id)">
-            {{ f.name }} <span class="mono">{{ f.count }}</span>
-          </button>
-          <button v-if="folders.length" type="button" class="chip" :aria-pressed="folder === 'none'" @click="setFolder('none')">
-            未分组 <span class="mono">{{ ungrouped }}</span>
-          </button>
-          <button type="button" class="chip add" :disabled="folderBusy" @click="newFolder()">＋ 新建分组</button>
-        </nav>
+      <div v-else class="layout">
+        <aside class="side" aria-labelledby="h-folders">
+          <h2 id="h-folders" class="side-h">分组</h2>
+          <nav class="folders" aria-labelledby="h-folders">
+            <button
+              v-for="f in sideFolders"
+              :key="f.key"
+              type="button"
+              class="folder"
+              :class="{ on: folder === f.key }"
+              :aria-current="folder === f.key ? 'page' : undefined"
+              @click="setFolder(f.key)"
+            >
+              <span class="stack" aria-hidden="true">
+                <span v-for="(c, n) in f.covers" :key="c.id" class="sheet" :class="`s${n}`" :style="{ background: tint(c.id) }">
+                  <img v-if="c.poster && !broken.has(c.id)" :src="c.poster" alt="" loading="lazy" referrerpolicy="no-referrer" @error="broken.add(c.id)" />
+                </span>
+                <span v-if="!f.covers.length" class="sheet s0 hollow" />
+              </span>
+              <span class="fname">{{ f.name }}</span>
+              <span class="mono fcount">{{ f.count }}</span>
+            </button>
+            <button type="button" class="folder add" :disabled="folderBusy" @click="newFolder()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+              新建分组
+            </button>
+          </nav>
+          <p class="tip">收藏不会发更新提醒。想在出新集时收到通知，请在详情页点「追剧」。</p>
+        </aside>
 
-        <div class="bar">
-          <div class="chips" role="group" aria-label="筛选">
-            <button type="button" class="chip sm" :aria-pressed="status === 'all'" @click="status = 'all'">全部 <span class="mono">{{ counts.all }}</span></button>
-            <button type="button" class="chip sm" :aria-pressed="status === 'started'" @click="status = 'started'">看过 <span class="mono">{{ counts.started }}</span></button>
-            <button type="button" class="chip sm" :aria-pressed="status === 'unseen'" @click="status = 'unseen'">还没看 <span class="mono">{{ counts.unseen }}</span></button>
-          </div>
-          <div class="bar-side">
+        <section class="main" aria-labelledby="h-folder">
+          <div class="fhead">
+            <div class="fhead-text">
+              <h2 id="h-folder" class="title-serif">{{ folderTitle }}</h2>
+              <span class="faint-2">{{ folderLine }}</span>
+            </div>
             <template v-if="currentFolder">
-              <button type="button" class="btn ghost small" @click="renameCurrent">重命名分组</button>
-              <button type="button" class="btn ghost small" @click="deleteCurrent">删除分组</button>
+              <button type="button" class="btn ghost small" @click="renameCurrent">重命名</button>
+              <button type="button" class="btn ghost small danger" @click="deleteCurrent">删除分组</button>
             </template>
+          </div>
+
+          <div class="bar">
+            <div class="seg" role="group" aria-label="观看状态">
+              <button type="button" :aria-pressed="status === 'all'" @click="status = 'all'">全部 <span class="mono">{{ counts.all }}</span></button>
+              <button type="button" :aria-pressed="status === 'started'" @click="status = 'started'">看过 <span class="mono">{{ counts.started }}</span></button>
+              <button type="button" :aria-pressed="status === 'unseen'" @click="status = 'unseen'">还没看 <span class="mono">{{ counts.unseen }}</span></button>
+            </div>
+            <span class="grow" />
             <label class="sort">
-              <span class="faint small">排序</span>
-              <select v-model="sort" class="input">
+              排序
+              <select v-model="sort" class="input sm">
                 <option value="added">最近收藏</option>
                 <option value="updated">最近更新</option>
                 <option value="title">片名</option>
               </select>
             </label>
-          </div>
-        </div>
-
-        <p v-if="undo" class="undo card" role="status">
-          已取消收藏《{{ undo.video.title }}》
-          <button type="button" class="btn small" @click="restore">撤销</button>
-        </p>
-
-        <p v-if="!shown.length" class="empty">{{ inFolder.length ? '没有符合条件的收藏' : '这个分组还是空的：在收藏的“编辑”里选择分组' }}</p>
-        <ul v-else class="grid-posters tiles">
-          <li v-for="i in shown" :key="i.video.id" class="tile">
-            <PosterCard :video="i.video" :sub="sub(i)" :progress="progress(i)" />
-            <p v-if="i.note" class="note" :title="i.note">{{ i.note }}</p>
-            <p v-if="folder === 'all' && i.folderId != null" class="in-folder faint">{{ folderName(i.folderId) }}</p>
-            <div class="tile-ops">
-              <button type="button" class="btn ghost small op" :aria-label="`编辑 ${i.video.title} 的分组和备注`" @click="edit(i)">编辑</button>
-              <button type="button" class="btn ghost small op" :aria-label="`取消收藏 ${i.video.title}`" @click="remove(i)">取消收藏</button>
+            <div class="seg" role="group" aria-label="显示方式">
+              <button type="button" class="icon" :aria-pressed="view === 'grid'" aria-label="海报墙" @click="view = 'grid'">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1" /><rect x="14" y="3" width="7" height="9" rx="1" /><rect x="3" y="15" width="7" height="6" rx="1" /><rect x="14" y="15" width="7" height="6" rx="1" /></svg>
+              </button>
+              <button type="button" class="icon" :aria-pressed="view === 'list'" aria-label="列表" @click="view = 'list'">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>
+              </button>
             </div>
-          </li>
-        </ul>
-      </template>
+          </div>
+
+          <p v-if="undo" class="undo" role="status">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" /></svg>
+            <span class="grow">已取消收藏《{{ undo.video.title }}》</span>
+            <button type="button" class="undo-btn" @click="restore">撤销</button>
+          </p>
+
+          <p v-if="!shown.length" class="empty">{{ inFolder.length ? '没有符合条件的收藏' : '这个分组还是空的：在收藏的 ⋯ 菜单里选择分组' }}</p>
+
+          <ul v-else-if="view === 'grid'" class="tiles">
+            <li v-for="i in shown" :key="i.video.id" class="tile">
+              <RouterLink :to="`/v/${i.video.id}`" class="cover" :style="{ background: tint(i.video.id) }" :aria-label="`${i.video.title} 详情`">
+                <img v-if="i.video.poster && !broken.has(i.video.id)" :src="i.video.poster" alt="" loading="lazy" referrerpolicy="no-referrer" @error="broken.add(i.video.id)" />
+                <span v-else class="glyph title-serif" aria-hidden="true">{{ i.video.title.slice(0, 2) }}</span>
+                <span v-if="i.following" class="pill-follow">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" /></svg>在追
+                </span>
+                <span v-if="status_(i.video)" class="pill-status">{{ status_(i.video) }}</span>
+                <span v-if="pct(i) !== undefined" class="edge" aria-hidden="true"><i :style="{ width: `${(pct(i) ?? 0) * 100}%` }" /></span>
+              </RouterLink>
+              <div class="tile-foot">
+                <div class="tile-text">
+                  <RouterLink :to="`/v/${i.video.id}`" class="tname">{{ i.video.title }}</RouterLink>
+                  <span class="tsub" :class="{ seen: i.history }">{{ sub(i) }}</span>
+                  <span v-if="folder === 'all' && i.folderId != null" class="tfolder">{{ folderName(i.folderId) }}</span>
+                </div>
+                <button type="button" class="more" :aria-label="`${i.video.title} 的分组、备注和取消收藏`" @click="edit(i)">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>
+                </button>
+              </div>
+              <p v-if="i.note" class="note" :title="i.note">“{{ i.note }}”</p>
+            </li>
+          </ul>
+
+          <ul v-else class="rows">
+            <li v-for="i in shown" :key="i.video.id" class="row-item">
+              <RouterLink :to="`/v/${i.video.id}`" class="thumb" :style="{ background: tint(i.video.id) }" :aria-label="`${i.video.title} 详情`">
+                <img v-if="i.video.poster && !broken.has(i.video.id)" :src="i.video.poster" alt="" loading="lazy" referrerpolicy="no-referrer" @error="broken.add(i.video.id)" />
+                <span v-else class="glyph sm title-serif" aria-hidden="true">{{ i.video.title.slice(0, 1) }}</span>
+                <span v-if="pct(i) !== undefined" class="edge" aria-hidden="true"><i :style="{ width: `${(pct(i) ?? 0) * 100}%` }" /></span>
+              </RouterLink>
+              <div class="row-body">
+                <div class="row-title">
+                  <RouterLink :to="`/v/${i.video.id}`" class="tname">{{ i.video.title }}</RouterLink>
+                  <span v-if="i.following" class="badge accent">在追</span>
+                  <span v-if="status_(i.video)" class="badge">{{ status_(i.video) }}</span>
+                </div>
+                <span class="tsub" :class="{ seen: i.history }">{{ sub(i) }}</span>
+                <p v-if="i.note" class="note inline">“{{ i.note }}”</p>
+              </div>
+              <div class="row-meta">
+                <span v-if="i.folderId != null && folder === 'all'" class="tfolder">{{ folderName(i.folderId) }}</span>
+                <span class="faint xs">收藏于 {{ ago(i.addedAt) }}</span>
+              </div>
+              <button type="button" class="more" :aria-label="`${i.video.title} 的分组、备注和取消收藏`" @click="edit(i)">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>
+              </button>
+            </li>
+          </ul>
+        </section>
+      </div>
     </template>
 
     <dialog ref="dlg" class="dlg card" aria-labelledby="dlg-title" @close="editing = null">
@@ -246,7 +378,7 @@ async function deleteCurrent() {
         <h2 id="dlg-title">《{{ editing.video.title }}》</h2>
         <label class="field">
           分组
-          <div class="row">
+          <div class="dlg-row">
             <select v-model="form.folderId" class="input">
               <option :value="null">未分组</option>
               <option v-for="f in folders" :key="f.id" :value="f.id">{{ f.name }}</option>
@@ -261,6 +393,8 @@ async function deleteCurrent() {
         </label>
         <p v-if="formError" class="bad small" role="alert">{{ formError }}</p>
         <div class="ops">
+          <button type="button" class="btn ghost danger" @click="removeEditing">取消收藏</button>
+          <span class="grow" />
           <button type="button" class="btn ghost" @click="dlg?.close()">取消</button>
           <button type="submit" class="btn primary" :disabled="saving">保存</button>
         </div>
@@ -270,37 +404,127 @@ async function deleteCurrent() {
 </template>
 
 <style scoped>
-.head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-h1 { margin: 0; font-size: 28px; }
-.blank { padding: 28px; text-align: center; }
-.blank p { margin: 4px 0; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+h1 { margin: 0; font-size: 32px; }
+.title { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.summary { font-size: 14px; color: var(--text-2); }
 .small { font-size: 13px; }
-.folders { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
-.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-.bar-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text-2); cursor: pointer; font: inherit; font-size: 14px; }
-.chip[aria-pressed='true'] { background: var(--surface-2); color: var(--accent); border-color: transparent; }
-.chip.add { border-style: dashed; }
-.chip.sm { min-height: 32px; font-size: 13px; padding: 0 12px; }
-.sort { display: flex; align-items: center; gap: 8px; }
-.sort .input { min-height: 36px; width: auto; }
-.undo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; margin: 0 0 16px; }
-.tiles { list-style: none; margin: 0; padding: 0; }
-.tile { display: grid; gap: 4px; align-content: start; min-width: 0; }
-.note { margin: 0; font-size: 13px; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.in-folder { margin: 0; font-size: 12px; }
-.tile-ops { display: flex; gap: 2px; flex-wrap: wrap; }
-.op { color: var(--text-3); padding-left: 8px; padding-right: 8px; }
-.op:hover { color: var(--text); }
+.xs { font-size: 12px; }
+.grow { flex: 1; }
+.blank { padding: 40px 28px; text-align: center; display: grid; justify-items: center; gap: 8px; }
+.blank p { margin: 0; max-width: 460px; }
+.blank-title { font-size: 20px; }
+.blank .btn { margin-top: 8px; }
+
+.layout { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 32px; align-items: start; }
+
+/* 左栏分组 */
+.side { display: grid; gap: 16px; position: sticky; top: 88px; }
+.side-h { margin: 0 0 -10px; padding: 0 12px; font-size: 12px; font-weight: 500; letter-spacing: 0.08em; color: var(--text-3); }
+.folders { display: grid; gap: 2px; }
+.folder { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--text-2); cursor: pointer; text-align: left; }
+.folder:hover { color: var(--text); background: #171513; }
+.folder.on { background: var(--surface-2); color: var(--text); font-weight: 700; }
+.folder.add { margin-top: 4px; border: 1px dashed #3a352f; gap: 8px; font-size: 14px; }
+.stack { position: relative; flex: 0 0 26px; height: 32px; }
+.sheet { position: absolute; width: 22px; height: 30px; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06); }
+.sheet img { width: 100%; height: 100%; object-fit: cover; }
+.sheet.s0 { left: 0; bottom: 0; z-index: 1; }
+.sheet.s1 { left: 4px; bottom: 3px; opacity: 0.55; }
+.sheet.hollow { background: var(--surface-2); }
+.fname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fcount { font-size: 12px; color: var(--text-3); font-weight: 400; }
+.tip { margin: 0; padding: 14px; border-radius: 12px; background: #131110; border: 1px solid #221f1c; font-size: 13px; color: var(--text-3); }
+
+/* 右侧 */
+.main { display: grid; gap: 18px; min-width: 0; }
+.fhead { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 10px; padding-bottom: 18px; border-bottom: 1px solid #221f1c; }
+.fhead-text { flex: 1 1 240px; display: grid; gap: 4px; }
+.fhead h2 { margin: 0; font-size: 28px; line-height: 1.25; font-weight: 900; }
+.faint-2 { font-size: 14px; color: var(--text-2); }
+.danger { color: #ff9c8c; }
+
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.seg { display: flex; padding: 3px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); }
+.seg button { height: 32px; padding: 0 14px; border-radius: 7px; border: 0; background: transparent; color: var(--text-2); font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed='true'] { background: #2a2622; color: var(--text); }
+.seg button .mono { color: var(--text-3); }
+.seg button[aria-pressed='true'] .mono { color: var(--text-2); }
+.seg .icon { width: 36px; padding: 0; justify-content: center; }
+.sort { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-3); white-space: nowrap; }
+.sort .input { width: auto; min-height: 36px; }
+
+.undo { margin: 0; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 10px; background: #1d1a17; border: 1px solid var(--line); font-size: 14px; color: var(--text-3); }
+.undo .grow { color: var(--text); }
+.undo-btn { height: 32px; padding: 0 12px; border-radius: 8px; border: 0; background: #2a2622; color: var(--accent); font-size: 13px; font-weight: 700; cursor: pointer; }
+
+/* 海报墙 */
+.tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 28px 18px; }
+.tile { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.cover { position: relative; aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); display: grid; place-items: center; }
+.cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform 0.25s; }
+.cover:hover img { transform: scale(1.04); }
+.glyph { font-size: 30px; font-weight: 900; color: rgb(255 255 255 / 0.18); }
+.glyph.sm { font-size: 20px; }
+.pill-follow { position: absolute; left: 8px; top: 8px; height: 22px; padding: 0 8px; border-radius: 999px; background: rgb(14 13 12 / 0.78); color: var(--accent); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; }
+.pill-status { position: absolute; right: 8px; top: 8px; max-width: calc(100% - 80px); padding: 0 6px; border-radius: 4px; background: rgb(14 13 12 / 0.78); color: #d9d2c8; font-size: 11px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.edge { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgb(255 255 255 / 0.16); }
+.edge i { display: block; height: 100%; background: var(--accent); }
+.tile-foot { display: flex; align-items: flex-start; gap: 4px; }
+.tile-text { flex: 1; min-width: 0; display: grid; }
+.tname { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsub { font-size: 12px; color: var(--text-3); }
+.tsub.seen { color: #d9d2c8; }
+.tfolder { font-size: 12px; color: var(--text-3); }
+.tfolder::before { content: '▪ '; color: #4a433b; }
+.more { flex: none; width: 32px; height: 32px; margin-top: -2px; border-radius: 8px; border: 0; background: transparent; color: var(--text-3); cursor: pointer; display: grid; place-items: center; }
+.more:hover { background: var(--surface-2); color: var(--text); }
+.note { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--surface); font-size: 12px; line-height: 1.5; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* 列表 */
+.rows { list-style: none; margin: 0; padding: 0; display: grid; }
+.row-item { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto 32px; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid #221f1c; }
+.thumb { position: relative; width: 52px; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; display: grid; place-items: center; }
+.thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.thumb .edge { height: 3px; }
+.row-body { display: grid; gap: 2px; min-width: 0; }
+.row-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.row-title .tname { min-width: 0; }
+.note.inline { margin-top: 4px; max-width: 560px; -webkit-line-clamp: 1; line-clamp: 1; }
+.row-meta { display: grid; justify-items: end; gap: 2px; white-space: nowrap; }
 
 .dlg { width: min(440px, calc(100vw - 32px)); padding: 22px 24px; color: var(--text); border: 1px solid var(--line); }
 .dlg::backdrop { background: rgba(0, 0, 0, 0.6); }
 .dlg-form { display: grid; gap: 14px; }
 .dlg h2 { margin: 0; font-size: 18px; font-family: var(--serif); }
-.row { display: flex; gap: 8px; }
-.row .input { flex: 1; min-width: 0; }
+.dlg-row { display: flex; gap: 8px; }
+.dlg-row .input { flex: 1; min-width: 0; }
 textarea.input { resize: vertical; font: inherit; }
-.ops { display: flex; justify-content: flex-end; gap: 8px; }
+.ops { display: flex; align-items: center; gap: 8px; }
+.ops .danger { padding-left: 8px; padding-right: 8px; }
 .bad { color: var(--bad); margin: 0; }
+
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .side { position: static; gap: 10px; }
+  .side-h { display: none; }
+  .folders { display: flex; gap: 6px; overflow-x: auto; margin: 0 -14px; padding: 0 14px 4px; scrollbar-width: none; }
+  .folder { flex: none; min-height: 40px; border: 1px solid var(--line); border-radius: 999px; padding: 0 14px 0 8px; }
+  .folder.on { border-color: transparent; }
+  .folder.add { margin-top: 0; padding: 0 14px; }
+  .stack { flex-basis: 20px; height: 26px; }
+  .sheet { width: 17px; height: 24px; }
+  .tip { display: none; }
+}
+@media (max-width: 640px) {
+  h1 { font-size: 26px; }
+  .fhead h2 { font-size: 22px; }
+  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 10px; }
+  .pill-status { display: none; }
+  .bar .sort { order: 3; }
+  .row-item { grid-template-columns: 44px minmax(0, 1fr) 32px; }
+  .thumb { width: 44px; }
+  .row-meta { display: none; }
+}
 </style>

@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import MyTabs from '../components/MyTabs.vue';
-import type { CalendarEntry, CalendarWeek } from '@vodhub/shared';
-import { computed, ref, watch } from 'vue';
+import type { CalendarDay, CalendarEntry, CalendarWeek } from '@vodhub/shared';
+import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
+import { user } from '../lib/session.ts';
 
 const route = useRoute();
 const router = useRouter();
 const week = ref<CalendarWeek | null>(null);
 const error = ref('');
 const loading = ref(false);
-const broken = ref(new Set<number>());
+const broken = reactive(new Set<number>());
 
 const scope = computed<'following' | 'all'>(() => (route.query.scope === 'all' ? 'all' : 'following'));
 const offset = computed(() => {
@@ -40,126 +41,230 @@ const go = (patch: { scope?: 'following' | 'all'; w?: number }) => {
 };
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
-const md = (date: string) => `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
-const range = computed(() => (week.value ? `${md(week.value.days[0]!.date)} – ${md(week.value.days[6]!.date)}` : ''));
+const range = computed(() => {
+  const d = week.value?.days;
+  return d?.length ? `${d[0]!.date} – ${d[6]!.date.slice(5)}` : '';
+});
 const weekLabel = computed(() => (offset.value === 0 ? '本周' : offset.value === -1 ? '上周' : offset.value === 1 ? '下周' : offset.value < 0 ? `${-offset.value} 周前` : `${offset.value} 周后`));
 const empty = computed(() => week.value?.days.every((d) => d.entries.length === 0) ?? false);
 
+/** 今天的日期；不在这一周时按这一周在过去还是将来推 */
+const todayDate = computed(() => week.value?.days.find((d) => d.today)?.date ?? (offset.value < 0 ? '9999-12-31' : '0000-01-01'));
+const isPast = (d: CalendarDay) => d.date < todayDate.value;
+const isFresh = (e: CalendarEntry, d: CalendarDay) => e.kind === 'updated' && d.today;
+
+const summary = computed(() => {
+  const days = week.value?.days ?? [];
+  const today = days.find((d) => d.today);
+  if (today) {
+    const fresh = new Set(today.entries.filter((e) => e.kind === 'updated').map((e) => e.video.id)).size;
+    const later = days.filter((d) => d.date > today.date).reduce((n, d) => n + d.entries.length, 0);
+    return { fresh, text: later ? `本周接下来还有 ${later} 次播出或预计更新` : '本周接下来没有排期' };
+  }
+  const n = days.reduce((s, d) => s + d.entries.length, 0);
+  return { fresh: -1, text: n ? `这一周共 ${n} 条记录` : '' };
+});
+
 function line(e: CalendarEntry) {
-  if (e.kind === 'updated') return `${e.ep ? `更新至第 ${e.ep} 集` : '有更新'}${e.time ? ` · ${e.time}` : ''}`;
-  if (e.kind === 'aired') return `第 ${e.ep} 集播出`;
-  return '按以往规律可能更新';
+  if (e.kind === 'updated') return e.ep ? `更新至第 ${e.ep} 集` : '有更新';
+  if (e.kind === 'aired') return e.ep ? `第 ${e.ep} 集播出` : '播出';
+  return '可能更新';
 }
-const tag = { updated: '已更新', aired: '播出', expected: '预计' } as const;
+function tag(e: CalendarEntry, d: CalendarDay) {
+  if (isFresh(e, d)) return '新集';
+  return { updated: '已更新', aired: '播出', expected: '预计' }[e.kind];
+}
+function meta(e: CalendarEntry) {
+  if (e.kind === 'updated') return e.time ?? '';
+  if (e.kind === 'aired') return 'TMDB';
+  return '';
+}
+const entryTo = (e: CalendarEntry) => (e.kind === 'updated' ? `/play/${e.video.id}` : `/v/${e.video.id}`);
+const countLine = (d: CalendarDay) => (d.entries.length ? `${d.entries.length} 部${isPast(d) || d.today ? '更新' : '排期'}` : '—');
+const TINTS = ['#3b2a20', '#23303f', '#2b3a2a', '#402626', '#33243d', '#1f3340', '#3a2e33', '#22332e'];
+const tint = (id: number) => TINTS[id % TINTS.length];
 </script>
 
 <template>
   <div class="container page">
     <div class="head">
-      <h1 class="title-serif">我的追剧</h1>
+      <div class="title">
+        <h1 class="title-serif">更新日历</h1>
+        <span v-if="week" class="summary">
+          <template v-if="summary.fresh >= 0">今天 <b>{{ summary.fresh }}</b> 部有新集 · </template>{{ summary.text }}
+        </span>
+      </div>
       <MyTabs />
     </div>
 
     <div class="toolbar">
-      <div class="row week-nav">
-        <button class="btn small" type="button" aria-label="上一周" :disabled="offset <= -8" @click="go({ w: offset - 1 })">
+      <div class="week-nav">
+        <button class="nav-btn" type="button" aria-label="上一周" :disabled="offset <= -8" @click="go({ w: offset - 1 })">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
         </button>
-        <strong>{{ weekLabel }}</strong>
-        <span class="mono faint small">{{ range }}</span>
-        <button class="btn small" type="button" aria-label="下一周" :disabled="offset >= 4" @click="go({ w: offset + 1 })">
+        <span class="week-label">
+          <b>{{ weekLabel }}</b>
+          <span class="mono">{{ range }}</span>
+        </span>
+        <button class="nav-btn" type="button" aria-label="下一周" :disabled="offset >= 4" @click="go({ w: offset + 1 })">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
         </button>
         <button v-if="offset !== 0" class="btn small ghost" type="button" @click="go({ w: 0 })">回到本周</button>
       </div>
-      <div class="row" role="group" aria-label="范围">
-        <button class="chip" :class="{ on: scope === 'following' }" type="button" :aria-pressed="scope === 'following'" @click="go({ scope: 'following' })">我追的剧</button>
-        <button class="chip" :class="{ on: scope === 'all' }" type="button" :aria-pressed="scope === 'all'" @click="go({ scope: 'all' })">全站更新</button>
+      <div class="seg" role="group" aria-label="范围">
+        <button type="button" :aria-pressed="scope === 'following'" @click="go({ scope: 'following' })">我追的剧</button>
+        <button type="button" :aria-pressed="scope === 'all'" @click="go({ scope: 'all' })">全站更新</button>
+      </div>
+      <span class="grow" />
+      <div class="legend" aria-label="图例">
+        <span><i class="key updated" aria-hidden="true" />已更新 · 本站已采集</span>
+        <span><i class="key aired" aria-hidden="true" />播出 · TMDB 排期</span>
+        <span><i class="key expected" aria-hidden="true" />预计 · 按最近 4 周规律</span>
       </div>
     </div>
-
-    <p class="legend faint small">
-      <span><i class="dot updated" />已更新：本站已采集到</span>
-      <span><i class="dot aired" />播出：TMDB 排期</span>
-      <span><i class="dot expected" />预计：按最近 4 周的更新规律推测</span>
-    </p>
 
     <p v-if="error" class="error-box">{{ error }}</p>
     <p v-else-if="!week" class="empty">加载中…</p>
     <template v-else>
-      <div v-if="empty" class="card blank">
+      <div v-if="empty" class="blank">
         <p>{{ scope === 'following' ? '这一周追的剧没有更新记录。' : '这一周没有更新记录。' }}</p>
-        <p class="faint small">更新记录从开始采集后累积；配置了 TMDB 后能看到未来的播出日期。</p>
+        <p v-if="scope === 'following'" class="faint small">
+          可以切到 <button type="button" class="link-btn" @click="go({ scope: 'all' })">全站更新</button> 看看这周都更新了什么。
+        </p>
       </div>
       <ol class="days" :class="{ dim: loading }">
-        <li v-for="d in week.days" :key="d.date" class="day" :class="{ today: d.today }">
+        <li v-for="d in week.days" :key="d.date" class="day" :class="{ today: d.today, past: isPast(d) }">
           <div class="day-head">
-            <span>周{{ WEEKDAYS[d.weekday - 1] }}</span>
-            <span class="mono faint">{{ md(d.date) }}</span>
-            <span v-if="d.today" class="badge accent">今天</span>
+            <span class="num title-serif">{{ Number(d.date.slice(8, 10)) }}</span>
+            <span class="day-label">
+              <b>周{{ WEEKDAYS[d.weekday - 1] }}<template v-if="d.today"> · 今天</template></b>
+              <span>{{ countLine(d) }}</span>
+            </span>
           </div>
-          <ul v-if="d.entries.length" class="entries">
-            <li v-for="e in d.entries" :key="`${e.video.id}-${e.kind}`" class="entry" :class="e.kind">
-              <RouterLink :to="`/v/${e.video.id}`" class="thumb" :aria-label="`${e.video.title} 详情`">
+          <div class="entries">
+            <RouterLink
+              v-for="e in d.entries"
+              :key="`${e.video.id}-${e.kind}`"
+              :to="entryTo(e)"
+              class="entry"
+              :class="[e.kind, { fresh: isFresh(e, d), faded: isPast(d) && e.kind !== 'updated' }]"
+            >
+              <span class="thumb" :style="{ background: tint(e.video.id) }" aria-hidden="true">
                 <img v-if="e.video.poster && !broken.has(e.video.id)" :src="`${e.video.poster}&w=200`" alt="" loading="lazy" @error="broken.add(e.video.id)" />
-                <span v-else class="title-serif" aria-hidden="true">{{ e.video.title.slice(0, 1) }}</span>
-              </RouterLink>
-              <div class="info">
-                <RouterLink :to="`/v/${e.video.id}`" class="name">{{ e.video.title }}</RouterLink>
-                <span class="small muted">{{ line(e) }}</span>
+                <span v-else class="title-serif">{{ e.video.title.slice(0, 2) }}</span>
+              </span>
+              <span class="info">
+                <span class="name">{{ e.video.title }}</span>
+                <span class="line">{{ line(e) }}</span>
                 <span class="tags">
-                  <span class="kind" :class="e.kind">{{ tag[e.kind] }}</span>
-                  <span v-if="e.following && scope === 'all'" class="kind follow">在追</span>
+                  <span class="tag">{{ tag(e, d) }}</span>
+                  <span v-if="e.following && scope === 'all'" class="tag follow">在追</span>
+                  {{ meta(e) }}
                 </span>
-              </div>
-            </li>
-          </ul>
-          <p v-else class="none faint small">—</p>
+              </span>
+            </RouterLink>
+            <span v-if="!d.entries.length" class="none">没有更新</span>
+          </div>
         </li>
       </ol>
     </template>
+
+    <p class="foot">
+      更新记录从开始采集后累积；配置 TMDB 后可以看到未来的播出日期。<template v-if="user">时间按 <b class="mono">{{ user.timezone }}</b> 计算，可在 <RouterLink to="/account" class="foot-link">账号</RouterLink> 里修改时区。</template>
+    </p>
   </div>
 </template>
 
 <style scoped>
-.head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-h1 { margin: 0; font-size: 28px; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.week-nav { gap: 10px; }
-.week-nav .btn.small { min-width: 44px; min-height: 40px; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+h1 { margin: 0; font-size: 32px; }
+.title { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.summary { font-size: 14px; color: var(--text-2); }
+.summary b { color: var(--accent); }
 .small { font-size: 13px; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 18px; }
-.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
-.dot.updated, .kind.updated { background: var(--ok); }
-.dot.aired, .kind.aired { background: var(--accent); }
-.dot.expected { background: transparent; border: 1px dashed var(--text-3); }
-.blank { padding: 20px 22px; margin-bottom: 16px; }
+.grow { flex: 1; }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 12px 14px; margin-bottom: 20px; border-radius: 14px; background: #131110; border: 1px solid #221f1c; }
+.week-nav { display: flex; align-items: center; gap: 6px; }
+.nav-btn { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: #d9d2c8; cursor: pointer; display: grid; place-items: center; }
+.nav-btn:hover:not(:disabled) { border-color: var(--text-3); color: var(--text); }
+.nav-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.week-label { min-width: 170px; padding: 0 6px; display: grid; justify-items: center; line-height: 1.3; }
+.week-label b { font-size: 16px; }
+.week-label .mono { font-size: 12px; color: var(--text-3); }
+.seg { display: flex; padding: 3px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+.seg button { height: 34px; padding: 0 14px; border-radius: 7px; border: 0; background: transparent; color: var(--text-2); font-size: 13px; cursor: pointer; white-space: nowrap; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed='true'] { background: #2a2622; color: var(--text); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--text-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key { width: 14px; height: 10px; border-radius: 3px; }
+.key.updated { background: var(--accent); }
+.key.aired { border: 1px solid var(--ad); }
+.key.expected { border: 1px dashed var(--text-3); }
+
+.blank { padding: 16px 18px; margin-bottom: 16px; border-radius: 12px; background: #131110; border: 1px solid #221f1c; }
 .blank p { margin: 0 0 4px; }
-.days { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; transition: opacity 0.2s; }
+.link-btn { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+.days { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid #221f1c; border-radius: 16px; overflow: hidden; transition: opacity 0.2s; }
 .days.dim { opacity: 0.55; }
-.day { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; min-height: 160px; min-width: 0; }
-.day.today { border-color: var(--accent); }
-.day-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-weight: 600; }
-.entries { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.entry { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 8px; align-items: start; }
-.entry.expected { opacity: 0.8; }
-.thumb { width: 40px; aspect-ratio: 2 / 3; border-radius: 4px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
+.day { min-width: 0; min-height: 520px; display: flex; flex-direction: column; background: #131110; }
+.day + .day { border-left: 1px solid #221f1c; }
+.day.today { background: #171410; box-shadow: inset 0 3px 0 var(--accent); }
+.day-head { padding: 14px 14px 12px; display: flex; align-items: baseline; gap: 8px; border-bottom: 1px solid #221f1c; }
+.num { font-size: 30px; font-weight: 900; line-height: 1; }
+.day.past .num { color: var(--text-2); }
+.day.today .num, .day.today .day-label b { color: var(--accent); }
+.day-label { display: grid; line-height: 1.3; min-width: 0; }
+.day-label b { font-size: 13px; color: #d9d2c8; white-space: nowrap; }
+.day-label span { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.entries { padding: 10px; display: grid; gap: 8px; align-content: start; }
+.none { padding: 8px 4px; font-size: 12px; color: #6e675f; }
+
+.entry { display: flex; gap: 10px; padding: 8px; border-radius: 10px; border: 1px solid transparent; background: #1d1a17; color: var(--text); min-width: 0; transition: border-color 0.15s; }
+.entry:hover { color: var(--text); border-color: #4a433b; }
+.entry.fresh { background: #2a2116; border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.entry.fresh:hover { border-color: var(--accent); }
+.entry.aired { background: transparent; border-color: rgb(124 156 255 / 0.45); }
+.entry.expected { background: transparent; border: 1px dashed #3a352f; }
+.entry.faded { opacity: 0.6; }
+.thumb { flex: 0 0 36px; height: 54px; border-radius: 5px; overflow: hidden; display: grid; place-items: center; font-size: 12px; color: rgb(255 255 255 / 0.65); }
 .thumb img { width: 100%; height: 100%; object-fit: cover; }
-.info { display: grid; gap: 2px; min-width: 0; }
-.name { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tags { display: flex; gap: 4px; }
-.kind { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 18px; color: var(--accent-ink); font-weight: 600; }
-.kind.expected { background: transparent; color: var(--text-2); border: 1px dashed var(--text-3); line-height: 16px; font-weight: 400; }
-.kind.follow { background: var(--surface-2); color: var(--accent); }
-.none { margin: 0; }
+.info { flex: 1; min-width: 0; display: grid; gap: 1px; align-content: start; }
+.name { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.line { font-size: 12px; color: #d9d2c8; }
+.entry.fresh .line { color: var(--accent); }
+.entry.expected .line { color: var(--text-2); }
+.tags { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.tag { padding: 0 5px; border-radius: 4px; line-height: 17px; background: #2a2116; color: var(--accent); }
+.entry.fresh .tag:first-child { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.entry.aired .tag:first-child { background: rgb(124 156 255 / 0.14); color: #b8c6ff; }
+.entry.expected .tag:first-child { background: var(--surface-2); color: var(--text-2); }
+.tag.follow { background: var(--surface-2); color: var(--accent); }
+
+.foot { margin: 18px 0 0; font-size: 13px; color: var(--text-3); }
+.foot b { color: var(--text-2); font-weight: 400; }
+.foot-link { color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; }
+
 @media (max-width: 1100px) {
-  .days { grid-template-columns: 1fr; }
-  .day { min-height: 0; display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; }
-  .day-head { flex-direction: column; align-items: flex-start; gap: 2px; margin: 0; }
+  .days { grid-template-columns: minmax(0, 1fr); }
+  .day { min-height: 0; display: grid; grid-template-columns: 120px minmax(0, 1fr); }
+  .day + .day { border-left: 0; border-top: 1px solid #221f1c; }
+  .day.today { box-shadow: inset 3px 0 0 var(--accent); }
+  .day-head { border-bottom: 0; border-right: 1px solid #221f1c; align-items: flex-start; }
   .entries { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 }
-@media (max-width: 560px) {
-  .day { grid-template-columns: 1fr; }
-  .day-head { flex-direction: row; align-items: center; gap: 8px; }
+@media (max-width: 640px) {
+  h1 { font-size: 26px; }
+  .toolbar { gap: 10px; }
+  .week-nav { width: 100%; }
+  .week-label { flex: 1; min-width: 0; }
+  .legend { display: none; }
+  .day { grid-template-columns: minmax(0, 1fr); }
+  .day-head { border-right: 0; border-bottom: 1px solid #221f1c; padding: 10px 12px; }
+  .day.past:not(.today) .entries:has(.none) { display: none; }
+  .day.today { box-shadow: inset 0 3px 0 var(--accent); }
+  .entries { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
