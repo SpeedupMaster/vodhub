@@ -190,7 +190,7 @@ export const api = {
     try {
       void fetch('/api/history', { method: 'POST', body, headers: { 'content-type': 'application/json' }, keepalive: true });
     } catch {
-      navigator.sendBeacon('/api/history', new Blob([body], { type: 'text/plain' }));
+      navigator.sendBeacon('/api/history', new Blob([body], { type: 'application/json' }));
     }
   },
 

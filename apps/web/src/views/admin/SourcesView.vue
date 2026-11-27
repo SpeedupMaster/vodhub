@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import type { Category, CollectRun, HealthCheckRow, SourceCategory, SourceHealth, SourceHealthDetail, SourceSummary, SourceTestResult } from '@vodhub/shared';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import type { Category, CollectRun, HealthCheckRow, SourceHealth, SourceHealthDetail, SourceSummary, SourceTestResult } from '@vodhub/shared';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { api, type SourceInput } from '../../api.ts';
+import { api } from '../../api.ts';
+import SourceCategoryModal from '../../components/admin/SourceCategoryModal.vue';
+import SourceFormModal from '../../components/admin/SourceFormModal.vue';
 import { adminStatus, refreshAdminStatus } from '../../lib/adminStatus.ts';
 
 const route = useRoute();
@@ -48,7 +50,7 @@ onMounted(async () => {
   const fromQuery = Number(route.query.id);
   const initial = sources.value.find((s) => s.id === fromQuery) ?? sources.value.find(hasIssue) ?? sources.value[0];
   if (initial) await select(initial.id, false);
-  if (fromQuery && route.query.cat && sources.value.some((s) => s.id === fromQuery)) await openCategories(fromQuery);
+  if (fromQuery && route.query.cat && sources.value.some((s) => s.id === fromQuery)) openCategories(fromQuery);
   // 有采集任务在跑时每 2 秒刷新一次进度
   pollTimer = setInterval(() => {
     if (anyRunning.value) void refresh();
@@ -113,86 +115,23 @@ const selUptime = computed(() => adminStatus.value?.uptime.find((u) => u.sourceI
 const CELL_TEXT = { ok: '全部正常', warn: '部分失败', bad: '大部分失败', none: '无检测' } as const;
 const hourLabel = (i: number) => `${24 - i} 小时前`;
 
-// ---------- 新增 / 编辑 ----------
-const emptyForm = (): SourceInput & { id: number | null; headersText: string; backupText: string } => ({
-  id: null,
-  name: '',
-  apiUrl: '',
-  format: 'json',
-  enabled: true,
-  weight: 50,
-  requestIntervalMs: 500,
-  headers: {},
-  adFilter: true,
-  backupUrls: [],
-  headersText: '',
-  backupText: '',
-});
-const form = reactive(emptyForm());
+// ---------- 新增 / 编辑弹窗 ----------
 const formOpen = ref(false);
-const formError = ref('');
-const saving = ref(false);
+const editingSource = ref<SourceSummary | null>(null);
 
 function openForm(s?: SourceSummary) {
-  Object.assign(form, emptyForm());
-  formError.value = '';
-  if (s) {
-    Object.assign(form, {
-      ...s,
-      headersText: Object.entries(s.headers)
-        .map(([k, v]) => `${k}: ${v}`)
-        .join('\n'),
-      backupText: s.backupUrls.join('\n'),
-    });
-  }
+  editingSource.value = s ?? null;
   formOpen.value = true;
 }
 
-function parseHeaders(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of text.split('\n')) {
-    const i = line.indexOf(':');
-    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+async function onFormSaved(createdId: number | null) {
+  formOpen.value = false;
+  if (createdId != null) {
+    await refresh();
+    await select(createdId, false);
+    openCategories(createdId);
   }
-  return out;
-}
-
-async function submitForm() {
-  saving.value = true;
-  formError.value = '';
-  const body: SourceInput = {
-    name: form.name,
-    apiUrl: form.apiUrl,
-    format: form.format,
-    enabled: form.enabled,
-    weight: Number(form.weight),
-    requestIntervalMs: Number(form.requestIntervalMs),
-    headers: parseHeaders(form.headersText),
-    adFilter: form.adFilter,
-    backupUrls: form.backupText
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean),
-  };
-  try {
-    if (form.id) {
-      await api.admin.updateSource(form.id, body);
-      flash('已保存');
-    } else {
-      const { id } = await api.admin.createSource(body);
-      flash('已添加，正在自动绑定分类…');
-      await api.admin.refreshCategories(id).catch(() => {});
-      await refresh();
-      await select(id, false);
-      await openCategories(id);
-    }
-    formOpen.value = false;
-    await refreshAll();
-  } catch (e) {
-    formError.value = (e as Error).message;
-  } finally {
-    saving.value = false;
-  }
+  await refreshAll();
 }
 
 async function toggle(s: SourceSummary) {
@@ -308,156 +247,11 @@ const PARTS = [
   { key: 'userFail', label: '用户失败率', weight: 0.1 },
 ] as const;
 
-// ---------- 分类绑定 ----------
+// ---------- 分类绑定弹窗 ----------
 const catSource = ref<number | null>(null);
-const catRows = ref<SourceCategory[]>([]);
-const catSaving = ref(false);
 const catName = computed(() => sources.value.find((s) => s.id === catSource.value)?.name ?? '');
-/** 打开或重新拉取时的绑定，用来标出改动过的行 */
-const catOrig = ref(new Map<number, number | null>());
-const catQuery = ref('');
-type CatFilter = 'all' | 'bound' | 'skip';
-const catFilter = ref<CatFilter>('all');
-
-function setCatRows(rows: SourceCategory[]) {
-  catRows.value = rows;
-  catOrig.value = new Map(rows.map((r) => [r.remoteTypeId, r.categoryId]));
-}
-
-async function openCategories(id: number) {
-  catQuery.value = '';
-  catFilter.value = 'all';
-  setCatRows(await api.admin.categories(id));
+function openCategories(id: number) {
   catSource.value = id;
-}
-
-const catDirty = (r: SourceCategory) => catOrig.value.get(r.remoteTypeId) !== r.categoryId;
-const catChanged = computed(() => catRows.value.filter(catDirty).length);
-const catBound = computed(() => catRows.value.filter((r) => r.categoryId != null).length);
-const catFilters = computed(() => [
-  { key: 'all' as const, label: '全部', count: catRows.value.length },
-  { key: 'bound' as const, label: '已绑定', count: catBound.value },
-  { key: 'skip' as const, label: '不采集', count: catRows.value.length - catBound.value },
-]);
-
-function catMatch(r: SourceCategory) {
-  if (catFilter.value === 'bound' && r.categoryId == null) return false;
-  if (catFilter.value === 'skip' && r.categoryId != null) return false;
-  const q = catQuery.value.trim().toLowerCase().replace(/^#/, '');
-  return !q || r.remoteName.toLowerCase().includes(q) || String(r.remoteTypeId) === q;
-}
-
-interface CatGroup {
-  key: number;
-  /** 顶级分类；源里父分类缺失的子类归到 parent 为 null 的“其他”组 */
-  parent: SourceCategory | null;
-  children: SourceCategory[];
-}
-
-/** 按顶级分类分组：源返回的列表是先列所有顶级再列子类，平铺显示时子类看起来像挂在最后一个顶级下面 */
-const catGroups = computed<CatGroup[]>(() => {
-  const byId = new Map(catRows.value.map((r) => [r.remoteTypeId, r]));
-  const rootOf = (r: SourceCategory) => {
-    let cur = r;
-    for (let i = 0; i < 8 && cur.remoteParentId && byId.has(cur.remoteParentId); i++) cur = byId.get(cur.remoteParentId)!;
-    return cur;
-  };
-  const groups = new Map<number, CatGroup>();
-  const orphans: SourceCategory[] = [];
-  for (const r of catRows.value) {
-    if (!r.remoteParentId) groups.set(r.remoteTypeId, { key: r.remoteTypeId, parent: r, children: [] });
-  }
-  for (const r of catRows.value) {
-    if (!r.remoteParentId) continue;
-    const g = groups.get(rootOf(r).remoteTypeId);
-    if (g) g.children.push(r);
-    else orphans.push(r);
-  }
-  const list = [...groups.values()];
-  if (orphans.length) list.push({ key: -1, parent: null, children: orphans });
-  return list;
-});
-
-const visibleCatGroups = computed(() =>
-  catGroups.value
-    .map((g) => ({ ...g, visible: g.children.filter(catMatch) }))
-    .filter((g) => g.visible.length || (g.parent && catMatch(g.parent))),
-);
-
-function bulkSetCategory(rows: SourceCategory[], e: Event) {
-  const el = e.target as HTMLSelectElement;
-  if (el.value === '') return;
-  const id = el.value === 'skip' ? null : Number(el.value);
-  for (const r of rows) r.categoryId = id;
-  el.value = '';
-}
-
-/** Esc 关弹窗；但下拉列表展开时这一下只用来收起列表 */
-function onCatEsc(e: KeyboardEvent) {
-  const t = e.target as Element;
-  const sel = t.closest?.('select');
-  if (sel) {
-    // 可定制下拉框展开时焦点落在列表里的 option 上
-    if (t !== sel) return;
-    try {
-      if (sel.matches(':open')) return;
-    } catch {
-      return; // 不认识 :open 的浏览器判断不了列表开没开，焦点在下拉框上时就不关弹窗
-    }
-  }
-  closeCategories();
-}
-
-function closeCategories() {
-  if (catChanged.value && !confirm(`有 ${catChanged.value} 处改动还没保存，确定放弃吗？`)) return;
-  catSource.value = null;
-}
-
-async function reloadRemoteCategories() {
-  if (!catSource.value) return;
-  if (catChanged.value && !confirm('重新拉取会丢掉还没保存的改动，继续吗？')) return;
-  try {
-    await api.admin.refreshCategories(catSource.value);
-    setCatRows(await api.admin.categories(catSource.value));
-  } catch (e) {
-    flash((e as Error).message);
-  }
-}
-
-function confirmPurge(rows: SourceCategory[]) {
-  const list = rows.map((r) => `· ${r.remoteName}：${r.collected} 条`).join('\n');
-  return confirm(
-    `这些分类设为“不采集”，但之前采到的条目还在片库里：\n${list}\n\n` +
-      '要一并移除吗？只来自这个源的影片会整部删除（观看记录、收藏也会删除）；其他源也有的影片只去掉这个源的线路。此操作不能撤销。\n\n' +
-      '选“取消”只保存绑定，已有的条目保留。',
-  );
-}
-
-async function saveCategories() {
-  if (!catSource.value) return;
-  catSaving.value = true;
-  try {
-    await api.admin.saveCategories(
-      catSource.value,
-      catRows.value.map((r) => ({ remoteTypeId: r.remoteTypeId, categoryId: r.categoryId })),
-    );
-    const id = catSource.value;
-    // 设为“不采集”但之前已经采到条目的分类：问要不要一并移除，不然它们会一直留在片库里
-    const leftover = catRows.value.filter((r) => r.categoryId == null && r.collected > 0);
-    catSource.value = null;
-    if (leftover.length && confirmPurge(leftover)) {
-      const r = await api.admin.purgeCategories(id, leftover.map((x) => x.remoteTypeId));
-      flash(
-        `分类绑定已保存；移除了 ${r.entries} 条已采集的条目，删除 ${r.videosDeleted} 部影片` +
-          (r.videosKept ? `，${r.videosKept} 部其他源也有，只去掉了这个源的线路` : ''),
-      );
-    } else flash('分类绑定已保存，下次采集生效');
-    await refreshAll();
-  } catch (e) {
-    flash((e as Error).message);
-  } finally {
-    catSaving.value = false;
-  }
 }
 
 // ---------- 格式化 ----------
@@ -810,126 +604,8 @@ const duration = (r: CollectRun) => {
       </div>
     </div>
 
-    <!-- 新增 / 编辑 -->
-    <div v-if="formOpen" class="modal" @click.self="formOpen = false">
-      <form class="dialog card" aria-labelledby="form-title" @submit.prevent="submitForm">
-        <h2 id="form-title" class="title-serif">{{ form.id ? '编辑采集源' : '添加采集源' }}</h2>
-        <label class="field">名称<input v-model="form.name" class="input" required maxlength="40" /></label>
-        <label class="field">
-          接口地址
-          <input v-model="form.apiUrl" class="input mono" required type="url" placeholder="https://example.com/api.php/provide/vod" />
-        </label>
-        <label class="field">
-          备用接口地址（可选，每行一个，最多 5 个；主地址失败时依次尝试）
-          <textarea v-model="form.backupText" class="input mono" rows="2" placeholder="https://backup.example.com/api.php/provide/vod" />
-        </label>
-        <div class="two">
-          <label class="field">
-            数据格式
-            <select v-model="form.format" class="input">
-              <option value="json">JSON</option>
-              <option value="xml">XML</option>
-            </select>
-          </label>
-          <label class="field">权重（0–1000）<input v-model.number="form.weight" class="input mono" type="number" min="0" max="1000" /></label>
-        </div>
-        <label class="field">请求间隔（毫秒，防止被源站封禁）<input v-model.number="form.requestIntervalMs" class="input mono" type="number" min="0" max="60000" step="100" /></label>
-        <label class="field">
-          额外请求头（可选，每行一个，如 User-Agent: xxx）
-          <textarea v-model="form.headersText" class="input mono" rows="2" />
-        </label>
-        <label class="check"><input v-model="form.enabled" type="checkbox" /> 启用</label>
-        <label class="check"><input v-model="form.adFilter" type="checkbox" /> 去广告（播放时经服务端代理过滤 m3u8 插播广告）</label>
-        <p v-if="formError" class="error-box" role="alert">{{ formError }}</p>
-        <div class="row end">
-          <button type="button" class="btn ghost" @click="formOpen = false">取消</button>
-          <button type="submit" class="btn primary" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
-        </div>
-      </form>
-    </div>
-
-    <!-- 分类绑定 -->
-    <div v-if="catSource" class="modal" @click.self="closeCategories" @keydown.esc="onCatEsc">
-      <div class="dialog card cat-dialog" role="dialog" aria-labelledby="cat-title">
-        <header class="cat-head">
-          <div class="row between">
-            <h2 id="cat-title" class="title-serif">{{ catName }} · 分类绑定</h2>
-            <button type="button" class="btn small ghost" @click="reloadRemoteCategories">重新拉取分类</button>
-          </div>
-          <p class="faint">只有绑定了本站分类的源分类才会被采集。已按名称自动猜测，伦理、福利类默认不采集。改成不采集后，之前采到的条目保存时可以一并移除。</p>
-          <div v-if="catRows.length" class="cat-tools">
-            <input v-model="catQuery" class="input sm cat-search" type="search" placeholder="搜索分类名或编号" aria-label="搜索分类" />
-            <div class="row cat-filters" role="group" aria-label="按绑定状态筛选">
-              <button
-                v-for="f in catFilters"
-                :key="f.key"
-                type="button"
-                class="chip"
-                :class="{ on: catFilter === f.key }"
-                :aria-pressed="catFilter === f.key"
-                @click="catFilter = f.key"
-              >
-                {{ f.label }} <span class="mono cnt">{{ f.count }}</span>
-              </button>
-            </div>
-          </div>
-        </header>
-
-        <div class="cat-body">
-          <section v-for="g in visibleCatGroups" :key="g.key" class="cat-group">
-            <label v-if="g.parent" class="cat-parent" :class="{ skip: g.parent.categoryId == null, dirty: catDirty(g.parent) }">
-              <span class="cat-name">
-                <strong>{{ g.parent.remoteName }}</strong>
-                <span class="faint mono">#{{ g.parent.remoteTypeId }}</span>
-                <span v-if="g.parent.collected" class="collected mono" :class="{ warn: g.parent.categoryId == null }" :title="g.parent.categoryId == null ? '已设为不采集，保存时可以一并移除' : undefined">已采集 {{ g.parent.collected }}</span>
-              </span>
-              <select v-model="g.parent.categoryId" class="input sm">
-                <option :value="null">不采集</option>
-                <option v-for="c in siteCategories" :key="c.id" :value="c.id">{{ c.name }}</option>
-              </select>
-            </label>
-            <div v-else class="cat-parent"><strong>其他</strong><span class="faint">父分类不在列表里</span></div>
-
-            <template v-if="g.visible.length">
-              <div class="cat-sub row between">
-                <span class="faint">{{ g.visible.length }} 个子类</span>
-                <select class="input sm bulk" :aria-label="`把这 ${g.visible.length} 个子类全部设为`" @change="bulkSetCategory(g.visible, $event)">
-                  <option value="">全部设为…</option>
-                  <option value="skip">不采集</option>
-                  <option v-for="c in siteCategories" :key="c.id" :value="c.id">{{ c.name }}</option>
-                </select>
-              </div>
-              <div class="cat-grid">
-                <label v-for="r in g.visible" :key="r.remoteTypeId" class="cat-cell" :class="{ skip: r.categoryId == null, dirty: catDirty(r) }">
-                  <span class="cat-name">
-                    <span class="nm">{{ r.remoteName }}</span>
-                    <span class="faint mono">#{{ r.remoteTypeId }}</span>
-                    <span v-if="r.collected" class="collected mono" :class="{ warn: r.categoryId == null }" :title="r.categoryId == null ? '已设为不采集，保存时可以一并移除' : undefined">已采集 {{ r.collected }}</span>
-                  </span>
-                  <select v-model="r.categoryId" class="input sm">
-                    <option :value="null">不采集</option>
-                    <option v-for="c in siteCategories" :key="c.id" :value="c.id">{{ c.name }}</option>
-                  </select>
-                </label>
-              </div>
-            </template>
-          </section>
-          <p v-if="!catRows.length" class="faint">还没有拉取到分类，点击右上角“重新拉取分类”。</p>
-          <p v-else-if="!visibleCatGroups.length" class="faint">没有符合条件的分类。</p>
-        </div>
-
-        <footer class="cat-foot">
-          <span class="faint">
-            已绑定 <b class="mono">{{ catBound }}</b> / {{ catRows.length }}
-            <template v-if="catChanged"> · <span class="changed">改动 {{ catChanged }} 处</span></template>
-          </span>
-          <div class="row">
-            <button type="button" class="btn ghost" @click="closeCategories">取消</button>
-            <button type="button" class="btn primary" :disabled="catSaving" @click="saveCategories">保存</button>
-          </div>
-        </footer>
-      </div>
-    </div>
+    <SourceFormModal :open="formOpen" :source="editingSource" @close="formOpen = false" @saved="onFormSaved" @flash="flash" />
+    <SourceCategoryModal :source-id="catSource" :source-name="catName" :site-categories="siteCategories" @close="catSource = null" @saved="refreshAll" @flash="flash" />
   </div>
 </template>
 
@@ -1027,47 +703,4 @@ code { font-family: var(--mono); color: var(--accent); }
 .log.tall { max-height: 420px; }
 .log .bad { color: var(--bad-text); }
 .log .brk { color: var(--warn); }
-
-/* 弹窗：新增/编辑、分类绑定 */
-.modal { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.65); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 20px; }
-.dialog { width: min(520px, 100%); max-height: calc(100vh - 40px); overflow: auto; padding: 24px; display: grid; gap: 14px; border-radius: var(--r-lg); box-shadow: var(--shadow-lg), var(--rim); }
-.dialog h2 { margin: 0; font-size: 20px; }
-.dialog p { margin: 0; font-size: 13px; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.end { justify-content: flex-end; }
-.between { justify-content: space-between; }
-/* 分类绑定：头尾固定，只有中间滚动；子类按顶级分类分组、多列排 */
-.cat-dialog { width: min(1000px, 100%); display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden; }
-.cat-head { display: grid; gap: 10px; padding: 20px 24px 14px; border-bottom: 1px solid var(--line); }
-.cat-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.cat-search { flex: 0 1 240px; }
-.cat-filters { gap: 4px; }
-.cat-filters .chip { font-size: 13px; gap: 6px; }
-.cat-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 24px 20px; display: grid; gap: 18px; align-content: start; }
-.cat-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--surface); font-size: 13px; }
-.cat-foot b { color: var(--text); font-weight: 600; }
-.cat-foot .changed { color: var(--accent); }
-.cat-group { display: grid; gap: 8px; }
-.cat-parent { display: grid; grid-template-columns: minmax(0, 1fr) 140px; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; border-radius: 8px; background: var(--surface-2); font-size: 15px; }
-div.cat-parent { display: flex; gap: 10px; }
-div.cat-parent .faint { font-size: 12px; }
-.cat-sub { padding: 0 2px; font-size: 12px; gap: 8px; }
-.cat-sub .bulk { width: auto; min-height: 28px; font-size: 12px; color: var(--text-2); background-color: transparent; }
-.cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
-.cat-cell { display: grid; grid-template-columns: minmax(0, 1fr) 96px; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 14px; }
-.cat-cell:hover { border-color: var(--text-3); }
-.cat-name { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.cat-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cat-name .mono { font-size: 11px; }
-.collected { font-size: 11px; color: var(--text-3); }
-.collected.warn { color: var(--warn); }
-/* 不采集的行压暗；改动过还没保存的行左侧标一条强调色 */
-.skip .cat-name strong, .skip .cat-name .nm, .skip select { color: var(--text-3); }
-.cat-cell.skip { border-style: dashed; }
-.dirty { box-shadow: inset 3px 0 0 var(--accent); }
-@media (max-width: 640px) {
-  .cat-head, .cat-body, .cat-foot { padding-left: 16px; padding-right: 16px; }
-  .cat-search { flex: 1 1 100%; }
-  .two { grid-template-columns: 1fr; }
-}
 </style>

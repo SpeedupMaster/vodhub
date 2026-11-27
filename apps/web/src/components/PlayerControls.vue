@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { fmtClock } from '../lib/clock.ts';
 
 const props = defineProps<{
   visible: boolean;
@@ -41,14 +42,6 @@ const emit = defineEmits<{
 }>();
 
 const RATES = [2, 1.5, 1.25, 1, 0.75, 0.5] as const;
-
-const fmt = (sec: number) => {
-  const s = Math.max(0, Math.floor(sec));
-  const h = Math.floor(s / 3600);
-  const mm = String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, '0');
-  const ss = String(s % 60).padStart(2, '0');
-  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-};
 
 const scrubSec = ref<number | null>(null);
 const hover = ref<{ pct: number; sec: number } | null>(null);
@@ -164,7 +157,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocClick));
         @pointerleave="onBarLeave"
       >
         <div v-if="hover && dur" class="pc-tip mono" :style="{ left: `${Math.max(4, Math.min(96, hover.pct * 100))}%` }">
-          {{ fmt(hover.sec) }}
+          {{ fmtClock(hover.sec) }}
         </div>
         <div class="pc-track">
           <i
@@ -270,9 +263,9 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocClick));
 
           <!-- 时间 -->
           <span class="pc-time mono">
-            <span class="cur">{{ fmt(activePos) }}</span>
+            <span class="cur">{{ fmtClock(activePos) }}</span>
             <span class="sep">/</span>
-            <span class="tot">{{ dur ? fmt(dur) : '--:--' }}</span>
+            <span class="tot">{{ dur ? fmtClock(dur) : '--:--' }}</span>
           </span>
         </div>
 

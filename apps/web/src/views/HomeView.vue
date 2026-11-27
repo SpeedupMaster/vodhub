@@ -3,6 +3,7 @@ import type { HomeData, RecommendItem, UpNextItem, VideoCard } from '@vodhub/sha
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../api.ts';
 import PosterCard from '../components/PosterCard.vue';
+import { fmtClock } from '../lib/clock.ts';
 import { fitRows } from '../lib/gridRows.ts';
 
 const data = ref<HomeData | null>(null);
@@ -28,14 +29,6 @@ onMounted(async () => {
   }
 });
 
-const clock = (sec: number) => {
-  const s = Math.max(0, Math.floor(sec));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = String(s % 60).padStart(2, '0');
-  return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
-};
-
 /** 和服务端一致：看了九成以上或只剩 2 分钟算看完 */
 const inProgress = (i: UpNextItem) => {
   const h = i.history;
@@ -57,7 +50,7 @@ const upNext = computed(() =>
     const h = i.history;
     const latest = i.video.latestEp ?? 0;
     const tag = going
-      ? `看到 ${clock(h!.positionSec)}`
+      ? `看到 ${fmtClock(h!.positionSec)}`
       : i.freshEps > 0
         ? `新出 ${i.freshEps} 集`
         : i.newEps > 0
@@ -66,7 +59,7 @@ const upNext = computed(() =>
     let progressLabel: string;
     let pct: number;
     if (going) {
-      progressLabel = `${h!.epLabel} 看到 ${clock(h!.positionSec)} / ${clock(h!.durationSec)}`;
+      progressLabel = `${h!.epLabel} 看到 ${fmtClock(h!.positionSec)} / ${fmtClock(h!.durationSec)}`;
       pct = h!.positionSec / h!.durationSec;
     } else if (i.following && !h) {
       progressLabel = latest ? `追了还没开始看，已更新 ${latest} 集` : '追了还没开始看';
@@ -95,7 +88,7 @@ const upNext = computed(() =>
         .join(' · '),
       progressLabel,
       pct,
-      cta: going ? `从 ${clock(h!.positionSec)} 接着看` : i.cta.label,
+      cta: going ? `从 ${fmtClock(h!.positionSec)} 接着看` : i.cta.label,
       to: `/play/${i.video.id}${i.cta.epKey ? `?ep=${i.cta.epKey}` : ''}`,
       thumb: i.backdrop ?? i.video.poster,
     };

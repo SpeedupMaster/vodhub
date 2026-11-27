@@ -34,7 +34,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) {
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('text/html')) {
             const copy = res.clone();
             void caches.open(VERSION).then((c) => c.put('/', copy));
           }
