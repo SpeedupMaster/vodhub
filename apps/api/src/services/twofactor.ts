@@ -99,10 +99,12 @@ export class TwoFactorService {
     const trimmed = code.trim();
     if (/^\d[\d\s]{5,7}$/.test(trimmed)) {
       const secret = this.sealer.open<string>(u.totpSecret);
-      if (!secret) throw new UserError('两步验证密钥无法读取（COOKIE_SECRET 变了？），请用恢复码登录后重新设置', 500);
+      if (!secret) throw new UserError('两步验证密钥无法读取（SECRET_KEY / COOKIE_SECRET 变了？），请用恢复码登录后重新设置', 500);
       const step = verifyTotp(secret, trimmed, this.now(), u.totpLastStep);
       if (step == null) return null;
-      await this.update(key, { totpLastStep: step });
+      const patch: Partial<typeof users.$inferInsert> = { totpLastStep: step };
+      if (this.sealer.needsReseal(u.totpSecret)) patch.totpSecret = this.sealer.seal(secret);
+      await this.update(key, patch);
       return 'totp';
     }
     if (!allowRecovery || normRecovery(trimmed).length !== 10) return null;

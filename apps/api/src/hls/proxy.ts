@@ -16,6 +16,9 @@ import type { FingerprintService } from '../ads/fingerprints.ts';
 import type { FetchLike } from '../collector/applecms.ts';
 import type { Db } from '../db/client.ts';
 import { adRuleHits, adRules, episodes, playLines, sources, videoSources } from '../db/schema.ts';
+import { AppError } from '../errors.ts';
+import { TtlLruCache } from '../lib/lru.ts';
+import { safeFetch, SafeFetchError, type LookupFn } from '../net/safe-fetch.ts';
 import type { SettingsService } from '../services/settings.ts';
 
 const MAX_PLAYLIST_BYTES = 5 * 1024 * 1024;
@@ -23,13 +26,17 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX = 300;
 const RULES_TTL_MS = 30 * 1000;
 
-export class ProxyError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
+export class ProxyError extends AppError {
+  constructor(status: number, message: string) {
+    super(message, status);
   }
+}
+
+export interface HlsProxyOptions {
+  /** 是否允许拉取内网/保留地址（默认由 safeFetch 按环境判定） */
+  allowPrivate?: boolean;
+  /** 自定义 DNS 解析（测试用） */
+  lookup?: LookupFn;
 }
 
 export interface ProxiedPlaylist {
@@ -52,21 +59,6 @@ const b64 = {
   decode: (s: string) => Buffer.from(s, 'base64url').toString(),
 };
 
-/** 拒绝云厂商元数据地址这类明显不该访问的目标（其余地址来自管理员登记的采集源） */
-function assertFetchable(raw: string) {
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    throw new ProxyError(400, '地址无效');
-  }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new ProxyError(400, '只支持 http / https 地址');
-  const host = u.hostname.toLowerCase();
-  if (/^169\.254\./.test(host) || host === 'metadata.google.internal' || host === '[fd00:ec2::254]' || host === '0.0.0.0') {
-    throw new ProxyError(400, '不允许访问该地址');
-  }
-}
-
 const adsHeader = (r: AdReport) => (r.skipped ? 'removed=0; seconds=0; skipped=1' : `removed=${r.removedGroups}; seconds=${r.removedSec}`);
 
 /**
@@ -74,15 +66,16 @@ const adsHeader = (r: AdReport) => (r.skipped ? 'removed=0; seconds=0; skipped=1
  * ts 分片仍由浏览器直连资源站 CDN，服务端只处理文本。
  */
 export class HlsProxy {
-  private cache = new Map<string, { at: number; value: ProxiedPlaylist }>();
-  private rulesCache = new Map<number, { at: number; rules: CustomAdRule[] }>();
+  private cache = new TtlLruCache<string, ProxiedPlaylist>({ maxSize: CACHE_MAX, ttlMs: CACHE_TTL_MS });
+  private rulesCache = new TtlLruCache<number, CustomAdRule[]>({ maxSize: 200, ttlMs: RULES_TTL_MS });
 
   constructor(
     private db: Db,
     private settings: SettingsService,
     private secret: string,
-    private fetchImpl: FetchLike = fetch,
+    private fetchImpl?: FetchLike,
     private fingerprints?: FingerprintService,
+    private netOpts: HlsProxyOptions = {},
   ) {
     fingerprints?.onChange(() => this.cache.clear());
   }
@@ -127,26 +120,39 @@ export class HlsProxy {
   async rulesFor(sourceId: number | null): Promise<CustomAdRule[]> {
     const key = sourceId ?? 0;
     const hit = this.rulesCache.get(key);
-    if (hit && Date.now() - hit.at < RULES_TTL_MS) return hit.rules;
+    if (hit) return hit;
     const rows = await this.db
       .select()
       .from(adRules)
       .where(and(eq(adRules.enabled, true), sourceId ? or(isNull(adRules.sourceId), eq(adRules.sourceId, sourceId)) : isNull(adRules.sourceId)));
     const rules = rows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, pattern: r.pattern, points: r.points }));
-    this.rulesCache.set(key, { at: Date.now(), rules });
+    this.rulesCache.set(key, rules);
     return rules;
   }
 
   private async fetchText(url: string, headers: Record<string, string>): Promise<string> {
-    assertFetchable(url);
     let res: Response;
     try {
-      res = await this.fetchImpl(url, {
-        headers: { 'user-agent': 'Mozilla/5.0 (VodHub)', accept: '*/*', ...headers },
-        signal: AbortSignal.timeout(10_000),
-        redirect: 'follow',
-      });
+      res = await safeFetch(
+        url,
+        {
+          headers: { 'user-agent': 'Mozilla/5.0 (VodHub)', accept: '*/*', ...headers },
+          signal: AbortSignal.timeout(10_000),
+        },
+        {
+          fetch: this.fetchImpl,
+          allowPrivate: this.netOpts.allowPrivate,
+          lookup: this.netOpts.lookup,
+          maxRedirects: 5,
+        },
+      );
     } catch (e) {
+      if (e instanceof SafeFetchError) {
+        if (e.code === 'INVALID_URL' || e.code === 'PROTOCOL' || e.code === 'PRIVATE_ADDRESS') {
+          throw new ProxyError(400, e.message);
+        }
+        throw new ProxyError(502, e.message);
+      }
       throw new ProxyError(502, `无法连接资源站：${(e as Error).message}`);
     }
     if (!res.ok) throw new ProxyError(502, `资源站返回 ${res.status}`);
@@ -180,7 +186,7 @@ export class HlsProxy {
     const filter = !noad && settings.enabled && t.adFilter;
     const cacheKey = `${t.episodeId}|${url}|${filter ? 1 : 0}`;
     const hit = this.cache.get(cacheKey);
-    if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+    if (hit) return hit;
 
     const text = await this.fetchText(url, t.headers);
     let playlist;
@@ -207,8 +213,7 @@ export class HlsProxy {
       value = { body: serializeMedia(playlist), adsHeader: null };
     }
 
-    if (this.cache.size >= CACHE_MAX) this.cache.delete(this.cache.keys().next().value!);
-    this.cache.set(cacheKey, { at: Date.now(), value });
+    this.cache.set(cacheKey, value);
     return value;
   }
 

@@ -127,7 +127,10 @@ export class MergeService {
     if (!v.titleNorm) return 0;
     const like = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     const conds = [eq(videos.titleNorm, v.titleNorm), sql`${videos.titleNorm} like ${like(v.titleNorm)}`];
-    if ([...v.titleNorm].length >= 2) conds.push(sql`${v.titleNorm} like '%' || replace(replace(${videos.titleNorm}, '%', '\\%'), '_', '\\_') || '%'`);
+    if ([...v.titleNorm].length >= 2)
+      conds.push(
+        sql`(char_length(${videos.titleNorm}) >= 2 and ${v.titleNorm} like '%' || replace(replace(replace(${videos.titleNorm}, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%')`,
+      );
     if (v.titlePinyin) conds.push(sql`similarity(${videos.titlePinyin}, ${v.titlePinyin}) >= 0.5`);
     const doubanId = validDouban(v.doubanId);
     if (doubanId) conds.push(eq(videos.doubanId, doubanId));

@@ -2,6 +2,7 @@ import { adSegmentKey, type AdFingerprintItem, type AdFingerprintList, type AdRe
 import { and, desc, eq, ilike, inArray, lt, lte, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { adFingerprints, adFingerprintVideos } from '../db/schema.ts';
+import { AppError } from '../errors.ts';
 import type { SettingsService } from '../services/settings.ts';
 
 const ACTIVE_TTL_MS = 60_000;
@@ -10,7 +11,7 @@ const MAX_KEYS_PER_PLAYLIST = 40;
 /** 只记录不超过这个时长的非正片段（广告通常 5–60 秒） */
 const MAX_GROUP_SEC = 120;
 
-export class FingerprintError extends Error {}
+export class FingerprintError extends AppError {}
 
 const ACTIVE: FingerprintStatus[] = ['auto', 'manual'];
 

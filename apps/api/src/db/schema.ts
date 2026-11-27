@@ -107,6 +107,11 @@ export const videos = pgTable(
     index('videos_title_norm_idx').on(t.titleNorm),
     index('videos_title_norm_trgm_idx').using('gin', sql`${t.titleNorm} gin_trgm_ops`),
     index('videos_title_pinyin_trgm_idx').using('gin', sql`${t.titlePinyin} gin_trgm_ops`),
+    index('videos_douban_id_idx').on(t.doubanId).where(sql`${t.doubanId} is not null`),
+    index('videos_aliases_gin_idx').using('gin', t.aliases),
+    index('videos_actors_trgm_idx').using('gin', sql`${t.actors} gin_trgm_ops`),
+    index('videos_genres_trgm_idx').using('gin', sql`${t.genres} gin_trgm_ops`),
+    index('videos_director_trgm_idx').using('gin', sql`${t.director} gin_trgm_ops`),
   ],
 );
 
@@ -127,6 +132,7 @@ export const videoSources = pgTable(
   (t) => [
     uniqueIndex('video_sources_source_remote_uq').on(t.sourceId, t.remoteVodId),
     index('video_sources_video_idx').on(t.videoId),
+    index('video_sources_source_type_idx').on(t.sourceId, t.remoteTypeId),
   ],
 );
 
@@ -151,7 +157,7 @@ export const episodes = pgTable(
     epNo: integer('ep_no'),
     url: text('url').notNull(),
   },
-  (t) => [index('episodes_line_sort_idx').on(t.lineId, t.sort)],
+  (t) => [uniqueIndex('episodes_line_sort_uq').on(t.lineId, t.sort)],
 );
 
 /** M1 只有一个用户（owner）；多用户在后续里程碑加 users 表后沿用 user_key */
@@ -401,9 +407,11 @@ export const adFingerprintVideos = pgTable(
     key: text('key')
       .notNull()
       .references(() => adFingerprints.key, { onDelete: 'cascade' }),
-    videoId: integer('video_id').notNull(),
+    videoId: integer('video_id')
+      .notNull()
+      .references(() => videos.id, { onDelete: 'cascade' }),
   },
-  (t) => [primaryKey({ columns: [t.key, t.videoId] })],
+  (t) => [primaryKey({ columns: [t.key, t.videoId] }), index('ad_fingerprint_videos_video_idx').on(t.videoId)],
 );
 
 /** 待确认合并：videoId 是新出现的影片，targetId 是疑似同一部的已有影片 */

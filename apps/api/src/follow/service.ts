@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gt, ilike, inArray, isNull, sql } from 'drizzle-orm
 import type { FetchLike } from '../collector/applecms.ts';
 import type { Collector, Logger } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
+import { AppError } from '../errors.ts';
 import { episodes, keywordSubs, playLines, sources, subscriptions, videoSources, videos, watchHistory } from '../db/schema.ts';
 import { playlistPlayable } from '../health/play-probe.ts';
 import type { HealthService } from '../health/service.ts';
@@ -15,10 +16,12 @@ export const DEBOUNCE_MIN = 10;
 export const PLAYABLE_GRACE_HOURS = 6;
 const MIN = 60_000;
 
-export class FollowError extends Error {}
+export class FollowError extends AppError {}
 
 export interface FollowDeps {
   fetch?: FetchLike;
+  /** 是否允许出站校验访问内网/保留地址 */
+  allowPrivate?: boolean;
   now?: () => number;
   log?: Logger;
 }
@@ -74,7 +77,7 @@ export class FollowService {
     private readonly notify: NotifyService,
     private readonly deps: FollowDeps = {},
   ) {
-    this.fetchImpl = deps.fetch ?? ((url, init) => fetch(url, init));
+    this.fetchImpl = deps.fetch ?? globalThis.fetch;
     this.nowFn = deps.now ?? Date.now;
   }
 
@@ -350,8 +353,9 @@ export class FollowService {
   /** 可播放校验：新集在任一线路上能拉到 m3u8 且有分片（最多试 3 条） */
   private async episodePlayable(videoId: number, epNo: number) {
     const rows = await this.episodeRows(videoId, epNo);
+    const probeOpts = this.deps.allowPrivate != null ? { allowPrivate: this.deps.allowPrivate } : {};
     for (const r of rows.slice(0, 3)) {
-      if (await playlistPlayable(this.fetchImpl, r.url, r.headers)) return true;
+      if (await playlistPlayable(this.fetchImpl, r.url, r.headers, probeOpts)) return true;
     }
     return false;
   }

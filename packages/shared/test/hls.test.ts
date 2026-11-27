@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeAds, dirTemplate, filterMediaPlaylist, isSequential, parsePlaylist, serializeMaster, type MediaPlaylist } from '../src/hls.ts';
+import {
+  analyzeAds,
+  dirTemplate,
+  filterMediaPlaylist,
+  isSafeRegexPattern,
+  isSequential,
+  parsePlaylist,
+  serializeMaster,
+  type MediaPlaylist,
+} from '../src/hls.ts';
 
 const BASE = 'https://cdn.example.com/20261101/AbCd/1000kb/hls/index.m3u8';
 
@@ -153,5 +162,61 @@ describe('analyzeAds', () => {
     const p = media(m3u8(main(0, 50), DISC, [adKey], ad(3), DISC, ['#EXT-X-KEY:METHOD=NONE'], main(50, 300)));
     const { text } = filterMediaPlaylist(p);
     expect(text).not.toContain('#EXT-X-KEY');
+  });
+});
+
+describe('自定义广告正则 ReDoS 防护', () => {
+  it('允许常见安全的去广告正则', () => {
+    const safe = [
+      '^https://ad\\.',
+      '/pts_shift/.*\\.ts$',
+      '(?:ad|ads|promo)/\\d+\\.ts',
+      'https?://[^/]+/ad_\\d{1,4}\\.ts',
+      '^https?://(?:cdn\\d*\\.)?example\\.com/ads/',
+      '/(?:ad|cm)[_-]?\\d+\\.ts$',
+    ];
+    for (const p of safe) expect(isSafeRegexPattern(p), p).toBe(true);
+  });
+
+  it('拒绝嵌套量词、重叠分支、反向引用、超长与非法正则', () => {
+    const unsafe = [
+      '',
+      '([',
+      'a'.repeat(301),
+      '(a+)+',
+      '(a+)*',
+      '(.*)+',
+      '(.+)+',
+      '(a*)+',
+      '([a-z]+)+',
+      '(a+){2,}',
+      '((a+)b)+',
+      '(a?)+',
+      '(a|a)+',
+      '(a|aa)+',
+      '(\\w|\\d)+',
+      '(.|a)+',
+      '(a+)\\1',
+      '(?<g>a+)\\k<g>',
+      'a.*.*b',
+      'a.*b.*c.*d',
+      'a{1,200}',
+    ];
+    for (const p of unsafe) expect(isSafeRegexPattern(p), p).toBe(false);
+  });
+
+  it('analyzeAds 自动忽略危险正则且对超长 URI 截断保护', () => {
+    const longSeg = `https://cdn.example.com/${'a'.repeat(5000)}/seg.ts`;
+    const p = media(m3u8(main(0, 10), ['#EXTINF:3.000,', longSeg], main(10, 20)));
+    const t0 = performance.now();
+    const r = analyzeAds(p, {
+      rules: [
+        { id: 1, name: '危险规则', kind: 'regex', pattern: '(a+)+$', points: 100 },
+        { id: 2, name: '末尾标记', kind: 'regex', pattern: 'seg\\.ts$', points: 100 },
+      ],
+    });
+    expect(performance.now() - t0).toBeLessThan(100);
+    // 危险规则被忽略，且超长 URI 在 2048 字符处截断，末尾 seg.ts 不会匹配
+    expect(r.removedSegments).toBe(0);
   });
 });

@@ -4,16 +4,17 @@ import type { FetchLike } from '../collector/applecms.ts';
 import type { Logger } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
 import { categories, subscriptions, videos } from '../db/schema.ts';
+import { AppError } from '../errors.ts';
 import type { Sealer } from '../notify/secrets.ts';
 import type { SettingsService, TmdbSettings } from '../services/settings.ts';
 
-export class TmdbError extends Error {
+export class TmdbError extends AppError {
   constructor(
     message: string,
     /** 密钥无效 / 网络不通 / 限流：这一轮停下，不要把影片标记成“没找到” */
     public fatal = false,
   ) {
-    super(message);
+    super(message, fatal ? 502 : 400);
   }
 }
 

@@ -309,4 +309,10 @@ export class RecommendService {
   forget(userKey: string) {
     this.forYouCache.delete(userKey);
   }
+
+  /** 影片合并、拆分或删源后清空所有推荐缓存 */
+  clearAll() {
+    this.similarCache.clear();
+    this.forYouCache.clear();
+  }
 }

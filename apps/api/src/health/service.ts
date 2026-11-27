@@ -77,6 +77,8 @@ export interface BreakerEvent {
 
 export interface HealthDeps {
   fetch?: FetchLike;
+  /** 是否允许播放层探测访问内网/保留地址 */
+  allowPrivate?: boolean;
   /** 当前时间（毫秒），测试里用来快进 */
   now?: () => number;
   log?: Logger;
@@ -97,6 +99,7 @@ const toCheckRow = (r: typeof healthChecks.$inferSelect): HealthCheckRow => ({
  */
 export class HealthService {
   private readonly fetchImpl: FetchLike;
+  private readonly allowPrivate?: boolean;
   private readonly nowFn: () => number;
   private readonly log?: Logger;
   /** 正在检测的源，避免定时任务和手动探测同时跑 */
@@ -123,7 +126,8 @@ export class HealthService {
     collector: Collector,
     deps: HealthDeps = {},
   ) {
-    this.fetchImpl = deps.fetch ?? ((url, init) => fetch(url, init));
+    this.fetchImpl = deps.fetch ?? globalThis.fetch;
+    this.allowPrivate = deps.allowPrivate;
     this.nowFn = deps.now ?? Date.now;
     this.log = deps.log;
     // 采集的成败也计入熔断：资源站请求出错算失败，成功说明源可用
@@ -339,8 +343,9 @@ export class HealthService {
       if (pool.length === 0) return [];
       const picked = [...pool].sort(() => Math.random() - 0.5).slice(0, samples);
       const rows: HealthCheckRow[] = [];
+      const probeOpts = this.allowPrivate != null ? { allowPrivate: this.allowPrivate } : {};
       for (const ep of picked) {
-        const r = await probeEpisode(this.fetchImpl, ep.url, source.headers);
+        const r = await probeEpisode(this.fetchImpl, ep.url, source.headers, probeOpts);
         rows.push(await this.addCheck(sourceId, 'play', { ...r, detail: `ep#${ep.id} ${r.detail}` }));
       }
       await this.db.update(sourceHealth).set({ lastCheckAt: new Date(this.now()) }).where(eq(sourceHealth.sourceId, sourceId));

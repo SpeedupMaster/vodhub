@@ -1,11 +1,12 @@
 import { normalizeTitle, parsePlayData, stripVersionSuffix } from '@vodhub/shared';
-import { and, arrayOverlaps, eq, or, sql } from 'drizzle-orm';
+import { and, arrayOverlaps, eq, gte, lt, notInArray, or, sql } from 'drizzle-orm';
 import { pinyin } from 'pinyin-pro';
 import type { Db } from '../db/client.ts';
 import { categories, collectRuns, episodes, episodeUpdates, playLines, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
 import { AppleCmsClient, CmsError, MIN_YEAR, type CmsVod, type FetchLike } from './applecms.ts';
 import { normalizeArea } from './area.ts';
 import { guessCategory } from './category-guess.ts';
+import { AppError } from '../errors.ts';
 
 export type CollectMode = 'full' | 'incremental';
 type ItemResult = 'added' | 'updated' | 'unchanged' | 'skipped';
@@ -24,9 +25,9 @@ export interface Logger {
   debug?(obj: unknown, msg?: string): void;
 }
 
-export class SourceBusyError extends Error {
+export class SourceBusyError extends AppError {
   constructor() {
-    super('该采集源正在采集中');
+    super('该采集源正在采集中', 409);
   }
 }
 
@@ -55,10 +56,26 @@ export interface CollectOutcome {
 export class Collector {
   private readonly running = new Set<number>();
   private readonly listeners: ((o: CollectOutcome) => void | Promise<void>)[] = [];
+  private readonly changeListeners: (() => void)[] = [];
 
   /** 订阅采集结果（健康检测用它更新熔断器） */
   onFinish(fn: (o: CollectOutcome) => void | Promise<void>) {
     this.listeners.push(fn);
+  }
+
+  /** 订阅影片新增或更新事件（供上层清理缓存） */
+  onChange(fn: () => void) {
+    this.changeListeners.push(fn);
+  }
+
+  private emitChange() {
+    for (const fn of this.changeListeners) {
+      try {
+        fn();
+      } catch (err) {
+        this.log.warn({ err }, '处理影片变更回调失败');
+      }
+    }
   }
 
   private async emit(o: CollectOutcome) {
@@ -291,12 +308,21 @@ export class Collector {
     }
   }
 
-  /** 把一条资源站影片写入库：找到或创建“同一部剧”，替换该源的线路和选集 */
+  /** 把一条资源站影片写入库：找到或创建“同一部剧”，原位差量更新该源的线路和选集 */
   async upsertVod(source: typeof sources.$inferSelect, vod: CmsVod, categoryId: number): Promise<ItemResult> {
-    const lines = parsePlayData(vod.playFrom, vod.playUrl).filter((l) => l.isHls);
-    if (lines.length === 0) return 'skipped';
+    const rawLines = parsePlayData(vod.playFrom, vod.playUrl).filter((l) => l.isHls);
+    if (rawLines.length === 0) return 'skipped';
 
-    return this.db.transaction(async (tx) => {
+    // 同名线路先去重保留首条
+    const seenLineNames = new Set<string>();
+    const lines: typeof rawLines = [];
+    for (const line of rawLines) {
+      if (seenLineNames.has(line.name)) continue;
+      seenLineNames.add(line.name);
+      lines.push(line);
+    }
+
+    const result = await this.db.transaction<ItemResult>(async (tx) => {
       const [existing] = await tx
         .select()
         .from(videoSources)
@@ -357,21 +383,65 @@ export class Collector {
         videoSourceId = vs!.id;
       }
 
-      // 用最新数据替换这个源的线路和选集
-      await tx.delete(playLines).where(eq(playLines.videoSourceId, videoSourceId));
+      // 原位差量 Upsert：保留既有 play_lines.id 与 episodes.id，避免在播 404 与写放大
+      const upsertedLines: { lineId: number; line: (typeof lines)[number] }[] = [];
       for (const [i, line] of lines.entries()) {
         const [pl] = await tx
           .insert(playLines)
           .values({ videoSourceId, name: line.name, sort: i })
-          .onConflictDoNothing()
+          .onConflictDoUpdate({
+            target: [playLines.videoSourceId, playLines.name],
+            set: { sort: i },
+          })
           .returning({ id: playLines.id });
-        if (!pl) continue; // 同名线路重复，保留第一条
-        await tx.insert(episodes).values(line.episodes.map((e) => ({ lineId: pl.id, sort: e.sort, label: e.label, epNo: e.epNo, url: e.url })));
+        upsertedLines.push({ lineId: pl!.id, line });
+      }
+
+      // 删除本次不再存在的旧线路（级联清理对应剧集）
+      const keptLineIds = upsertedLines.map((l) => l.lineId);
+      await tx.delete(playLines).where(and(eq(playLines.videoSourceId, videoSourceId), notInArray(playLines.id, keptLineIds)));
+
+      const EP_BATCH = 500;
+      for (const { lineId, line } of upsertedLines) {
+        const seenSorts = new Set<number>();
+        const epRows: { lineId: number; sort: number; label: string; epNo: number | null; url: string }[] = [];
+        for (const e of line.episodes) {
+          if (seenSorts.has(e.sort)) continue;
+          seenSorts.add(e.sort);
+          epRows.push({ lineId, sort: e.sort, label: e.label, epNo: e.epNo, url: e.url });
+        }
+
+        for (let offset = 0; offset < epRows.length; offset += EP_BATCH) {
+          const chunk = epRows.slice(offset, offset + EP_BATCH);
+          await tx
+            .insert(episodes)
+            .values(chunk)
+            .onConflictDoUpdate({
+              target: [episodes.lineId, episodes.sort],
+              set: {
+                label: sql`excluded.label`,
+                epNo: sql`excluded.ep_no`,
+                url: sql`excluded.url`,
+              },
+              setWhere: sql`${episodes.label} is distinct from excluded.label or ${episodes.epNo} is distinct from excluded.ep_no or ${episodes.url} is distinct from excluded.url`,
+            });
+        }
+
+        if (epRows.length === 0) {
+          await tx.delete(episodes).where(eq(episodes.lineId, lineId));
+        } else if (epRows.every((e, idx) => e.sort === idx)) {
+          await tx.delete(episodes).where(and(eq(episodes.lineId, lineId), or(lt(episodes.sort, 0), gte(episodes.sort, epRows.length))));
+        } else {
+          await tx.delete(episodes).where(and(eq(episodes.lineId, lineId), notInArray(episodes.sort, epRows.map((e) => e.sort))));
+        }
       }
 
       await this.refreshAggregate(tx as unknown as Db, videoId, vod);
       return createdVideo ? 'added' : 'updated';
     });
+
+    if (result === 'added' || result === 'updated') this.emitChange();
+    return result;
   }
 
   /**

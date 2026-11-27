@@ -3,10 +3,11 @@ import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Logger } from '../collector/collector.ts';
 import type { DbHandle } from '../db/client.ts';
+import { AppError } from '../errors.ts';
 
 const NAME_RE = /^vodhub-\d{8}-\d{6}\.(tar\.gz|dump)$/;
 
-export class BackupError extends Error {}
+export class BackupError extends AppError {}
 
 export type BackupDriver = Pick<DbHandle, 'kind' | 'dumpExt' | 'dump' | 'dumpUnavailable'>;
 

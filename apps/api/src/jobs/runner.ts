@@ -6,6 +6,7 @@ import { sources } from '../db/schema.ts';
 import type { FollowService } from '../follow/service.ts';
 import type { HealthService } from '../health/service.ts';
 import type { NotifyService } from '../notify/service.ts';
+import { AppError } from '../errors.ts';
 
 export interface TaskDef {
   name: string;
@@ -32,7 +33,11 @@ interface TaskState {
 /** 任务第一次失败 / 失败后恢复时的回调（系统告警用） */
 export type TaskOutcomeListener = (e: { name: string; label: string; kind: 'failed' | 'recovered'; error: string | null; fails: number }) => void | Promise<void>;
 
-export class TaskBusyError extends Error {}
+export class TaskBusyError extends AppError {
+  constructor(message: string) {
+    super(message, 409);
+  }
+}
 
 /**
  * 进程内的定时任务：采集、健康检测、清理。

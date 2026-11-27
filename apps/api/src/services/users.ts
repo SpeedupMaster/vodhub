@@ -4,6 +4,7 @@ import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { and, count, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
+import { AppError } from '../errors.ts';
 import {
   categories,
   emailCodes,
@@ -34,14 +35,7 @@ export const USERNAME_RE = /^[a-z0-9][a-z0-9_.-]{1,31}$/;
 export const PASSWORD_MIN = 8;
 const MAX_INVITE_DAYS = 365;
 
-export class UserError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-  ) {
-    super(message);
-  }
-}
+export class UserError extends AppError {}
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);

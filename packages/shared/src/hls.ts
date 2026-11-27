@@ -296,6 +296,215 @@ function weightedMode(items: { key: string; weight: number }[]) {
   return { key: best, share: total > 0 ? bestW / total : 0 };
 }
 
+const MAX_REGEX_PATTERN_LEN = 300;
+const MAX_REGEX_INPUT_LEN = 2048;
+const MAX_REGEX_REPEAT = 100;
+const MAX_REGEX_DEPTH = 10;
+const REGEX_CACHE_MAX = 256;
+
+interface RegexGroupFrame {
+  hasQuantifier: boolean;
+  hasAlternation: boolean;
+  branches: string[];
+  curBranchStart: number;
+}
+
+/**
+ * 静态检测自定义正则是否存在灾难性回溯（ReDoS）风险：
+ * - 限制长度 ≤ 300 且语法合法；
+ * - 拒绝反向引用（\1..\9、\k<...>）、过深嵌套（> 10）与超大重复次数（> 100）；
+ * - 拒绝嵌套量词（如 (a+)+、(.*)+、((a+)b)+、(a?)+）；
+ * - 拒绝重复量词下可能重叠的分支（如 (a|a)+、(a|aa)+、(\w|\d)+）与连续/过多无界通配符。
+ */
+export function isSafeRegexPattern(pattern: string): boolean {
+  if (!pattern || pattern.length > MAX_REGEX_PATTERN_LEN) return false;
+  try {
+    new RegExp(pattern, 'i');
+  } catch {
+    return false;
+  }
+
+  const stack: RegexGroupFrame[] = [];
+  let inClass = false;
+  let lastClosedGroup: RegexGroupFrame | null = null;
+  let prevAtomWasDot = false;
+  let prevWasUnboundedDot = false;
+  let unboundedDotCount = 0;
+
+  let i = 0;
+  while (i < pattern.length) {
+    const ch = pattern[i]!;
+    if (ch === '\\') {
+      if (i + 1 >= pattern.length) return false;
+      const next = pattern[i + 1]!;
+      if (!inClass) {
+        if (next >= '1' && next <= '9') return false;
+        if (next === 'k' && pattern[i + 2] === '<') return false;
+      }
+      lastClosedGroup = null;
+      prevAtomWasDot = false;
+      prevWasUnboundedDot = false;
+      i += 2;
+      continue;
+    }
+
+    if (inClass) {
+      if (ch === ']') {
+        inClass = false;
+        lastClosedGroup = null;
+        prevAtomWasDot = false;
+        prevWasUnboundedDot = false;
+      }
+      i++;
+      continue;
+    }
+
+    if (ch === '[') {
+      inClass = true;
+      lastClosedGroup = null;
+      prevAtomWasDot = false;
+      prevWasUnboundedDot = false;
+      i++;
+      if (pattern[i] === '^') i++;
+      if (pattern[i] === ']') i++;
+      continue;
+    }
+
+    if (ch === '(') {
+      if (stack.length >= MAX_REGEX_DEPTH) return false;
+      let start = i + 1;
+      if (pattern[start] === '?') {
+        const rest = pattern.slice(start);
+        const named = rest.match(/^\?<[^!=][^>]*>/);
+        if (named) start += named[0].length;
+        else if (rest.startsWith('?<=') || rest.startsWith('?<!')) start += 3;
+        else if (rest.startsWith('?:') || rest.startsWith('?=') || rest.startsWith('?!')) start += 2;
+      }
+      stack.push({ hasQuantifier: false, hasAlternation: false, branches: [], curBranchStart: start });
+      lastClosedGroup = null;
+      prevAtomWasDot = false;
+      prevWasUnboundedDot = false;
+      i = start;
+      continue;
+    }
+
+    if (ch === '|') {
+      const top = stack[stack.length - 1];
+      if (top) {
+        top.hasAlternation = true;
+        top.branches.push(pattern.slice(top.curBranchStart, i));
+        top.curBranchStart = i + 1;
+      }
+      lastClosedGroup = null;
+      prevAtomWasDot = false;
+      prevWasUnboundedDot = false;
+      i++;
+      continue;
+    }
+
+    if (ch === ')') {
+      const frame = stack.pop();
+      if (!frame) return false;
+      frame.branches.push(pattern.slice(frame.curBranchStart, i));
+      const parent = stack[stack.length - 1];
+      if (frame.hasQuantifier && parent) parent.hasQuantifier = true;
+      lastClosedGroup = frame;
+      prevAtomWasDot = false;
+      prevWasUnboundedDot = false;
+      i++;
+      continue;
+    }
+
+    let isQuantifier = false;
+    let isRepeating = false;
+    let isUnbounded = false;
+    if (ch === '+' || ch === '*') {
+      isQuantifier = true;
+      isRepeating = true;
+      isUnbounded = true;
+      i++;
+    } else if (ch === '?') {
+      isQuantifier = true;
+      i++;
+    } else if (ch === '{') {
+      const m = pattern.slice(i).match(/^\{(\d+)(?:,(\d*))?\}/);
+      if (m) {
+        const min = Number(m[1]);
+        const hasComma = m[0].includes(',');
+        const max = hasComma ? (m[2] ? Number(m[2]) : Infinity) : min;
+        if (min > MAX_REGEX_REPEAT || (Number.isFinite(max) && max > MAX_REGEX_REPEAT)) return false;
+        isQuantifier = true;
+        isRepeating = max > 1;
+        isUnbounded = !Number.isFinite(max);
+        i += m[0].length;
+      }
+    }
+
+    if (isQuantifier) {
+      if (pattern[i] === '?') i++; // 懒惰修饰符
+      if (lastClosedGroup && isRepeating) {
+        if (lastClosedGroup.hasQuantifier) return false;
+        if (lastClosedGroup.hasAlternation) {
+          const branches = lastClosedGroup.branches.map((b) => b.toLowerCase());
+          const hasRiskyBranch = branches.some((b) => b.length === 0 || /[.[(]|\\[wdsWDS]/.test(b));
+          if (hasRiskyBranch) return false;
+          for (let a = 0; a < branches.length; a++) {
+            for (let b = a + 1; b < branches.length; b++) {
+              const ba = branches[a]!;
+              const bb = branches[b]!;
+              if (ba[0] === bb[0] || ba.startsWith(bb) || bb.startsWith(ba)) return false;
+            }
+          }
+        }
+      }
+      const top = stack[stack.length - 1];
+      if (top) top.hasQuantifier = true;
+      if (prevAtomWasDot && isUnbounded) {
+        unboundedDotCount++;
+        if (prevWasUnboundedDot || unboundedDotCount >= 3) return false;
+        prevWasUnboundedDot = true;
+      } else {
+        prevWasUnboundedDot = false;
+      }
+      lastClosedGroup = null;
+      prevAtomWasDot = false;
+      continue;
+    }
+
+    prevAtomWasDot = ch === '.';
+    lastClosedGroup = null;
+    if (ch !== '.') prevWasUnboundedDot = false;
+    i++;
+  }
+
+  return !inClass && stack.length === 0;
+}
+
+const regexCache = new Map<string, RegExp | null>();
+
+function getCompiledRegex(pattern: string): RegExp | null {
+  if (regexCache.has(pattern)) {
+    const cached = regexCache.get(pattern)!;
+    regexCache.delete(pattern);
+    regexCache.set(pattern, cached);
+    return cached;
+  }
+  let re: RegExp | null = null;
+  if (isSafeRegexPattern(pattern)) {
+    try {
+      re = new RegExp(pattern, 'i');
+    } catch {
+      re = null;
+    }
+  }
+  if (regexCache.size >= REGEX_CACHE_MAX) {
+    const first = regexCache.keys().next();
+    if (!first.done) regexCache.delete(first.value);
+  }
+  regexCache.set(pattern, re);
+  return re;
+}
+
 function compileRule(rule: CustomAdRule): ((uri: string) => boolean) | null {
   const p = rule.pattern.trim();
   if (!p) return null;
@@ -307,12 +516,9 @@ function compileRule(rule: CustomAdRule): ((uri: string) => boolean) | null {
     };
   }
   if (rule.kind === 'path') return (uri) => parts(uri).path.includes(p);
-  try {
-    const re = new RegExp(p, 'i');
-    return (uri) => re.test(uri);
-  } catch {
-    return null;
-  }
+  const re = getCompiledRegex(p);
+  if (!re) return null;
+  return (uri) => re.test(uri.length > MAX_REGEX_INPUT_LEN ? uri.slice(0, MAX_REGEX_INPUT_LEN) : uri);
 }
 
 const round = (n: number) => Math.round(n * 1000) / 1000;

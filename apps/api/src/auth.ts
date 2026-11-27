@@ -1,6 +1,8 @@
 import type { AuthMe, LoginResult, SessionItem, TwoFactorLoginResult, UserRole } from '@vodhub/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { TtlLruCache } from './lib/lru.ts';
 import type { RecoveryService } from './services/recovery.ts';
 import { SESSION_DAYS, type SessionsService } from './services/sessions.ts';
 import type { TwoFactorService } from './services/twofactor.ts';
@@ -14,6 +16,8 @@ export const PENDING_COOKIE = 'vh_2fa';
 const PENDING_MS = 5 * 60_000;
 const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60 * 1000;
+const FAILS_MAX_ENTRIES = 10_000;
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -40,12 +44,33 @@ const isPublic = (url: string) => {
   return PUBLIC.has(path) || path.startsWith('/api/auth/invite/');
 };
 
+function normalizeHost(host: string, protocol: string): string {
+  try {
+    return new URL(`${protocol}//${host}`).host.toLowerCase();
+  } catch {
+    return host.toLowerCase();
+  }
+}
+
+function parsePublicHost(publicUrl?: string | null): string | null {
+  if (!publicUrl) return null;
+  try {
+    return new URL(publicUrl).host.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 export interface AuthDeps {
   users: UsersService;
   secureCookie: boolean;
   recovery: RecoveryService;
   sessions: SessionsService;
   twoFactor: TwoFactorService;
+  /** 对外站点地址（用于同源 CSRF 校验允许的 host） */
+  publicUrl?: string | null;
+  /** 可选时钟函数（测试用） */
+  now?: () => number;
 }
 
 /**
@@ -55,7 +80,12 @@ export interface AuthDeps {
  */
 export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
   const { users, secureCookie, recovery, sessions, twoFactor } = deps;
-  const fails = new Map<string, { count: number; until: number }>();
+  const nowFn = deps.now ?? Date.now;
+  const publicHost = parsePublicHost(deps.publicUrl);
+
+  const ipFails = new TtlLruCache<string, number>({ maxSize: FAILS_MAX_ENTRIES, ttlMs: LOCK_MS, now: nowFn });
+  const accountFails = new TtlLruCache<string, number>({ maxSize: FAILS_MAX_ENTRIES, ttlMs: LOCK_MS, now: nowFn });
+  const pendingFails = new TtlLruCache<string, number>({ maxSize: FAILS_MAX_ENTRIES, ttlMs: PENDING_MS, now: nowFn });
 
   app.decorateRequest('userKey', '');
   app.decorateRequest('userRole', 'user');
@@ -63,14 +93,14 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
 
   const deviceOf = (req: FastifyRequest) => ({ ip: req.ip, userAgent: String(req.headers['user-agent'] ?? '') });
 
-  const setSessionCookie = (reply: FastifyReply, key: string, version: number, sid: string, issued = Date.now()) => {
+  const setSessionCookie = (reply: FastifyReply, key: string, version: number, sid: string, issued = nowFn()) => {
     reply.setCookie(SESSION_COOKIE, `${key}.${issued}.${version}.${sid}`, {
       signed: true,
       httpOnly: true,
       sameSite: 'lax',
       secure: secureCookie,
       path: '/',
-      maxAge: Math.max(1, Math.round((issued + SESSION_DAYS * 86400_000 - Date.now()) / 1000)),
+      maxAge: Math.max(1, Math.round((issued + SESSION_DAYS * 86400_000 - nowFn()) / 1000)),
     });
   };
 
@@ -104,7 +134,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
     const un = req.unsignCookie(raw);
     if (!un.valid || !un.value) return null;
     const [key, issued, ver, sid] = un.value.split('.');
-    if (!key || !issued || Date.now() - Number(issued) > SESSION_DAYS * 86400_000) return null;
+    if (!key || !issued || nowFn() - Number(issued) > SESSION_DAYS * 86400_000) return null;
     const user = await users.byKey(key);
     // M5 及以前的 cookie 没有版本号，视为 1
     if (!user || user.disabled || user.sessionVersion !== Number(ver ?? 1)) return null;
@@ -114,8 +144,35 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
     return { user, sid: created };
   };
 
+  /** 非幂等 /api/* 请求同源 CSRF 守卫 */
+  const isCrossSite = (req: FastifyRequest): boolean => {
+    if (!MUTATING_METHODS.has(req.method.toUpperCase())) return false;
+    const sfs = String(req.headers['sec-fetch-site'] ?? '').trim().toLowerCase();
+    if (sfs === 'cross-site') return true;
+    const originHeader = req.headers.origin;
+    if (typeof originHeader !== 'string' || !originHeader.trim()) return false;
+    let originUrl: URL;
+    try {
+      originUrl = new URL(originHeader.trim());
+    } catch {
+      return true;
+    }
+    const originHost = originUrl.host.toLowerCase();
+    if (publicHost && originHost === publicHost) return false;
+    const rawHost = String(req.headers.host ?? req.host ?? req.hostname ?? '').trim();
+    if (rawHost) {
+      if (originHost === normalizeHost(rawHost, originUrl.protocol)) return false;
+      if (originHost === normalizeHost(rawHost, `${req.protocol}:`)) return false;
+    }
+    const reqHostname = req.hostname.toLowerCase();
+    if (reqHostname && originHost === reqHostname) return false;
+    return true;
+  };
+
   app.addHook('onRequest', async (req, reply) => {
-    if (!req.url.startsWith('/api/') || isPublic(req.url)) return;
+    if (!req.url.startsWith('/api/')) return;
+    if (isCrossSite(req)) return reply.code(403).send({ error: '禁止跨站请求' });
+    if (isPublic(req.url)) return;
     const s = await readSession(req, reply);
     if (!s?.user) return reply.code(401).send({ error: '未登录' });
     req.userKey = s.user.key;
@@ -126,7 +183,8 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
 
   // ---------- 两步验证的临时凭证 ----------
   const setPending = (reply: FastifyReply, key: string, version: number) => {
-    reply.setCookie(PENDING_COOKIE, `${key}.${Date.now()}.${version}`, {
+    const tid = randomBytes(8).toString('base64url');
+    reply.setCookie(PENDING_COOKIE, `${key}.${nowFn()}.${version}.${tid}`, {
       signed: true,
       httpOnly: true,
       sameSite: 'strict',
@@ -139,26 +197,38 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
     const raw = req.cookies[PENDING_COOKIE];
     const un = raw ? req.unsignCookie(raw) : null;
     if (!un?.valid || !un.value) return null;
-    const [key, issued, ver] = un.value.split('.');
-    if (!key || Date.now() - Number(issued) > PENDING_MS) return null;
+    const [key, issued, ver, tid] = un.value.split('.');
+    if (!key || nowFn() - Number(issued) > PENDING_MS) return null;
+    const tokenId = tid || un.value;
+    if ((pendingFails.get(tokenId) ?? 0) >= MAX_FAILS) return null;
     const user = await users.byKey(key);
     if (!user || user.disabled || user.sessionVersion !== Number(ver)) return null;
-    return user;
+    return { user, tokenId };
   };
   const clearPending = (reply: FastifyReply) => reply.clearCookie(PENDING_COOKIE, { path: '/api/auth' });
 
-  /** 登录 / 注册失败次数限制（按 IP） */
-  const limited = (req: FastifyRequest, reply: FastifyReply) => {
-    const f = fails.get(req.ip);
-    if (f && f.count >= MAX_FAILS && f.until > Date.now()) {
+  /** 归一化账号限流键（留空代表站长 owner） */
+  const accountKey = (username: string) => username.trim().toLowerCase() || OWNER;
+
+  /** 登录 / 注册失败次数限制（按 IP 与可选账号维度） */
+  const limited = (req: FastifyRequest, reply: FastifyReply, acct?: string) => {
+    if ((ipFails.get(req.ip) ?? 0) >= MAX_FAILS) {
       void reply.code(429).send({ error: '尝试次数过多，请 15 分钟后再试' });
+      return true;
+    }
+    if (acct && (accountFails.get(acct) ?? 0) >= MAX_FAILS) {
+      void reply.code(429).send({ error: '该账号尝试次数过多，请 15 分钟后再试' });
       return true;
     }
     return false;
   };
-  const failed = (req: FastifyRequest) => {
-    const f = fails.get(req.ip);
-    fails.set(req.ip, { count: (f && f.until > Date.now() ? f.count : 0) + 1, until: Date.now() + LOCK_MS });
+  const failed = (req: FastifyRequest, acct?: string) => {
+    ipFails.set(req.ip, (ipFails.get(req.ip) ?? 0) + 1);
+    if (acct) accountFails.set(acct, (accountFails.get(acct) ?? 0) + 1);
+  };
+  const clearAccountFails = (username: string, key?: string) => {
+    accountFails.delete(accountKey(username));
+    if (key === OWNER) accountFails.delete(OWNER);
   };
 
   app.get('/api/auth/me', async (req, reply): Promise<AuthMe> => {
@@ -175,6 +245,8 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
     if (!(await users.authRequired())) return { ok: true };
     if (limited(req, reply)) return reply;
     const body = z.object({ username: z.string().max(64).default(''), password: z.string().max(200).default('') }).parse(req.body ?? {});
+    const acct = accountKey(body.username);
+    if (limited(req, reply, acct)) return reply;
     let user;
     try {
       user = await users.verifyLogin(body.username, body.password);
@@ -183,7 +255,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
       throw err;
     }
     if (!user) {
-      failed(req);
+      failed(req, acct);
       return reply.code(401).send({ error: body.username.trim() ? '用户名或密码错误' : '密码错误' });
     }
     if (user.totpEnabledAt) {
@@ -191,7 +263,8 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
       setPending(reply, user.key, user.sessionVersion);
       return { ok: true, twoFactor: true } satisfies LoginResult;
     }
-    fails.delete(req.ip);
+    ipFails.delete(req.ip);
+    clearAccountFails(body.username, user.key);
     await users.touchLogin(user.key);
     await issue(req, reply, user.key, user.sessionVersion);
     return { ok: true } satisfies LoginResult;
@@ -200,14 +273,26 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
   app.post('/api/auth/login/2fa', async (req, reply) => {
     if (limited(req, reply)) return reply;
     const body = z.object({ code: z.string().max(40) }).parse(req.body ?? {});
-    const user = await readPending(req);
-    if (!user) return reply.code(401).send({ error: '登录已超时，请重新输入密码' });
+    const pending = await readPending(req);
+    if (!pending) {
+      clearPending(reply);
+      return reply.code(401).send({ error: '登录已超时，请重新输入密码' });
+    }
+    const { user, tokenId } = pending;
     const how = await twoFactor.check(user.key, body.code);
     if (!how) {
       failed(req);
+      const tokenAttempts = (pendingFails.get(tokenId) ?? 0) + 1;
+      pendingFails.set(tokenId, tokenAttempts);
+      if (tokenAttempts >= MAX_FAILS) {
+        clearPending(reply);
+        return reply.code(401).send({ error: '验证码输错次数过多，请重新输入密码' });
+      }
       return reply.code(401).send({ error: '验证码不对' });
     }
-    fails.delete(req.ip);
+    ipFails.delete(req.ip);
+    pendingFails.delete(tokenId);
+    clearAccountFails(user.username, user.key);
     clearPending(reply);
     await users.touchLogin(user.key);
     await issue(req, reply, user.key, user.sessionVersion);
@@ -267,9 +352,11 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
     const body = z.object({ login: z.string().max(200), code: z.string().max(20), password: z.string().max(200) }).parse(req.body ?? {});
     try {
       const done = await recovery.reset(body.login, body.code, body.password);
-      fails.delete(req.ip);
+      ipFails.delete(req.ip);
+      const resetUser = await users.byKey(done.key);
+      if (resetUser) clearAccountFails(resetUser.username, resetUser.key);
       // 邮箱只能证明“是本人的邮箱”，开了两步验证的账号还要输入验证码才能登录
-      if ((await users.byKey(done.key))?.totpEnabledAt) {
+      if (resetUser?.totpEnabledAt) {
         setPending(reply, done.key, done.version);
         return { ok: true, twoFactor: true } satisfies LoginResult;
       }
@@ -328,7 +415,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
     if (limited(req, reply)) return reply;
     try {
       const out = await fn();
-      fails.delete(req.ip);
+      ipFails.delete(req.ip);
       return out;
     } catch (err) {
       if (err instanceof UserError && /验证码不对|密码不对/.test(err.message)) failed(req);

@@ -4,12 +4,13 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable, type Transform } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { AppError } from '../errors.ts';
 import { Sealer } from '../notify/secrets.ts';
 import { createEncryptStream, DecryptStream, ENC_SUFFIX, encryptedSize, MIN_PASSPHRASE, opensWith, PROBE_LEN } from './backup-crypto.ts';
 import type { BackupService } from './backups.ts';
 import type { OffsiteSettings, SettingsService } from './settings.ts';
 
-export class OffsiteError extends Error {}
+export class OffsiteError extends AppError {}
 
 /** 本地备份的文件名（远端也只管理这种名字的文件） */
 const NAME_RE = /^vodhub-\d{8}-\d{6}\.(tar\.gz|dump)(\.enc)?$/;
@@ -277,9 +278,9 @@ export class OffsiteService {
   constructor(
     private readonly settings: SettingsService,
     private readonly backups: BackupService,
-    opts: { secretKey: string; fetch?: Fetch; now?: () => number },
+    opts: { secretKey: string; oldSecretKey?: string | null; fetch?: Fetch; now?: () => number },
   ) {
-    this.sealer = new Sealer(opts.secretKey);
+    this.sealer = new Sealer(opts.secretKey, opts.oldSecretKey);
     this.fetchImpl = opts.fetch ?? ((url, init) => fetch(url, init as RequestInit));
     this.now = opts.now ?? Date.now;
   }

@@ -1,6 +1,7 @@
 import type { PushChannelKind } from '@vodhub/shared';
 import * as webpush from 'web-push';
 import type { FetchLike } from '../collector/applecms.ts';
+import { safeFetch, type LookupFn } from '../net/safe-fetch.ts';
 import { maskEmail, renderMail } from './mail.ts';
 
 /** 一条要推出去的消息 */
@@ -32,7 +33,9 @@ export interface EmailConfig {
 export type ChannelConfig = WebPushConfig | TelegramConfig | UrlConfig | EmailConfig;
 
 export interface SendContext {
-  fetch: FetchLike;
+  fetch?: FetchLike;
+  allowPrivateUrls?: boolean;
+  lookup?: LookupFn;
   telegramToken: string | null;
   vapid: { publicKey: string; privateKey: string; subject: string } | null;
   /** 站长配置了 SMTP 时才有 */
@@ -105,7 +108,11 @@ async function ensureOk(res: Response, what: string) {
 async function call(ctx: SendContext, url: string, init: RequestInit, what: string) {
   let res: Response;
   try {
-    res = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    res = await safeFetch(
+      url,
+      { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) },
+      { fetch: ctx.fetch, allowPrivate: ctx.allowPrivateUrls, lookup: ctx.lookup, maxRedirects: 3 },
+    );
   } catch (err) {
     throw new ChannelError(`${what} 请求失败：${err instanceof Error ? (err.name === 'TimeoutError' ? '超时' : err.message) : String(err)}`);
   }

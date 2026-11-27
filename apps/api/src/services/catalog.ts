@@ -25,8 +25,9 @@ import {
 import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import { areaTokens } from '../collector/area.ts';
 import type { Db } from '../db/client.ts';
+import { AppError } from '../errors.ts';
 import { categories, episodes, favoriteFolders, favorites, playLines, sources, subscriptions, videoPrefs, videoSources, videos, watchHistory } from '../db/schema.ts';
-import { seenFromHistory, type FollowService } from '../follow/service.ts';
+import { classify, seenFromHistory, type FollowService } from '../follow/service.ts';
 import type { HealthService } from '../health/service.ts';
 import type { HlsProxy } from '../hls/proxy.ts';
 import type { SettingsService } from './settings.ts';
@@ -47,7 +48,7 @@ export function topAreas(rows: { area: string | null; n: number }[], limit: numb
   return [...count].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([t]) => t);
 }
 
-export class FavoriteError extends Error {}
+export class FavoriteError extends AppError {}
 const MAX_FOLDERS = 20;
 const MAX_FOLDER_NAME = 20;
 const MAX_NOTE = 200;
@@ -415,20 +416,65 @@ export class CatalogService {
     await this.db.delete(watchHistory).where(and(eq(watchHistory.userKey, userKey), eq(watchHistory.videoId, videoId)));
   }
 
+  /** 某个分类下最新更新的若干部影片（不需要 COUNT(*)，供首页使用） */
+  private async latestByCategory(categoryId: number, limit = 12): Promise<VideoCard[]> {
+    const rows = await this.db
+      .select(cardColumns)
+      .from(videos)
+      .where(and(hasEnabledSource, eq(videos.categoryId, categoryId)))
+      .orderBy(desc(videos.updatedAt))
+      .limit(limit);
+    return (rows as CardRow[]).map(toCard);
+  }
+
+  /** 首页“追剧有更新”：直接查未完结的在追剧集，避免额外拉取预约关键词 */
+  private async homeFollowUpdates(userKey: string, limit = 12): Promise<FollowItem[]> {
+    const rows = await this.db
+      .select({ sub: subscriptions, v: cardColumns, h: watchHistory })
+      .from(subscriptions)
+      .innerJoin(videos, eq(videos.id, subscriptions.videoId))
+      .leftJoin(watchHistory, and(eq(watchHistory.userKey, subscriptions.userKey), eq(watchHistory.videoId, subscriptions.videoId)))
+      .where(and(eq(subscriptions.userKey, userKey), eq(videos.isFinished, false)))
+      .orderBy(desc(videos.updatedAt));
+    const items: FollowItem[] = [];
+    for (const { sub, v, h } of rows) {
+      const c = classify(v, h);
+      if (c.group !== 'new') continue;
+      const latest = v.latestEp ?? 0;
+      items.push({
+        video: toCard(v as CardRow),
+        notify: sub.notify,
+        ...c,
+        freshEps: Math.min(c.newEps, Math.max(0, latest - (sub.seenLatestEp ?? latest))),
+        history: h ? { epKey: h.epKey, epLabel: h.epLabel } : null,
+        followedAt: sub.createdAt.toISOString(),
+      });
+    }
+    items.sort((a, b) => Number(b.freshEps > 0) - Number(a.freshEps > 0));
+    return items.slice(0, limit);
+  }
+
   async home(userKey: string): Promise<HomeData> {
-    const hidden = new Set(await this.people.hiddenCategories(userKey));
-    const cats = (await this.categories()).filter((c) => !hidden.has(c.slug));
-    const tz = await this.timezone(userKey);
+    const [hiddenList, allCats, tz] = await Promise.all([
+      this.people.hiddenCategories(userKey),
+      this.categories(),
+      this.timezone(userKey),
+    ]);
+    const hidden = new Set(hiddenList);
+    const cats = allCats.filter((c) => !hidden.has(c.slug));
+    const catIds = cats.map((c) => c.id);
     const dayStart = new Date(zonedTimeToUtc(zonedDate(Date.now(), tz), 0, tz));
     const [recent, followUpdates, todayRows, ...latest] = await Promise.all([
       this.history(userKey, 20),
-      this.follows.homeUpdates(userKey),
-      this.db
-        .select({ cat: videos.categoryId, n: sql<number>`count(*)::int` })
-        .from(videos)
-        .where(and(hasEnabledSource, gte(videos.updatedAt, dayStart)))
-        .groupBy(videos.categoryId),
-      ...cats.map((c) => this.list({ category: c.slug, page: 1, pageSize: 12 }).then((p) => ({ category: c, items: p.items }))),
+      this.homeFollowUpdates(userKey),
+      catIds.length
+        ? this.db
+            .select({ cat: videos.categoryId, n: sql<number>`count(*)::int` })
+            .from(videos)
+            .where(and(hasEnabledSource, inArray(videos.categoryId, catIds), gte(videos.updatedAt, dayStart)))
+            .groupBy(videos.categoryId)
+        : Promise.resolve([]),
+      ...cats.map((c) => this.latestByCategory(c.id, 12).then((items) => ({ category: c, items }))),
     ]);
     const today = new Map(todayRows.map((r) => [r.cat, r.n]));
     return {

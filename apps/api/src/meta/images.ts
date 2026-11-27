@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto';
-import { lookup as dnsLookup } from 'node:dns/promises';
 import { mkdir, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { asc, eq } from 'drizzle-orm';
 import type { FetchLike } from '../collector/applecms.ts';
 import type { Logger } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
 import { sources, videoSources, videos } from '../db/schema.ts';
+import { AppError } from '../errors.ts';
+import { TtlLruCache } from '../lib/lru.ts';
+import { isPrivateAddress, safeFetch, type LookupFn } from '../net/safe-fetch.ts';
 import type { TmdbService } from './tmdb.ts';
+
+export { isPrivateAddress, type LookupFn };
 
 export type ImageKind = 'poster' | 'backdrop';
 
@@ -21,38 +24,13 @@ const TIMEOUT_MS = 15_000;
 const EXT: Record<string, string> = { 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/avif': 'avif' };
 const TYPES = Object.fromEntries(Object.entries(EXT).map(([t, e]) => [e, t]));
 
-export type LookupFn = (host: string) => Promise<{ address: string }[]>;
-
 export interface ImageResult {
   file: string;
   contentType: string;
   etag: string;
 }
 
-export class ImageError extends Error {}
-
-/** 是否内网 / 本机 / 保留地址：图片代理不允许访问这些地址（防 SSRF） */
-export function isPrivateAddress(ip: string): boolean {
-  let v4 = isIP(ip) === 4 ? ip : null;
-  const lower = ip.toLowerCase();
-  const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) v4 = mapped[1]!;
-  if (v4) {
-    const [a, b] = v4.split('.').map(Number) as [number, number];
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      a >= 224 ||
-      (a === 100 && b >= 64 && b < 128) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b < 32) ||
-      (a === 192 && b === 168) ||
-      (a === 198 && (b === 18 || b === 19))
-    );
-  }
-  return lower === '::' || lower === '::1' || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) || /^ff/.test(lower);
-}
+export class ImageError extends AppError {}
 
 /** 按文件头判断是不是图片（有的源返回 application/octet-stream） */
 function sniff(buf: Uint8Array): string | null {
@@ -82,10 +60,8 @@ function loadSharp(): Promise<Sharp | null> {
  * 原图失效时回退到 TMDB 海报。只代理数据库里记录的地址，不接受任意 URL。
  */
 export class ImageService {
-  private failed = new Map<string, number>();
+  private failed: TtlLruCache<string, true>;
   private inflight = new Map<string, Promise<ImageResult | null>>();
-  private fetchFn: FetchLike;
-  private lookup: LookupFn;
   private now: () => number;
   private log?: Logger;
   private lastCleanup = 0;
@@ -105,10 +81,9 @@ export class ImageService {
       log?: Logger;
     },
   ) {
-    this.fetchFn = opts.fetch ?? fetch;
-    this.lookup = opts.lookup ?? ((host) => dnsLookup(host, { all: true }));
     this.now = opts.now ?? Date.now;
     this.log = opts.log;
+    this.failed = new TtlLruCache<string, true>({ maxSize: 5000, ttlMs: FAIL_TTL_MS, now: this.now });
   }
 
   get enabled() {
@@ -160,8 +135,7 @@ export class ImageService {
       const key = createHash('sha256').update(url).digest('hex').slice(0, 32) + '-' + w;
       const hit = await this.cached(key);
       if (hit) return hit;
-      const until = this.failed.get(url);
-      if (until && until > this.now()) continue;
+      if (this.failed.has(url)) continue;
       let p = this.inflight.get(key);
       if (!p) {
         p = this.download(url, key, w, url.startsWith('https://image.tmdb.org') ? {} : c.headers).finally(() => this.inflight.delete(key));
@@ -216,57 +190,47 @@ export class ImageService {
       }
       return { file, contentType: outType, etag: `"${key}"` };
     } catch (err) {
-      this.failed.set(url, this.now() + FAIL_TTL_MS);
-      if (this.failed.size > 5000) this.failed.clear();
+      this.failed.set(url, true);
       this.log?.debug?.({ url, err: (err as Error).message }, '图片拉取失败');
       return null;
     }
   }
 
-  private async checkHost(u: URL) {
-    if (!/^https?:$/.test(u.protocol)) throw new ImageError('只支持 http / https');
-    if (this.opts.allowPrivate) return;
-    const host = u.hostname.replace(/^\[|\]$/g, '');
-    const addrs = isIP(host) ? [{ address: host }] : await this.lookup(host);
-    if (addrs.length === 0 || addrs.some((a) => isPrivateAddress(a.address))) throw new ImageError('不允许访问内网地址');
-  }
-
   private async fetchImage(url: string, headers: Record<string, string>): Promise<{ body: Buffer; type: string }> {
-    let current = new URL(url);
-    for (let i = 0; ; i++) {
-      await this.checkHost(current);
-      const res = await this.fetchFn(current.href, {
+    const res = await safeFetch(
+      url,
+      {
         headers: { 'user-agent': 'Mozilla/5.0 (VodHub image proxy)', accept: 'image/avif,image/webp,image/*;q=0.8', ...headers },
-        redirect: 'manual',
         signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
-        if (i >= MAX_REDIRECTS) throw new ImageError('重定向次数过多');
-        current = new URL(res.headers.get('location')!, current);
-        continue;
+      },
+      {
+        fetch: this.opts.fetch,
+        lookup: this.opts.lookup,
+        allowPrivate: this.opts.allowPrivate,
+        maxRedirects: MAX_REDIRECTS,
+      },
+    );
+    if (!res.ok || !res.body) throw new ImageError(`HTTP ${res.status}`);
+    const len = Number(res.headers.get('content-length') ?? 0);
+    if (len > MAX_BYTES) throw new ImageError('图片太大');
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BYTES) {
+        await reader.cancel();
+        throw new ImageError('图片太大');
       }
-      if (!res.ok || !res.body) throw new ImageError(`HTTP ${res.status}`);
-      const len = Number(res.headers.get('content-length') ?? 0);
-      if (len > MAX_BYTES) throw new ImageError('图片太大');
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      const reader = res.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > MAX_BYTES) {
-          await reader.cancel();
-          throw new ImageError('图片太大');
-        }
-        chunks.push(value);
-      }
-      const body = Buffer.concat(chunks);
-      const declared = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-      const type = sniff(body) ?? (EXT[declared] ? declared : null);
-      if (!type) throw new ImageError('不是图片');
-      return { body, type };
+      chunks.push(value);
     }
+    const body = Buffer.concat(chunks);
+    const declared = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+    const type = sniff(body) ?? (EXT[declared] ? declared : null);
+    if (!type) throw new ImageError('不是图片');
+    return { body, type };
   }
 
   async stats() {

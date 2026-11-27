@@ -25,6 +25,8 @@ import {
 } from './channels.ts';
 import { EMAIL_RE, renderMail, smtpTransport, type MailTransportFactory, type SmtpConfig } from './mail.ts';
 import { fingerprint, Sealer } from './secrets.ts';
+import { AppError } from '../errors.ts';
+import { assertSafeUrl, type LookupFn } from '../net/safe-fetch.ts';
 import { CodeCooldownError, EmailCodes } from '../services/codes.ts';
 
 export const DEFAULT_PREFS: NotifyPrefs = {
@@ -44,7 +46,7 @@ const MERGE_LINES = 6;
 const BIND_CODE_TTL_MS = 15 * 60_000;
 const DAY = 24 * 3600_000;
 
-export class NotifyError extends Error {}
+export class NotifyError extends AppError {}
 
 const hm = (s: string) => {
   const [h, m] = s.split(':').map(Number);
@@ -107,9 +109,15 @@ export interface NotifyInput {
 export interface NotifyDeps {
   /** 加密渠道配置的密钥来源 */
   secretKey: string;
+  /** 密钥轮换期兼容解密的旧密钥 */
+  oldSecretKey?: string | null;
   publicUrl?: string | null;
   vapidSubject?: string | null;
   fetch?: FetchLike;
+  /** 允许推送目标使用内网/保留地址（生产环境默认 false） */
+  allowPrivateUrls?: boolean;
+  /** 自定义 DNS 解析（测试用） */
+  lookup?: LookupFn;
   now?: () => number;
   log?: Logger;
   users?: UserDirectory;
@@ -122,7 +130,7 @@ export interface NotifyDeps {
  */
 export class NotifyService {
   private readonly sealer: Sealer;
-  private readonly fetchImpl: FetchLike;
+  private readonly fetchImpl?: FetchLike;
   private readonly nowFn: () => number;
   private readonly publicUrl: string | null;
   /** flush 串行执行，避免同一条消息被推两次 */
@@ -136,8 +144,8 @@ export class NotifyService {
     private readonly settings: SettingsService,
     private readonly deps: NotifyDeps,
   ) {
-    this.sealer = new Sealer(deps.secretKey);
-    this.fetchImpl = deps.fetch ?? ((url, init) => fetch(url, init));
+    this.sealer = new Sealer(deps.secretKey, deps.oldSecretKey);
+    this.fetchImpl = deps.fetch;
     this.nowFn = deps.now ?? Date.now;
     this.publicUrl = deps.publicUrl ?? null;
     this.codes = new EmailCodes(db, deps.secretKey, this.nowFn);
@@ -333,6 +341,8 @@ export class NotifyService {
     const smtp = await this.smtpConfig();
     return {
       fetch: this.fetchImpl,
+      allowPrivateUrls: this.deps.allowPrivateUrls,
+      lookup: this.deps.lookup,
       telegramToken: tg.tokenEnc ? this.sealer.open<string>(tg.tokenEnc) : null,
       vapid: await this.vapidKeys(),
       mail: smtp ? (to, subject, text, html) => this.sendMail(smtp, to, subject, text, html) : null,
@@ -606,7 +616,17 @@ export class NotifyService {
   /** 添加 Bark / Webhook 渠道 */
   async addUrlChannel(userKey: string, kind: 'bark' | 'webhook', url: string, name = ''): Promise<PushChannelInfo> {
     const u = url.trim();
-    if (!isHttpUrl(u.replace(/\{(title|body|url)\}/g, 'x'))) throw new NotifyError('请输入 http / https 开头的推送地址');
+    const checkUrl = u.replace(/\{(title|body|url)\}/g, 'x');
+    if (!isHttpUrl(checkUrl)) throw new NotifyError('请输入 http / https 开头的推送地址');
+    try {
+      await assertSafeUrl(checkUrl, {
+        fetch: this.fetchImpl,
+        allowPrivate: this.deps.allowPrivateUrls,
+        lookup: this.deps.lookup,
+      });
+    } catch (err) {
+      throw new NotifyError(err instanceof Error ? err.message : '推送地址不可用');
+    }
     return this.saveChannel(userKey, kind, name.trim(), { url: u }, fingerprint(`${kind}:${u}`));
   }
 

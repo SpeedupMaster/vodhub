@@ -4,10 +4,13 @@ import { and, desc, eq, lt, ne, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import type { Db } from '../db/client.ts';
 import { userSessions, users } from '../db/schema.ts';
+import { TtlLruCache } from '../lib/lru.ts';
 
 export const SESSION_DAYS = 30;
 /** 最后活动时间最多每 5 分钟写一次库 */
 const TOUCH_EVERY_MS = 5 * 60_000;
+const CACHE_MAX = 10_000;
+const CACHE_TTL_MS = 30 * 60_000;
 
 interface Cached {
   userKey: string;
@@ -18,10 +21,10 @@ interface Cached {
 }
 
 /**
- * 登录设备（M10）。单进程部署，查过的会话缓存在内存里；退出某台设备时同时删缓存，立即生效。
+ * 登录设备（M10）。单进程部署，查过的会话缓存在有界 LRU 内存里；退出某台设备时同时删缓存，立即生效。
  */
 export class SessionsService {
-  private readonly cache = new Map<string, Cached | null>();
+  private readonly cache: TtlLruCache<string, Cached | null>;
   private readonly now: () => number;
 
   constructor(
@@ -29,6 +32,7 @@ export class SessionsService {
     now?: () => number,
   ) {
     this.now = now ?? Date.now;
+    this.cache = new TtlLruCache<string, Cached | null>({ maxSize: CACHE_MAX, ttlMs: CACHE_TTL_MS, now: this.now });
   }
 
   async create(userKey: string, version: number, info: { ip: string; userAgent: string }): Promise<string> {
