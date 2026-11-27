@@ -4,6 +4,8 @@ data/
 .env
 *.log
 .DS_Store
+.tmp/
+.claude/
 # design canvas: server-local files
 designs/**/.artifact-server.json
 designs/**/.artifact-server.log

@@ -1,5 +1,9 @@
 **/node_modules
 **/dist
+.git
+.tmp
+.claude
+.github
 data
 designs
 .env
