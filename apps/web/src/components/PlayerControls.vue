@@ -24,6 +24,9 @@ const props = defineProps<{
   fullscreen: boolean;
   pipSupported: boolean;
   pipActive: boolean;
+  /** 显示“选集”按钮（开关右侧选集/线路栏） */
+  sideBtn?: boolean;
+  sideOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -39,6 +42,7 @@ const emit = defineEmits<{
   toggleWebFullscreen: [];
   toggleFullscreen: [];
   interact: [];
+  toggleSide: [];
 }>();
 
 const RATES = [2, 1.5, 1.25, 1, 0.75, 0.5] as const;
@@ -270,6 +274,17 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocClick));
         </div>
 
         <div class="pc-group pc-right">
+          <button
+            v-if="sideBtn"
+            type="button"
+            class="pc-btn pc-text"
+            :class="{ on: sideOpen }"
+            :aria-pressed="!!sideOpen"
+            :title="sideOpen ? '收起选集与线路 (E)' : '展开选集与线路 (E)'"
+            @click="emit('toggleSide')"
+          >
+            选集
+          </button>
           <!-- 倍速 -->
           <div ref="rateWrap" class="pc-rate-wrap">
             <button

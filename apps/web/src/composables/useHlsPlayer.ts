@@ -33,6 +33,8 @@ export interface UseHlsPlayerOptions {
   onStartCountdown: (fromOutro: boolean) => void;
   onPrev: () => void;
   onNext: () => void;
+  /** E 键：开关选集/线路栏 */
+  onToggleSide?: () => void;
 }
 
 /** 解析代理返回的 x-vodhub-ads 响应头，例如 "removed=2; seconds=20.62" */
@@ -665,6 +667,9 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     } else if (k === 'm') {
       e.preventDefault();
       toggleMute();
+    } else if (k === 'e' && opts.onToggleSide) {
+      e.preventDefault();
+      opts.onToggleSide();
     } else if (e.shiftKey && k === 'p' && opts.info.value?.prev) {
       e.preventDefault();
       opts.onPrev();

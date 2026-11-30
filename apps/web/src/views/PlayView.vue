@@ -5,7 +5,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
 import NextEpisodeCard from '../components/play/NextEpisodeCard.vue';
 import PlaySidebar from '../components/play/PlaySidebar.vue';
-import SkipTimelinePanel from '../components/play/SkipTimelinePanel.vue';
+import PlaySettingsPanel from '../components/play/PlaySettingsPanel.vue';
 import PlayerControls from '../components/PlayerControls.vue';
 import { useHlsPlayer } from '../composables/useHlsPlayer.ts';
 import { useLineSpeed } from '../composables/useLineSpeed.ts';
@@ -23,10 +23,12 @@ interface PlayerPrefs {
   autoNext: boolean;
   /** 优先用这台设备上测得较快的线路（M9） */
   preferFast: boolean;
+  /** 选集/线路侧栏收起，播放器占满整行；null 表示没手动切过，按集数自动决定 */
+  sideCollapsed: boolean | null;
 }
 
 function loadPrefs(): PlayerPrefs {
-  const base: PlayerPrefs = { adFilter: true, skip: true, autoNext: true, preferFast: true };
+  const base: PlayerPrefs = { adFilter: true, skip: true, autoNext: true, preferFast: true, sideCollapsed: null };
   try {
     return { ...base, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') };
   } catch {
@@ -92,6 +94,7 @@ const player = useHlsPlayer({
   onStartCountdown: startCountdown,
   onPrev: goPrev,
   onNext: goNext,
+  onToggleSide: toggleSide,
 });
 
 const {
@@ -107,7 +110,6 @@ const {
   resumeFrom,
   seekingTo,
   seekPending,
-  scrubSec,
   displayPos,
   posPct,
   playing,
@@ -152,6 +154,21 @@ const meta = computed(() => {
   const status = !v.isFinished && v.latestEp && v.latestEp > 1 ? `更新至 ${v.latestEp} 集` : v.isFinished && v.totalEps && v.totalEps > 1 ? `全 ${v.totalEps} 集` : v.remarks;
   return [v.year, v.area, v.genres?.split(/[,，/]/).slice(0, 2).join(' / '), status].filter(Boolean).join(' · ');
 });
+
+/** 没手动切过时：只有一集（电影）默认收起，剧集默认展开 */
+const sideCollapsed = computed(() => prefs.sideCollapsed ?? (episodeLine.value ? episodeLine.value.episodes.length <= 1 : false));
+const isFs = computed(() => webFullscreen.value || fullscreen.value);
+/** 全屏时选集栏作为抽屉浮在播放器上，每次进出全屏都先关着 */
+const drawerOpen = ref(false);
+watch(isFs, () => (drawerOpen.value = false));
+const sideMount = computed(() => (isFs.value && drawerOpen.value ? 'drawer' : narrow.value ? 'narrow' : 'inline'));
+const sideHidden = computed(() => (isFs.value ? !drawerOpen.value : !narrow.value && sideCollapsed.value));
+const sideOpen = computed(() => !sideHidden.value);
+
+function toggleSide() {
+  if (isFs.value) drawerOpen.value = !drawerOpen.value;
+  else if (!narrow.value) prefs.sideCollapsed = !sideCollapsed.value;
+}
 
 function goPrev() {
   const i = info.value;
@@ -315,7 +332,7 @@ onBeforeUnmount(() => {
     <section class="theater">
       <div class="container">
         <p v-if="error" class="error-box top">{{ error }}</p>
-        <div class="layout">
+        <div class="layout" :class="{ 'side-collapsed': sideCollapsed && !narrow }">
           <div class="stage">
             <div
               ref="playerEl"
@@ -382,8 +399,12 @@ onBeforeUnmount(() => {
                 @toggle-pip="player.togglePip"
                 @toggle-web-fullscreen="player.toggleWebFullscreen"
                 @toggle-fullscreen="player.toggleFullscreen"
+                :side-btn="!!info && (!narrow || isFs)"
+                :side-open="sideOpen"
+                @toggle-side="toggleSide"
                 @interact="player.bumpControls"
               />
+              <div id="side-drawer" class="side-drawer" :class="{ open: sideMount === 'drawer' }" @click.stop @dblclick.stop @pointermove.stop />
               <div v-if="state === 'loading'" class="overlay loading" aria-live="polite" @click.stop @dblclick.stop>
                 <svg class="spinner" viewBox="0 0 50 50" aria-hidden="true">
                   <circle class="track" cx="25" cy="25" r="20" />
@@ -434,7 +455,8 @@ onBeforeUnmount(() => {
             v-if="info"
             v-model:tab="sideTab"
             v-model:prefer-fast="prefs.preferFast"
-            :narrow="narrow"
+            :mount="sideMount"
+            :hidden="sideHidden"
             :info="info"
             :detail="detail"
             :episode-line="episodeLine"
@@ -448,9 +470,8 @@ onBeforeUnmount(() => {
             :fastest="fastest"
             :preferred="preferred"
             :sync-speeds-on="syncSpeedsOn"
-            :follow-busy="followBusy"
+            @close="toggleSide"
             @pick="player.pick"
-            @toggle-follow="toggleFollow"
             @speed-test="speedTest"
             @cancel-speed="cancelSpeed"
             @toggle-speed-sync="toggleSpeedSync"
@@ -481,9 +502,9 @@ onBeforeUnmount(() => {
               </span>
               <span v-if="proxied && adInfo && adInfo.removed > 0" class="ad-badge" title="由服务端在 m3u8 里识别并移除的插播分片">
                 <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><path d="M9 12l2 2 4-4" /></svg>
-                这一集去掉了 {{ adInfo.removed }} 段广告，共 {{ Math.round(adInfo.seconds) }} 秒
+                已去广告 {{ adInfo.removed }} 段 · {{ Math.round(adInfo.seconds) }} 秒
               </span>
-              <span v-else-if="proxied && adInfo?.skipped" class="ad-badge dim" title="疑似广告占比过高，为避免误删正片，这一集没有过滤">广告过多，这一集没有过滤</span>
+              <span v-else-if="proxied && adInfo?.skipped" class="ad-badge dim" title="疑似广告占比过高，为避免误删正片，这一集没有过滤">本集未去广告</span>
             </div>
           </div>
           <div class="nav-eps">
@@ -512,32 +533,21 @@ onBeforeUnmount(() => {
         <!-- 窄屏时选集/线路栏挪到这里：手机上先看标题和上下集，再选集 -->
         <div id="side-narrow" class="side-narrow" />
 
-        <SkipTimelinePanel
+        <PlaySettingsPanel
           v-model:skip-enabled="prefs.skip"
-          v-model:scrub-sec="scrubSec"
+          v-model:auto-next="prefs.autoNext"
+          :ad-filter="prefs.adFilter"
+          :next-countdown-sec="NEXT_COUNTDOWN_SEC"
           :skip="skip"
           :skip-busy="skipBusy"
           :ready="state === 'ready'"
           :pos="pos"
           :dur="dur"
-          :display-pos="displayPos"
-          :seeking-to="seekingTo"
-          :seek-pending="seekPending"
+          @toggle-ad-filter="player.toggleAdFilter"
           @seek="player.seekTo"
           @save-prefs="savePrefs"
           @toast="showToast"
         />
-
-        <section class="card panel opts" aria-label="播放设置">
-          <label class="opt">
-            <span class="opt-text"><span>去广告</span><span class="faint small">在服务端去掉 m3u8 里插播的广告分片</span></span>
-            <input type="checkbox" role="switch" class="switch" :checked="prefs.adFilter" @change="player.toggleAdFilter" />
-          </label>
-          <label class="opt">
-            <span class="opt-text"><span>自动播放下一集</span><span class="faint small">放完后倒数 {{ NEXT_COUNTDOWN_SEC }} 秒接着放</span></span>
-            <input v-model="prefs.autoNext" type="checkbox" role="switch" class="switch" />
-          </label>
-        </section>
 
         <section v-if="detail && (detail.video.description || detail.video.director || detail.video.actors)" class="about" aria-labelledby="h-about">
           <h2 id="h-about">简介</h2>
@@ -581,6 +591,7 @@ onBeforeUnmount(() => {
 /* 剧场区：播放器 + 选集 / 线路 */
 .theater { background: #070606; border-bottom: 1px solid var(--line-soft); padding: 22px 0 26px; }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 348px; gap: 18px; align-items: stretch; }
+.layout.side-collapsed { grid-template-columns: minmax(0, 1fr); }
 .stage { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .player {
   position: relative;
@@ -637,6 +648,8 @@ onBeforeUnmount(() => {
   border: 1.8px solid rgb(242 166 59 / 0.25); border-top-color: var(--accent);
   animation: spin 0.75s linear infinite;
 }
+.side-drawer { display: none; }
+.side-drawer.open { display: block; position: absolute; z-index: 7; top: 60px; right: 16px; bottom: 76px; width: min(348px, calc(100% - 32px)); }
 .toast { position: absolute; top: 16px; left: 20px; z-index: 6; margin: 0; padding: 7px 14px; border-radius: 999px; background: rgb(14 13 12 / 0.86); border: 1px solid var(--line); color: var(--text); font-size: 13px; pointer-events: none; }
 .player.web-fs .toast,
 .player:fullscreen .toast { top: 54px; }
@@ -668,22 +681,7 @@ onBeforeUnmount(() => {
 .below-main { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 .below-main > .head + .actions { margin-top: -6px; }
 .side-narrow { display: contents; }
-.panel { padding: 18px 20px; display: flex; flex-direction: column; gap: 16px; border-radius: var(--r-lg); }
 .about h2, .similar h2 { margin: 0; font-size: 17px; font-weight: 600; }
-.opts { gap: 0; padding: 4px 20px; }
-.opt { min-height: 60px; display: flex; align-items: center; gap: 16px; cursor: pointer; }
-.opt + .opt { border-top: 1px solid #221f1c; }
-.opt-text { flex: 1; display: flex; flex-direction: column; }
-.switch {
-  appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; border-radius: 999px;
-  background: #3a332c; cursor: pointer; transition: background 0.15s;
-}
-.switch::after {
-  content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); transition: left 0.15s;
-}
-.switch:checked { background: var(--accent); }
-.switch:checked::after { left: 21px; }
-.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .about { display: flex; flex-direction: column; gap: 8px; }
 .desc { margin: 0; color: #d9d2c8; max-width: 760px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .desc.open { display: block; }

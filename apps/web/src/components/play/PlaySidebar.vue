@@ -8,7 +8,10 @@ import EpisodeGrid from '../EpisodeGrid.vue';
 
 const props = defineProps<{
   tab: 'eps' | 'lines';
-  narrow: boolean;
+  /** inline：播放器右侧；narrow：窄屏挪到标题下；drawer：全屏时浮在播放器右侧 */
+  mount: 'inline' | 'narrow' | 'drawer';
+  /** 收起（宽屏）或全屏下没打开时隐藏，但保留选集滚动位置等状态 */
+  hidden: boolean;
   info: PlayInfo;
   detail: VideoDetail | null;
   episodeLine: VideoDetail['lines'][number] | null;
@@ -23,14 +26,13 @@ const props = defineProps<{
   preferred: number | null;
   preferFast: boolean;
   syncSpeedsOn: boolean;
-  followBusy: boolean;
 }>();
 
 const emit = defineEmits<{
   'update:tab': [val: 'eps' | 'lines'];
+  close: [];
   'update:preferFast': [val: boolean];
   pick: [index: number];
-  toggleFollow: [];
   speedTest: [];
   cancelSpeed: [];
   toggleSpeedSync: [on: boolean];
@@ -82,8 +84,8 @@ function onSyncChange(e: Event) {
 </script>
 
 <template>
-  <Teleport defer to="#side-narrow" :disabled="!narrow">
-    <aside class="side" aria-label="选集与线路">
+  <Teleport defer :to="mount === 'drawer' ? '#side-drawer' : '#side-narrow'" :disabled="mount === 'inline'">
+    <aside v-show="!hidden" class="side" :class="`m-${mount}`" aria-label="选集与线路">
       <div class="side-in">
         <div class="tabs" role="group" aria-label="切换">
           <button type="button" :aria-pressed="tab === 'eps'" @click="emit('update:tab', 'eps')">
@@ -91,6 +93,9 @@ function onSyncChange(e: Event) {
           </button>
           <button type="button" :aria-pressed="tab === 'lines'" @click="emit('update:tab', 'lines')">
             线路<span class="mono">{{ info.candidates.length }}</span>
+          </button>
+          <button v-if="mount !== 'narrow'" type="button" class="close" title="收起 (E)" aria-label="收起选集与线路" @click="emit('close')">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>
           </button>
         </div>
 
@@ -110,29 +115,10 @@ function onSyncChange(e: Event) {
               <span class="side-sub">{{ epCountText }}</span>
             </template>
           </EpisodeGrid>
-          <div v-if="curEpIdx > 0 || posPct > 0" class="legend" aria-hidden="true">
-            <span><i class="lg watched" />看过</span>
-            <span><i class="lg now" />正在看</span>
-          </div>
-          <div v-if="detail" class="side-foot">
-            <span class="foot-text">
-              <template v-if="nextAir">
-                <span class="faint-2">{{ nextAir.head }}</span>
-                <strong>{{ nextAir.date }}</strong>
-              </template>
-              <span v-else class="faint-2">{{ detail.video.isFinished ? '已完结' : '下一集更新时间未知' }}</span>
-            </span>
-            <button
-              type="button"
-              class="btn pill small follow-btn"
-              :class="{ on: !!detail.follow }"
-              :aria-pressed="!!detail.follow"
-              :disabled="followBusy"
-              @click="emit('toggleFollow')"
-            >
-              {{ detail.follow ? '在追 · 新集会提醒' : '追剧' }}
-            </button>
-          </div>
+          <p v-if="nextAir" class="side-foot">
+            <span class="faint-2">{{ nextAir.head }}</span>
+            <strong>{{ nextAir.date }}</strong>
+          </p>
         </div>
 
         <div v-show="tab === 'lines'" class="pane lines-pane">
@@ -192,7 +178,9 @@ function onSyncChange(e: Event) {
 <style scoped>
 .side { position: relative; min-height: 360px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--rim); }
 .side-in { position: absolute; inset: 0; display: flex; flex-direction: column; }
-.tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 6px; border-bottom: 1px solid var(--line-soft); }
+.tabs { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--line-soft); }
+.tabs button { flex: 1 1 0; min-width: 0; }
+.tabs .close { flex: 0 0 38px; color: var(--text-3); }
 .tabs button {
   min-height: 38px; border-radius: var(--r-sm); border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 14.5px; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -205,18 +193,9 @@ function onSyncChange(e: Event) {
 /* 选集网格按内容高，集多时在栏里滚动；图例紧跟网格，底部的更新提示贴底 */
 .side-eps { flex: 0 1 auto; min-height: 0; }
 .side-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-2); }
-.legend { flex: none; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--text-3); }
-.legend span { display: inline-flex; align-items: center; gap: 6px; }
-.lg { width: 14px; height: 3px; border-radius: 99px; background: rgb(244 239 230 / 0.28); }
-.lg.now { background: var(--accent); }
-.side-foot { flex: none; margin-top: auto; display: flex; align-items: center; gap: 12px; padding: 12px 13px; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--line-soft); }
-.foot-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
-.foot-text strong { font-weight: 600; }
+.side-foot { flex: none; margin: auto 0 0; display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2); font-size: 13px; }
+.side-foot strong { font-weight: 600; }
 .faint-2 { color: var(--text-2); }
-.btn.pill { border-radius: 999px; min-height: 44px; padding: 0 18px; }
-.btn.pill.small { min-height: 34px; padding: 0 14px; font-size: 13px; }
-.follow-btn { min-height: 36px; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
-.follow-btn.on { background: var(--surface-3); color: var(--text); border: 1px solid var(--line); }
 
 .lines-pane { overflow-y: auto; }
 .lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -254,9 +233,13 @@ function onSyncChange(e: Event) {
 .link-btn:hover { color: var(--text); }
 .lines-foot .link-btn { align-self: flex-start; }
 
+/* 全屏时浮在播放器右侧 */
+.side.m-drawer { height: 100%; min-height: 0; background: rgb(20 18 16 / 0.9); backdrop-filter: blur(14px); box-shadow: var(--shadow-lg), var(--rim); }
+
 @media (max-width: 960px) {
   .side { min-height: 0; }
   .side-in { position: static; }
+  .m-drawer .side-in { position: absolute; }
   .pane { padding-bottom: 14px; }
 }
 </style>
