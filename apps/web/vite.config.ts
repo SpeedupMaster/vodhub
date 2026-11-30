@@ -31,7 +31,9 @@ export default defineConfig({
   plugins: [vue(), swVersionPlugin()],
   server: {
     port: 5173,
-    proxy: { '/api': 'http://127.0.0.1:8787' },
+    // 字符串简写会默认 changeOrigin: true，把 Host 改成 127.0.0.1:8787，
+    // 和浏览器的 Origin（localhost:5173）对不上，后端 CSRF 守卫会拒掉所有写请求
+    proxy: { '/api': { target: 'http://127.0.0.1:8787', changeOrigin: false } },
   },
   build: {
     target: 'es2022',

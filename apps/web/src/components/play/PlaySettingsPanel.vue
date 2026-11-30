@@ -193,7 +193,7 @@ function onSwitch(e: Event, ev: 'update:skipEnabled' | 'update:autoNext') {
 .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .skip-rows {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 8px 24px; padding-top: 12px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 8px 24px; padding-top: 12px;
   transition: opacity var(--t-fast) var(--ease);
 }
 .skip-rows.off { opacity: 0.55; }
@@ -226,7 +226,7 @@ function onSwitch(e: Event, ev: 'update:skipEnabled' | 'update:autoNext') {
 .mark { min-height: 32px; font-size: 12.5px; }
 .mark .mono { color: var(--text-3); }
 
-.sr-ops { display: inline-flex; gap: 2px; }
+.sr-ops { margin-left: auto; display: inline-flex; gap: 2px; }
 .icon-op {
   width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-3); cursor: pointer;
   transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
