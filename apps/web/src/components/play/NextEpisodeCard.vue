@@ -6,6 +6,8 @@ const props = defineProps<{
   countdown: number;
   totalSec: number;
   fromOutro: boolean;
+  /** 全屏右侧选集抽屉展开时自动左移避让，零重叠 */
+  drawerOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -18,7 +20,7 @@ const progressPct = computed(() => ((props.totalSec - props.countdown) / props.t
 </script>
 
 <template>
-  <div class="next-card" role="status" @click.stop @dblclick.stop>
+  <div class="next-card" :class="{ 'avoid-drawer': drawerOpen }" role="status" @click.stop @dblclick.stop>
     <div class="next-row">
       <span class="next-thumb mono" aria-hidden="true">{{ thumbText }}</span>
       <span class="next-text">
@@ -51,6 +53,10 @@ const progressPct = computed(() => ((props.totalSec - props.countdown) / props.t
   display: flex;
   flex-direction: column;
   gap: 12px;
+  transition: right var(--t-mid) var(--ease);
+}
+.next-card.avoid-drawer {
+  right: 376px;
 }
 .next-row { display: flex; align-items: center; gap: 12px; }
 .next-thumb {

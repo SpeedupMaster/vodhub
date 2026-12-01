@@ -30,6 +30,16 @@ export function versionTags(titles: string[], base?: string): (string | null)[] 
     pre = 0;
     while (pre < shortest && chars.every((c) => c[pre] === chars[0]![pre])) pre++;
   }
+  if (pre === 0 && b) {
+    // 合并了不同译名/别名（无共同开头）时，不能把完整片名当版本标签；
+    // 只从以主片名开头的条目里提取尾部版本后缀（如“复仇公主斯嘉丽 粤语”→“粤语”）
+    const baseLen = [...b].length;
+    return norm.map((t) => {
+      if (!t.startsWith(b)) return null;
+      const mid = [...t].slice(baseLen).join('').replace(EDGE_PUNCT, '');
+      return mid && [...mid].length <= MAX_TAG ? mid : null;
+    });
+  }
   return norm.map((t) => {
     const mid = [...t].slice(pre).join('').replace(EDGE_PUNCT, '');
     return mid && [...mid].length <= MAX_TAG ? mid : null;

@@ -16,10 +16,16 @@ const props = defineProps<{
   to: (ep: EpisodeRef) => RouteLocationRaw;
   /** side：播放页右侧的窄栏 */
   variant?: 'page' | 'side';
+  /** 排布视图：grid（默认宫格）、list（长标题列表）、strip（移动端单行横向滚动） */
+  layout?: 'grid' | 'list' | 'strip';
   /** 前多少集算看过（按列表顺序），底部画满一条灰线 */
   watched?: number;
   /** 正在播放这一集的进度（0–1），底部画一条进度线 */
   progress?: number;
+}>();
+
+const emit = defineEmits<{
+  select: [ep: EpisodeRef];
 }>();
 
 const GROUP = 50;
@@ -62,15 +68,22 @@ const shown = computed(() => groups.value[groupIdx.value] ?? []);
 const showOrder = computed(() => props.episodes.length > (props.variant === 'side' ? 1 : 12));
 const orderAria = computed(() => (desc.value ? '当前倒序，切换为正序' : '当前正序，切换为倒序'));
 
-/** 侧栏里选集会滚动：把当前集滚到可见处（只滚网格自己，不动整页） */
+/** 选集滚动：把当前集滚到可见处（只滚网格自己，不动整页） */
 const gridEl = ref<HTMLElement | null>(null);
 watch(
-  [shown, () => props.current],
+  [shown, () => props.current, () => props.layout],
   async () => {
     await nextTick();
     const grid = gridEl.value;
     const on = grid?.querySelector<HTMLElement>('.ep.on');
-    if (!grid || !on || grid.scrollHeight <= grid.clientHeight) return;
+    if (!grid || !on) return;
+    if (props.layout === 'strip') {
+      if (grid.scrollWidth <= grid.clientWidth) return;
+      const left = on.offsetLeft - grid.offsetLeft;
+      grid.scrollLeft = Math.max(0, left - (grid.clientWidth - on.offsetWidth) / 2);
+      return;
+    }
+    if (grid.scrollHeight <= grid.clientHeight) return;
     const top = on.offsetTop - grid.offsetTop;
     if (top < grid.scrollTop || top + on.offsetHeight > grid.scrollTop + grid.clientHeight) {
       grid.scrollTop = top - (grid.clientHeight - on.offsetHeight) / 2;
@@ -98,9 +111,9 @@ function epAria(x: { ep: EpisodeRef; n: number }) {
 </script>
 
 <template>
-  <div class="epg" :class="[`v-${variant ?? 'page'}`, { compact }]">
+  <div class="epg" :class="[`v-${variant ?? 'page'}`, `l-${layout ?? 'grid'}`, { compact: compact && (layout ?? 'grid') !== 'list' }]">
     <!-- 有标题插槽时（播放页侧栏）：标题和排序在一行，分组单独占满一行 -->
-    <div v-if="$slots.head" class="epg-head">
+    <div v-if="$slots.head && layout !== 'strip'" class="epg-head">
       <div class="epg-title"><slot name="head" /></div>
       <button v-if="showOrder" type="button" class="order" :aria-label="orderAria" @click="toggleOrder">
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -109,7 +122,7 @@ function epAria(x: { ep: EpisodeRef; n: number }) {
         {{ desc ? '倒序' : '正序' }}
       </button>
     </div>
-    <div v-if="groups.length > 1 || (!$slots.head && showOrder)" class="epg-bar">
+    <div v-if="layout !== 'strip' && (groups.length > 1 || (!$slots.head && showOrder))" class="epg-bar">
       <div v-if="groups.length > 1" class="ranges" role="tablist" aria-label="集数范围">
         <button
           v-for="(g, i) in groups"
@@ -133,7 +146,7 @@ function epAria(x: { ep: EpisodeRef; n: number }) {
     </div>
     <div ref="gridEl" class="epg-grid">
       <RouterLink
-        v-for="x in shown"
+        v-for="x in layout === 'strip' ? ordered : shown"
         :key="x.ep.key"
         class="ep"
         :class="{ on: x.ep.key === current, seen: !current && x.ep.key === seen, watched: watched != null && x.n <= watched && x.ep.key !== current }"
@@ -141,8 +154,14 @@ function epAria(x: { ep: EpisodeRef; n: number }) {
         :title="x.ep.label"
         :aria-label="epAria(x)"
         :to="to(x.ep)"
+        @click="emit('select', x.ep)"
       >
-        {{ label(x) }}
+        <template v-if="layout === 'list'">
+          <span class="ep-num mono">{{ String(x.n).padStart(padTo, '0') }}</span>
+          <span class="ep-name">{{ x.ep.label }}</span>
+          <span v-if="x.ep.key === current" class="ep-now">正在播</span>
+        </template>
+        <template v-else>{{ label(x) }}</template>
         <i v-if="x.ep.key === current && progress" class="ep-bar" aria-hidden="true" :style="{ width: `${Math.min(100, progress * 100)}%` }" />
       </RouterLink>
     </div>
@@ -199,10 +218,61 @@ function epAria(x: { ep: EpisodeRef; n: number }) {
 .v-side .ep { min-height: 42px; padding: 0 2px; border-radius: var(--r-sm); background: var(--surface-2); border-color: var(--line-soft); font-family: var(--mono); font-size: 13.5px; }
 .v-side .ep.on { font-weight: 700; background: var(--accent); border-color: var(--accent); }
 .v-side .ep:hover:not(.on) { border-color: var(--accent-border); background: var(--surface-3); }
+
+/* 列表模式（综艺/长标题剧集） */
+.l-list .epg-grid,
+.v-side.l-list .epg-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.l-list .ep {
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 11px;
+  text-align: left;
+  font-family: var(--sans);
+  font-size: 13px;
+}
+.l-list .ep.on {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--text);
+  box-shadow: none;
+}
+.l-list .ep.on .ep-num { color: var(--accent); font-weight: 700; }
+.l-list .ep.on .ep-bar { background: var(--accent); }
+.ep-num { flex: none; font-size: 12px; color: var(--text-3); min-width: 24px; }
+.ep-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ep-now { flex: none; font-size: 11px; color: var(--accent); font-weight: 600; }
+
+/* 移动端单行横向滚动选集带 */
+.l-strip .epg-grid {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0 4px;
+}
+.l-strip .epg-grid::-webkit-scrollbar { display: none; }
+.l-strip .ep {
+  flex: none;
+  min-width: 56px;
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border-color: var(--line-soft);
+  font-family: var(--mono);
+  font-size: 13.5px;
+}
+
 @media (max-width: 960px) {
   .v-side .ranges { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
-  .v-side .epg-grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); overflow: visible; }
-  .v-side.compact .epg-grid { grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); }
+  .v-side:not(.l-list):not(.l-strip) .epg-grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); overflow: visible; }
+  .v-side.compact:not(.l-list):not(.l-strip) .epg-grid { grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); }
   .v-side .ep { min-height: 40px; }
 }
 </style>

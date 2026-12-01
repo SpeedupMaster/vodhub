@@ -203,13 +203,17 @@ export class CatalogService {
     return { years: years.map((y) => y.year!).filter(Boolean), areas: topAreas(areas, 12) };
   }
 
-  /** 搜索：片名（规范化）、全拼、首字母前缀、别名、演员 */
+  /** 搜索：片名（规范化）、全拼、首字母前缀、别名、导演、演员 */
   async search(raw: string, page: number, pageSize: number, hidden: string[] = []): Promise<Paged<VideoCard>> {
     const q = raw.trim();
     if (!q) return { items: [], total: 0, page, pageSize };
     const norm = normalizeTitle(q);
     const latin = q.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const conds: SQL[] = [ilike(videos.actors, `%${escapeLike(q)}%`), sql`array_to_string(${videos.aliases}, ' ') ilike ${`%${escapeLike(q)}%`}`];
+    const conds: SQL[] = [
+      ilike(videos.director, `%${escapeLike(q)}%`),
+      ilike(videos.actors, `%${escapeLike(q)}%`),
+      sql`array_to_string(${videos.aliases}, ' ') ilike ${`%${escapeLike(q)}%`}`,
+    ];
     if (norm) conds.push(ilike(videos.titleNorm, `%${escapeLike(norm)}%`));
     if (latin.length >= 2) {
       conds.push(ilike(videos.titleInitials, `${escapeLike(latin)}%`));

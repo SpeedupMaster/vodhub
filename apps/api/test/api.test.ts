@@ -158,10 +158,11 @@ describe('前台接口', () => {
     expect(filters.years).toEqual([2026, 2025, 2024]);
   });
 
-  it('拼音首字母与全拼搜索', async () => {
+  it('拼音首字母、全拼、演员与导演搜索', async () => {
     expect((await json('GET', '/api/search?q=wglx')).body.items[0].title).toBe('雾港来信');
     expect((await json('GET', '/api/search?q=changye')).body.items[0].title).toBe('长夜灯塔');
     expect((await json('GET', '/api/search?q=演员甲')).body.total).toBe(12);
+    expect((await json('GET', `/api/search?q=${encodeURIComponent('[导演]')}`)).body.total).toBeGreaterThan(0);
   });
 
   it('播放候选按源权重排序，并能定位上下集', async () => {

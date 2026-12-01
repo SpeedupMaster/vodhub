@@ -1,0 +1,279 @@
+<doc>
+  <h1 id="c23JqFWT">VodHub 播放页重设计规格书</h1>
+  <p id="M1UfHUQw">本文档固化 VodHub 播放页（<code>PlayView</code> 及相关播放组件）的全面重构方案，覆盖桌面端（单集电影、多集剧集、全屏态）与移动端（竖屏响应式与底部抽屉），供工程实现直接落地，无需再向需求方反复确认交互与排版细节。</p>
+  <alert id="hfs1ND2n" type="important">
+    <p><b>核心改动红线</b>：根据用户最终批示，彻底移除播放页元信息栏与全屏顶栏中的<b>「已净化 X 段广告 · 省下 XX 秒」</b>状态徽章；m3u8 去广告改为后台静默生效，仅在播放器 <b>⚙️ 播放设置</b>内保留开关，并在全线路播放失败时保留既有的「关掉去广告再试」兜底按钮。</p>
+  </alert>
+  <h2 id="zSK-pbLo">1. 重构意图与现状痛点</h2>
+  <p id="C3LGYyiN">现有 <code>apps/web/src/views/PlayView.vue</code> 底层能力（HLS 自动容灾、多源测速与跨设备同步、服务端 m3u8 去广告、片头片尾时间段标记、追剧/收藏）已经非常完整，但页面信息架构存在三个结构性问题：</p>
+  <ul id="cY8NWJuk">
+    <li><b>左下角大面积黑底留白</b>：正文区照搬了 YouTube「左简介 + 右侧竖排相似推荐」的双栏结构，但 VodHub 没有评论区，左侧简介结束后留出半屏死黑空洞，且 54×81px 迷你缩略图丢失了全站影院质感。</li>
+    <li><b>低频工程设置占据黄金视觉区</b>：<code>PlaySettingsPanel.vue</code> 把三个开关与两行 <code>±5s</code> 打点输入框永久展开在标题与简介之间，且在单集电影页依然展示「跳过片头片尾」「自动下一集」「本剧所有集通用」，信息噪音重。</li>
+    <li><b>线路切换入口在单集电影中被隐藏</b>：单集电影默认收起右侧栏后，控制栏仅剩「选集」按钮；用户需要切源时难以想到要点「选集」再切「线路」Tab，且普通模式与全屏模式的换源体验割裂。</li>
+  </ul>
+  <h2 id="-I0TybpG">2. 目标、非目标与约束</h2>
+  <table id="0nyQY-Zf">
+    <tr>
+      <th>
+        <p>维度</p>
+      </th>
+      <th>
+        <p>明确范围</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>目标（Goals）</b></p>
+      </td>
+      <td>
+        <p>
+        1）按内容形态（单集电影 vs 多集剧集）自适应剧场与操作项；<br />
+        2）将线路切换与播放设置收口到播放器控栏浮层（移动端转为视频下方半屏抽屉），普通与全屏体验统一；<br />
+        3）播放器下方改为全宽单栏流 + 6 列（移动端 3 列）竖版海报墙推荐，与首页/分类页设计语言统一；<br />
+        4）保留并强化既有全部播放能力（测速、片头片尾打点与进度条色段、去广告、快捷键、追剧提醒）。
+      </p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>非目标（Non-Goals）</b></p>
+      </td>
+      <td>
+        <p>不修改后端 API 契约与数据库表结构（仅允许在 <code>apps/api/src/services/catalog.ts</code> 复用已有 <code>videos_director_trgm_idx</code> 索引补齐导演字段搜索）；不新增评论/弹幕系统；不改动首页、详情页、管理后台等其他路由页面。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>反目标（Anti-Goals）</b></p>
+      </td>
+      <td>
+        <p>不在页面正文常驻设置卡片；不在页面展示「已净化 X 段广告 · 省下 XX 秒」徽章；不在单集电影中展示「选集」「追剧（新集提醒）」「跳过片头片尾」「自动下一集」。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>技术约束</b></p>
+      </td>
+      <td>
+        <p>Vue 3 + TypeScript + 现有 <code>styles.css</code> CSS Variables；保持 <code>localStorage</code> 键 <code>vh.player</code> 向后兼容；所有触控热区在移动端 ≥ 40–44px；尊重 <code>prefers-reduced-motion</code>。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="OchhGCfV">3. 视觉方向与设计系统（Interface Craft）</h2>
+  <ul id="N34TD3XK">
+    <li><b>Product（产品任务）</b>：私有聚合影院 VodHub 的沉浸看片与高效切集/换源界面。</li>
+    <li><b>Character（气质）</b>：克制、影院级、高信噪比——播放页是放映厅而非工程后台。</li>
+    <li><b>World（视觉语境）</b>：暖黑放映室（<code>--bg: #0c0b0a</code>、<code>--theater-bg: #070606</code>、<code>--surface: #161412</code>、<code>--surface-2: #201d1a</code>）、暖象牙文字层级（<code>#f4efe6 / #b9b0a4 / #8c8378</code>）、电影放映机琥珀主色（<code>--accent: #f2a63b</code>）、细发丝边线（<code>rgb(244 239 230 / 0.105)</code>），标题沿用 <code>Noto Serif SC</code>、数字与时间沿用 <code>JetBrains Mono</code> 等宽表列数字。</li>
+    <li><b>Moments（视觉焦点）</b>：1）16:9 剧场画面及播放器内部毛玻璃浮层；2）下方全宽 6 列竖版海报墙（复用 <code>PosterCard.vue</code>）。</li>
+    <li><b>Signature（标志性细节）</b>：进度条内嵌琥珀色片头区间与蓝紫色片尾区间色段，以及播到片头时在画面内情境式浮出的「跳过片头」胶囊按钮。</li>
+  </ul>
+  <h2 id="OSi0m0n5">4. 已定稿方案与关键交互规格</h2>
+  <p id="bYsBbsVZ">全部视觉与交互决策均已在伴随画板 <ref artboard="play-page-redesign" to="ct2YoMWRPD5i9ZXlpT5LR">VodHub 播放页重设计方案</ref> 中经两轮评审确认：</p>
+  <h3 id="VxUwJyXN">4.1 整体骨架与单集电影模式</h3>
+  <p id="2GHZhKMv">采用 <ref artboard="play-page-redesign" to="ct2YoMWRPD5i9ZXlpT5LR" board="layout-cinema">A · 影院全宽流</ref>（<code>layout-cinema</code>）：</p>
+  <ul id="VSK3R8T1">
+    <li>
+      <b>内容形态判定（拆分两个正交状态）</b>：
+      <ul>
+        <li><code>isSingleMovie</code>（已完结单集电影）：<code>episodeLine.episodes.length &lt;= 1 &amp;&amp; (detail.video.isFinished || detail.category?.slug === &apos;movie&apos;)</code>，隐藏「追剧（新集提醒）」「选集」「跳过片头片尾」「自动下一集」。</li>
+        <li><code>hasMultipleEpisodes</code>（多集剧集）：<code>episodeLine.episodes.length &gt; 1</code>，渲染右侧选集栏、移动端横向选集带与上下集按钮。</li>
+        <li>对于<b>刚开播仅 1 集的连载剧</b>（<code>episodes.length === 1 &amp;&amp; !detail.video.isFinished</code>）：不渲染空的选集栏，但<b>保留「追剧（新集提醒）」按钮、元信息行中的 <code>nextAir</code> 更新预告，以及 ⚙️ 中的片头片尾/自动连播设置</b>。</li>
+      </ul>
+    </li>
+    <li><b>电影剧场比例</b>：电影模式不渲染右侧选集栏，也不在控栏显示「选集」按钮；播放器居中并限制 <code>max-width: 980px</code>（对应 16:9 高度约 551px），保证桌面 1440×900 视口下首屏能自然露出一行标题与操作区，不把全部信息挤出首屏。</li>
+    <li>
+      <b>下方全宽单栏流</b>：彻底移除原 <code>.below</code> 左右双栏与窄推荐侧栏，改为统一 <code>.container</code> 全宽纵向流：
+      <ol>
+        <li><b>标题与操作同行</b>：左侧「片名 + 当前集标（电影显示清晰度/正片胶囊）」；右侧水平对齐操作组——剧集显示「追剧 / 收藏 / 分享 / 上一集 / 下一集」，单集电影隐藏「追剧」与上下集，仅保留「收藏 / 分享 / 影片详情」。</li>
+        <li><b>紧凑元信息行</b>：星标评分（<code>★ 8.4</code>）+ 年份/地区/类型/状态 + 轻量「线路：xxx · 换源」快捷胶囊（点击直接打开播放器控栏的线路浮层）。<b>不显示广告净化统计徽章</b>。</li>
+        <li><b>折叠简介与可点演职员</b>：剧情简介默认 2 行截断，超长时右侧内联「展开 ▾ / 收起 ▴」；导演与主演拆分为可点击 Chip 标签，点击跳转 <code>/search?q=&lt;人名&gt;</code> 检索同导演/演员作品。</li>
+        <li><b>全宽相关影片海报墙</b>：复用 <code>PosterCard.vue</code>，桌面端 6 列、平板 4 列、移动端 3 列（最多展示 12 部，保证末行满列），视觉与首页完全一致。</li>
+      </ol>
+    </li>
+  </ul>
+  <h3 id="arHpqm3Y">4.2 多集剧集模式：专注选集栏与控栏线路浮层</h3>
+  <p id="gU8hMTyI">采用 <ref artboard="play-page-redesign" to="ct2YoMWRPD5i9ZXlpT5LR" board="series-split">A · 右栏专注选集 + 控栏线路浮层</ref>（<code>series-split</code>）：</p>
+  <ul id="cFj0vR1v">
+    <li><b>右栏 100% 专注选集</b>：桌面宽屏（<code>&gt; 960px</code>）剧集模式默认展开右侧 340px 等高面板，取消「选集 / 线路」双 Tab 切换；顶栏仅展示「选集 + 更新至 N 集 / 共 N 集 + 正序/倒序 + 视图切换（宫格/长标题列表）+ 收起按钮（快捷键 <code>E</code>）」。集数超过 60 集时自动启用 50 集分段 Tab；底部贴底保留 <code>nextAir</code> 更新预告条。</li>
+    <li><b>控栏一级线路入口与全状态可用（Popover 提升至舞台层）</b>：在 <code>PlayerControls.vue</code> 右侧「倍速」左侧新增独立胶囊按钮（展示健康绿/黄/红圆点 + 当前线路简称 + 实时/上次测速值如 <code>5.4M/s</code>）。<b>关键架构约束</b>：<code>LinePopover</code> 与 <code>SettingsPopover</code> 挂载在 <code>.player</code> 舞台容器内（<code>z-index: 12</code>，高于 <code>loading / failed</code> 遮罩），而不是仅随 <code>PlayerControls</code>（<code>ready</code> 态）挂载；因此加载超时等待中（「切换其他线路」按钮）、全线路失败态（「看线路详情」按钮）以及元信息行「换源」胶囊，均能随时拉起线路面板完成切源。桌面端 Popover 宽 324px、右缘贴齐播放器右边（不遮挡居中字幕），内置全部候选线路（健康度、名称、状态备注、<code>最快/本机较快/不稳定</code>标签、右对齐等宽速度列）、一键「给全部线路测速」按钮，以及默认折叠的 <code>&lt;details&gt;</code>「测速偏好与跨设备同步」（收纳 <code>preferFast</code>、<code>syncSpeedsOn</code> 与「清除测速记录」）。普通模式、网页全屏、原生全屏共用同一套 Popover。</li>
+  </ul>
+  <h3 id="vFmlr85R">4.3 跳过片头片尾、去广告与播放器设置浮层</h3>
+  <p id="60F9nQcc">采用 <ref artboard="play-page-redesign" to="ct2YoMWRPD5i9ZXlpT5LR" board="ctrl-gear">A · 控栏 ⚙️ 浮层 + 画面内跳过胶囊</ref>（<code>ctrl-gear</code>，已按最新意见移除广告徽章）：</p>
+  <ul id="MrUgt-Tf">
+    <li><b>删除正文设置大卡片</b>：不再在正文渲染 <code>PlaySettingsPanel.vue</code> 卡片。</li>
+    <li>
+      <b>播放器控栏 ⚙️ 设置浮层</b>：点击控栏齿轮图标向上弹出宽 348px 毛玻璃设置菜单：
+      <ul>
+        <li><b>开关区</b>：多集剧集显示「跳过片头片尾」「m3u8 智能去广告」「自动播放下一集」；单集电影自动隐藏「跳过片头片尾」与「自动播放下一集」，仅保留「m3u8 智能去广告」与「优先使用最快线路」。</li>
+        <li><b>片头 / 片尾微调区（仅多集剧集）</b>：紧凑两行微调器，保留现有全部能力——<code>−5s</code> / 时间输入 / <code>+5s</code> / <code>设为当前 MM:SS</code>（片尾为<code>从当前起</code>）/ 跳转预览眼标 / 清除按钮；保存后即时同步进度条上的琥珀色（片头）与蓝紫色（片尾）色段。</li>
+      </ul>
+    </li>
+    <li><b>画面内情境式「跳过片头」胶囊</b>：当剧集已设置 <code>introSec</code> 且当前播放进度位于 <code>[1s, introSec - 2s]</code> 时，若用户未开启自动跳过（或点击了「回到片头」），在播放器画面右下角进度条上方浮出半透明胶囊「跳过片头 → MM:SS」附快捷键提示 <code>I</code>（避开既有的 <code>K</code> 播放/暂停快捷键），离开区间后自动消失。</li>
+    <li><b>自动跳过防误跳撤回</b>：开启自动跳过片头并触发跳转后，左上角 Toast 提示「已跳过 MM:SS 片头」并附带「回到片头」内联按钮（点击跳回 <code>0:00</code> 且本集不再自动重跳）。</li>
+    <li><b>静默去广告</b>：服务端代理照常执行 m3u8 广告分片移除，不在页面显示统计徽章；保留开关与失败态「关掉去广告再试」兜底。</li>
+  </ul>
+  <h3 id="No6hNWKl">4.4 桌面端全屏与特殊播放态</h3>
+  <p id="FcRi6HEs">采用 <ref artboard="play-page-redesign" to="ct2YoMWRPD5i9ZXlpT5LR" board="r2-fs-drawer">A · 全屏右侧毛玻璃抽屉 + 卡顿切源提示 + 连播卡</ref>（<code>r2-fs-drawer</code>）：</p>
+  <ul id="3eIyD4fz">
+    <li><b>全屏右侧毛玻璃抽屉</b>：全屏或网页全屏点击控栏「选集」（或按 <code>E</code>）从右侧滑出 344px 毛玻璃选集抽屉，支持「宫格 / 标题列表」切换（当某剧集超过半数集名长度 &gt; 4 字，如综艺/纪录片，自动默认列表视图；常规剧集默认 5 列宫格）。</li>
+    <li><b>卡顿智能切源提示</b>：连续缓冲/卡顿超过阈值（由工程实现设定，默认 6 秒）且本地测速/健康度存在明显更快的可用候选线路时，画面左下角进度条上方浮出非阻塞提示「当前线路偶发缓冲 · 检测到 XX 更快」+「一键切换」与关闭按钮，避免打断画面。</li>
+    <li><b>升级版片尾连播卡（<code>NextEpisodeCard</code>）</b>：保留现有倒计时与「立即播放 / 看完片尾」交互；当右侧选集抽屉同时打开时，自动左移避让（<code>right: 376px</code>），确保与抽屉及左下提示零重叠。</li>
+  </ul>
+  <h3 id="e_pq_4Aw">4.5 移动端与平板响应式布局及底部抽屉</h3>
+  <p id="itSeF4xm">采用 <ref artboard="play-page-redesign" to="ct2YoMWRPD5i9ZXlpT5LR" board="r2-mob-strip">A · 横向选集带 + 下方 3 列海报墙</ref>（<code>r2-mob-strip</code>）与 <ref artboard="play-page-redesign" to="ct2YoMWRPD5i9ZXlpT5LR" board="r2-mob-sheet-below">A · 视频下方半屏抽屉</ref>（<code>r2-mob-sheet-below</code>），并明确三档断点与 <code>AppHeader</code> 协作策略：</p>
+  <ul id="zQEwDZ43">
+    <li><b>手机竖屏（<code>≤ 640px</code>）隐藏全局 <code>AppHeader</code> + 顶部吸顶播放器</b>：在 <code>/play/:id</code> 且视口 <code>≤ 640px</code> 时，隐藏三行折叠的全局 <code>AppHeader</code>（避免 150px 顶栏 <code>z-index: 30</code> 与吸顶视频冲突），改由播放器左上角「‹ 返回」按钮承担导航（优先 <code>router.back()</code>，无站内历史时降级跳转 <code>/v/:id</code>）；16:9 播放器通栏吸顶（<code>position: sticky; top: 0; z-index: 25</code>），下方滚动不遮挡视频。</li>
+    <li><b>平板过渡档（<code>641px–960px</code>）</b>：保留全局 <code>AppHeader</code> 但设为非吸顶（正常文档流），播放器不吸顶，下方采用横向选集带 + 4 列海报墙；点击「换源 / 设置 / 全部选集」采用底部模态抽屉或控栏浮层，不强行卡死 <code>top: 播放器底边</code>。</li>
+    <li><b>原生全屏与横屏兜底</b>：调用 <code>playerEl.requestFullscreen()</code> 或网页全屏时，所有选集/线路/设置浮层均挂载在 <code>playerEl</code> 内部（复用 <code>#side-drawer</code> 与舞台层 Popover），绝不依赖 <code>playerEl</code> 外部的 <code>MobileBottomSheet</code>。</li>
+    <li><b>紧凑信息头与操作行</b>：标题 + 「简介 ›」（点击展开完整简介与可点演职员）+ 评分/年份/状态（无广告徽章）；下方 4 等分 40px 高操作按钮「在追 / 收藏 / 换源 / 设置」（单集电影隐藏「在追」变为 3 等分「收藏 / 换源 / 设置」）。</li>
+    <li><b>单行横向选集带（仅多集剧集）</b>：标题行「选集 · 第 X / N 集」+ 右侧「全部 N 集 ›」；下方单行横向滚动选集卡片（自动把当前集滚到居中可见），仅占约 88px 高度，不把下方推荐挤出首屏。单集电影完全隐藏该区块。</li>
+    <li><b>下方 3 列海报墙</b>：复用 <code>PosterCard.vue</code> 3 列布局展示相似影片。</li>
+    <li><b>视频下方半屏抽屉（仅手机竖屏非全屏态）</b>：点击「换源」「设置」或「全部 N 集」时，拉起覆盖<b>仅限于 16:9 播放器下方区域</b>的深色底部抽屉（通过 <code>ResizeObserver</code> 读取吸顶播放器底边高度定位），上方视频保持高亮持续播放，便于边核对画面边点击「设为当前」打片头片尾或切换线路。「播放设置」与「切换线路」通过抽屉内分段切换器互通，所有开关、步进器、线路行热区高度 ≥ 40–44px。</li>
+  </ul>
+  <h2 id="ZX05JX91">5. 组件架构与数据流</h2>
+  <mermaid id="kUfquM-g">flowchart TD
+  PlayView[&quot;PlayView.vue（状态编排 · 单集/剧集自适应）&quot;]
+  PlayView --&gt; Stage[&quot;剧场区：16:9 播放器 + 条件右侧选集栏&quot;]
+  PlayView --&gt; Below[&quot;下方全宽流：标题操作同行 · 折叠简介 · 6列/3列 PosterCard 墙&quot;]
+  PlayView --&gt; Sheet[&quot;MobileBottomSheet.vue（≤960px 视频下方半屏抽屉）&quot;]
+
+  Stage --&gt; Controls[&quot;PlayerControls.vue（进度条色段 + 控栏按钮触发器）&quot;]
+  Stage --&gt; Overlays[&quot;舞台层浮层（z-index 高于 loading/failed）：LinePopover + SettingsPopover&quot;]
+  Stage --&gt; SkipPill[&quot;画面内「跳过片头 [I]」胶囊 + 卡顿切源提示 + NextEpisodeCard&quot;]
+  Stage --&gt; EpSide[&quot;PlaySidebar.vue（桌面专注选集 / 全屏毛玻璃抽屉）&quot;]
+
+  Sheet --&gt; SheetCfg[&quot;播放设置 + 触控打点&quot;]
+  Sheet --&gt; SheetLines[&quot;线路切换 + 一键测速&quot;]
+  Sheet --&gt; SheetEps[&quot;全部选集宫格 / 列表&quot;]</mermaid>
+  <table id="hGCnAC2K">
+    <tr>
+      <th>
+        <p>文件 / 模块</p>
+      </th>
+      <th>
+        <p>变更方式</p>
+      </th>
+      <th>
+        <p>职责说明</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/views/PlayView.vue</code></p>
+      </td>
+      <td>
+        <p>重构</p>
+      </td>
+      <td>
+        <p>单集/剧集自适应判断（<code>isSingleMovie</code>）、全宽单栏下方布局、导演/演员点击跳搜索、分享复制链接 Toast、移动端吸顶与底部抽屉状态编排、移除 <code>ad-badge</code> 与常驻 <code>PlaySettingsPanel</code>。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/PlayerControls.vue</code></p>
+      </td>
+      <td>
+        <p>升级</p>
+      </td>
+      <td>
+        <p>新增线路胶囊按钮与 ⚙️ 设置齿轮按钮（事件上抛由舞台层控制 <code>LinePopover</code> / <code>SettingsPopover</code>，加载/失败态亦可触发换源）；单集电影隐藏「选集」按钮；移动端顶栏增加返回按钮。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/play/LinePopover.vue</code></p>
+      </td>
+      <td>
+        <p>新增</p>
+      </td>
+      <td>
+        <p>桌面端控栏向上弹出的线路列表、测速按钮与折叠测速偏好（复用 <code>useLineSpeed</code> 状态与逻辑）；支持在移动端抽屉内以平铺模式复用内容体。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/play/SettingsPopover.vue</code></p>
+      </td>
+      <td>
+        <p>新增（替代 <code>PlaySettingsPanel.vue</code>）</p>
+      </td>
+      <td>
+        <p>收纳开关（去广告、跳过片头尾、自动连播）与片头片尾紧凑微调器，按 <code>isSingleMovie</code> 自动显隐剧集项；同时支持移动端抽屉大热区样式。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/play/PlaySidebar.vue</code></p>
+      </td>
+      <td>
+        <p>重构为专注选集栏</p>
+      </td>
+      <td>
+        <p>移除线路 Tab，专注选集；新增「宫格 / 标题列表」切换与全屏毛玻璃抽屉态；窄屏不再把整个侧栏插到标题下，改为单行横向选集带 + 全部选集抽屉。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/play/MobileBottomSheet.vue</code></p>
+      </td>
+      <td>
+        <p>新增</p>
+      </td>
+      <td>
+        <p><code>≤ 960px</code> 视频下方半屏抽屉容器，承载「播放设置 / 切换线路」分段视图与「全部选集」视图，保持上方 16:9 视频实时可见。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/composables/useHlsPlayer.ts</code></p>
+      </td>
+      <td>
+        <p>轻量扩展</p>
+      </td>
+      <td>
+        <p>1）新增「回到片头」撤回方法（重置到 0s 并设置本集不再自动跳片头）；2）暴露当前是否处于片头区间（用于显示画面内「跳过片头」胶囊）及无冲突的 <code>I</code> 快捷键（完整保留既有 <code>Space / K</code> 播放暂停）；3）新增连续缓冲卡顿检测回调，配合已测速更优线路触发左下角轻量建议条。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/PosterCard.vue</code></p>
+      </td>
+      <td>
+        <p>直接复用</p>
+      </td>
+      <td>
+        <p>替换原 <code>PlayView.vue</code> 中自写的 <code>.similar</code> 54×81px 列表，直接渲染全宽 6 列（平板 4 列 / 手机 3 列）相似影片海报墙。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/App.vue</code> &amp; <code>apps/api/src/services/catalog.ts</code></p>
+      </td>
+      <td>
+        <p>极小配套改动</p>
+      </td>
+      <td>
+        <p>1）<code>App.vue</code>/<code>AppHeader.vue</code> 在 <code>/play/:id</code> 且 <code>≤ 640px</code> 时隐藏全局顶栏，<code>641–960px</code> 设为非吸顶；2）<code>catalog.search</code> 利用既有 <code>videos_director_trgm_idx</code> 索引补充 <code>videos.director</code> 匹配，确保点击导演标签跳转搜索有结果。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="5Bh3kcAD">6. 留给工程实现的默认裁决（Builder Calls）</h2>
+  <p id="Z8R0sLAf">以下细节未在画板逐一拆分，文档给出明确默认方案，工程实现可直接采用（如审阅时有不同偏好可直接调整）：</p>
+  <ul id="uBDeM6Vl">
+    <li><b>分享按钮行为</b>：点击「分享」复制当前播放页链接（带 <code>ep</code> 参数）到剪贴板并弹出轻提示「已复制播放链接」，暂不引入独立海报分享弹窗（保留现有 <code>shareCard.ts</code> 不动）。</li>
+    <li><b>电影页「换源」双入口</b>：桌面端单集电影在播放器控栏有主线路胶囊，同时在下方元信息行保留一枚轻量「线路：xxx · 换源」文字胶囊，点击直接打开控栏线路 Popover，降低首次使用发现成本。</li>
+    <li><b>相关推荐 Tab</b>：后端当前仅有 <code>api.similar(id)</code> 接口；首期下方海报墙直接展示「相似影片」（最多 12 部，6/4/3 列满行），暂不伪造「同导演 / 同类型高分」空 Tab；若后续后端增加筛选参数再无缝扩展。</li>
+    <li><b>卡顿切源触发阈值</b>：播放就绪后单次缓冲持续 ≥ 6 秒，且 <code>candidates</code> 中存在非当前线路、状态非 <code>down</code> 且本地/同步测速明显更快（≥ 1.5 倍速或延迟更低）的线路时弹出左下提示，单集最多自动提示 1 次，避免骚扰。</li>
+    <li><b>长标题自动列表视图</b>：剧集所有集名中若有超过 40% 去掉「第X集」后长度 &gt; 4 字（如综艺日期/副标题），默认使用「标题列表」视图，用户仍可随时手动切回宫格。</li>
+    <li><b>无障碍与焦点管理</b>：打开控栏 Popover 或底部抽屉时，点击外部或按 <code>Esc</code> 关闭；同一时刻只允许一个控栏浮层处于展开态（互斥）；播放页快捷键 <code>Space / K / F / T / E / M / S / I / Shift+P / Shift+N</code> 在输入框聚焦时照常禁用。</li>
+  </ul>
+  <h2 id="8VUlAx-v">7. 验收清单</h2>
+  <ul id="mUOscQ4b" type="check">
+    <li checked="false">桌面端单集电影（1440×900）：无右侧空栏、控栏无「选集」按钮、播放器居中不挤出标题、无「已净化广告」徽章、无常驻设置大卡片、下方 6 列海报墙满行且无左下黑底留白。</li>
+    <li checked="false">桌面端多集剧集（1440×900）：右栏 100% 专注选集（含正倒序、分段、看过进度、更新预告）、控栏线路 Popover 与 ⚙️ 设置 Popover 互斥展开且不遮挡居中字幕、片头区间画面浮出「跳过片头 [I]」胶囊、加载中/失败态亦可拉起换源面板。</li>
+    <li checked="false">桌面端全屏 / 网页全屏：右侧毛玻璃选集抽屉支持宫格/列表切换，与 <code>NextEpisodeCard</code> 及左下卡顿切源提示零重叠；线路与设置浮层在全屏下完整可用。</li>
+    <li checked="false">移动端竖屏（390×844 / 402×874）：顶部 16:9 播放器吸顶，下方剧集为单行横向选集带 + 3 列海报墙（电影隐藏选集带）；点击「换源 / 设置 / 全部选集」弹出仅覆盖视频下方的半屏抽屉，上方画面保持高亮可见，触控热区 ≥ 40px。</li>
+    <li checked="false">回归检查：<code>pnpm typecheck</code> / <code>pnpm test</code> / <code>pnpm build</code> 全绿，现有 <code>vh.player</code> 本地偏好平滑兼容。</li>
+  </ul>
+</doc>
+

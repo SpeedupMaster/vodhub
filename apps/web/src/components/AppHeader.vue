@@ -5,6 +5,11 @@ import { api } from '../api.ts';
 import { unread, watchUnread } from '../lib/inbox.ts';
 import { isAdmin, me, user } from '../lib/session.ts';
 
+defineProps<{
+  /** 播放页：平板取消吸顶，手机竖屏隐藏全局顶栏，改由播放器内返回键导航 */
+  playRoute?: boolean;
+}>();
+
 const route = useRoute();
 const router = useRouter();
 const q = ref('');
@@ -67,7 +72,7 @@ async function logout() {
 </script>
 
 <template>
-  <header class="header">
+  <header class="header" :class="{ 'play-route': playRoute }">
     <div class="container bar">
       <RouterLink to="/" class="logo" aria-label="VodHub 首页">
         <span class="logo-mark" aria-hidden="true">
@@ -290,6 +295,9 @@ async function logout() {
 
 .tools { margin-left: auto; }
 
+@media (max-width: 960px) {
+  .header.play-route { position: static; }
+}
 @media (max-width: 860px) {
   .bar { gap: 8px 12px; padding-top: 10px; padding-bottom: 10px; }
   .search { order: 3; max-width: none; flex-basis: 100%; }
@@ -297,5 +305,8 @@ async function logout() {
   .nav { order: 4; flex-basis: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; margin: 0 -14px; padding: 0 14px; }
   .nav-link { flex: none; }
   .who-name { display: none; }
+}
+@media (max-width: 640px) {
+  .header.play-route { display: none; }
 }
 </style>

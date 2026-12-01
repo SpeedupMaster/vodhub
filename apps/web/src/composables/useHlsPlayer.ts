@@ -4,11 +4,14 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref 
 import { api, type HistoryInput } from '../api.ts';
 import { fmtClock } from '../lib/clock.ts';
 import { saveSpeed } from '../lib/linePrefs.ts';
+import { isInIntroWindow } from '../lib/playMode.ts';
 import { findNearbyBufferedStart, isTimeBuffered } from '../lib/pts.ts';
 
 /** 首帧超时：超过这个时间还没加载出画面，就换下一条线路 */
 const FIRST_FRAME_TIMEOUT_MS = 15_000;
 const SAVE_INTERVAL_MS = 15_000;
+/** 连续缓冲超过这个时长，提示是否有更快的可用线路 */
+const STALL_SUGGEST_MS = 6_000;
 
 export interface AdInfo {
   removed: number;
@@ -28,13 +31,21 @@ export interface UseHlsPlayerOptions {
   adFilter: Ref<boolean>;
   skipEnabled: Ref<boolean>;
   autoNext: Ref<boolean>;
+  /** 是否允许片头片尾跳过（单集电影传 false，屏蔽自动跳过与 I 键） */
+  skipAllowed?: Ref<boolean>;
   showToast: (text: string) => void;
   onCancelCountdown: () => void;
   onStartCountdown: (fromOutro: boolean) => void;
   onPrev: () => void;
   onNext: () => void;
-  /** E 键：开关选集/线路栏 */
+  /** E 键：开关选集栏 */
   onToggleSide?: () => void;
+  /** 自动跳过片头时回调（用于带「回到片头」按钮的撤回提示） */
+  onIntroAutoSkipped?: (introSec: number) => void;
+  /** 播放中连续缓冲超时回调（触发智能切源建议条） */
+  onLongStall?: () => void;
+  /** Esc 优先关闭已打开的浮层或抽屉；返回 true 表示已消费 */
+  onEscape?: () => boolean;
 }
 
 /** 解析代理返回的 x-vodhub-ads 响应头，例如 "removed=2; seconds=20.62" */
@@ -96,9 +107,12 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
   let hideControlsTimer: ReturnType<typeof setTimeout> | undefined;
   let clickToggleTimer: ReturnType<typeof setTimeout> | undefined;
   let shutterTimer: ReturnType<typeof setTimeout> | undefined;
+  let stallSuggestTimer: ReturnType<typeof setTimeout> | undefined;
   let seekSeq = 0;
   let mediaRecovered = false;
   let introDone = false;
+  const introUndone = ref(false);
+  let stallSuggested = false;
   /** 本次加载要从哪里开始；线路加载失败时 video 还没有进度，靠它接着原来的位置 */
   let pendingStart = 0;
   let outroDone = false;
@@ -117,11 +131,25 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
   const posPct = computed(() => (dur.value > 0 ? Math.max(0, Math.min(1, displayPos.value / dur.value)) : 0));
   /** 去广告失败时可以提供“关掉去广告再试” */
   const canDropAdFilter = computed(() => opts.adFilter.value && (opts.info.value?.candidates ?? []).some((c) => c.adFiltered));
+  /** 当前处于片头跳过窗口且未自动跳过（或已撤回）时显示画面内「跳过片头」胶囊 */
+  const inIntroWindow = computed(
+    () =>
+      (opts.skipAllowed ? opts.skipAllowed.value : true) &&
+      state.value === 'ready' &&
+      isInIntroWindow(displayPos.value, skip.value.introSec, dur.value) &&
+      (!opts.skipEnabled.value || introUndone.value),
+  );
   const failedReason = (c: PlayCandidate) => failures.value.find((f) => f.lineId === c.lineId)?.reason;
+
+  function clearStallSuggestTimer() {
+    clearTimeout(stallSuggestTimer);
+    stallSuggestTimer = undefined;
+  }
 
   function clearTimers() {
     clearTimeout(firstFrameTimer);
     firstFrameTimer = undefined;
+    clearStallSuggestTimer();
   }
 
   function clearSeekState() {
@@ -159,13 +187,33 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     switchedNotice.value = '';
     rawFallback.value = new Set();
     introDone = false;
+    introUndone.value = false;
     outroDone = false;
+    stallSuggested = false;
     state.value = 'idle';
   }
 
   function markSkipHandled() {
     introDone = true;
     outroDone = true;
+  }
+
+  function skipIntroNow() {
+    const introSec = skip.value.introSec;
+    if ((opts.skipAllowed && !opts.skipAllowed.value) || !introSec || state.value !== 'ready') return;
+    introDone = true;
+    introUndone.value = false;
+    seekTo(introSec);
+    if (opts.onIntroAutoSkipped) opts.onIntroAutoSkipped(introSec);
+    else opts.showToast(`已跳过片头 ${fmtClock(introSec)}`);
+  }
+
+  function undoIntroSkip() {
+    if (state.value !== 'ready') return;
+    introDone = true;
+    introUndone.value = true;
+    seekTo(0);
+    opts.showToast('已回到片头');
   }
 
   function snapshot(): HistoryInput | null {
@@ -620,12 +668,13 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
       if (seekingTo.value === null) pos.value = v.currentTime;
       if (Number.isFinite(v.duration) && v.duration > 0) dur.value = v.duration;
     }
-    if (!v || state.value !== 'ready' || !opts.skipEnabled.value) return;
+    if (!v || state.value !== 'ready' || !opts.skipEnabled.value || (opts.skipAllowed && !opts.skipAllowed.value)) return;
     const { introSec, outroSec } = skip.value;
     if (!introDone && introSec && v.currentTime < introSec - 1) {
       introDone = true;
       v.currentTime = introSec;
-      opts.showToast(`已跳过片头 ${fmtClock(introSec)}`);
+      if (opts.onIntroAutoSkipped) opts.onIntroAutoSkipped(introSec);
+      else opts.showToast(`已跳过片头 ${fmtClock(introSec)}`);
       return;
     }
     if (v.currentTime > 5) introDone = true;
@@ -644,15 +693,24 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
 
-    if (e.key === 'Escape' && webFullscreen.value) {
-      e.preventDefault();
-      webFullscreen.value = false;
-      return;
+    if (e.key === 'Escape') {
+      if (opts.onEscape?.()) {
+        e.preventDefault();
+        return;
+      }
+      if (webFullscreen.value) {
+        e.preventDefault();
+        webFullscreen.value = false;
+        return;
+      }
     }
     if (state.value !== 'ready') return;
     const k = e.key.toLowerCase();
-    if (e.key === ' ' || k === 'k') {
-      if (e.key === ' ' && target && (target.tagName === 'BUTTON' || target.tagName === 'A')) return;
+    if (k === 'i' && inIntroWindow.value) {
+      e.preventDefault();
+      skipIntroNow();
+    } else if (e.key === ' ' || k === 'k') {
+      if (e.key === ' ' && target && (target.tagName === 'BUTTON' || target.tagName === 'A' || target.tagName === 'SUMMARY')) return;
       e.preventDefault();
       togglePlay();
     } else if (k === 'f') {
@@ -689,6 +747,22 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
       bumpControls();
     }
   }
+
+  watch([buffering, state, seekPending, playing], ([buf, st, pending]) => {
+    if (buf && st === 'ready' && !pending && !stallSuggested && opts.onLongStall) {
+      if (!stallSuggestTimer) {
+        stallSuggestTimer = setTimeout(() => {
+          stallSuggestTimer = undefined;
+          if (buffering.value && state.value === 'ready' && !seekPending.value && !stallSuggested) {
+            stallSuggested = true;
+            opts.onLongStall?.();
+          }
+        }, STALL_SUGGEST_MS);
+      }
+    } else {
+      clearStallSuggestTimer();
+    }
+  });
 
   watch(webFullscreen, (on) => {
     document.body.style.overflow = on ? 'hidden' : '';
@@ -747,11 +821,14 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     usesProxy,
     proxied,
     canDropAdFilter,
+    inIntroWindow,
     failedReason,
     start,
     teardown,
     resetForLoad,
     markSkipHandled,
+    skipIntroNow,
+    undoIntroSkip,
     save,
     pick,
     retry,

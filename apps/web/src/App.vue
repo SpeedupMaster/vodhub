@@ -14,7 +14,7 @@ const showFooter = computed(() => !bare.value && route.name !== 'play');
 <template>
   <RouterView v-if="adminShell" />
   <div v-else class="app-shell">
-    <AppHeader v-if="!bare" />
+    <AppHeader v-if="!bare" :play-route="route.name === 'play'" />
     <main class="app-main">
       <RouterView v-slot="{ Component }">
         <Transition name="page-fade" mode="out-in">

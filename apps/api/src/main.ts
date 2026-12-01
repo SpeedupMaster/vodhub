@@ -1,9 +1,24 @@
+import { createServer } from 'node:net';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { openDb } from './db/client.ts';
 import { seed } from './db/seed.ts';
 
+/** PGlite 不允许双进程并发打开同一目录：先探端口是否被占用，避免打开后才 EADDRINUSE 写坏 WAL */
+function assertPortAvailable(host: string, port: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.unref();
+    probe.once('error', reject);
+    probe.once('listening', () => probe.close(() => resolve()));
+    probe.listen(port, host);
+  });
+}
+
 const config = loadConfig();
+if (config.databaseUrl.startsWith('pglite:')) {
+  await assertPortAvailable(config.host, config.port);
+}
 const handle = await openDb(config.databaseUrl);
 await handle.migrate();
 await seed(handle.db);

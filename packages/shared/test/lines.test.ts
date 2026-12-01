@@ -20,6 +20,11 @@ describe('版本标签', () => {
     expect(versionTags(['某剧', '某剧', '某剧 '], '某剧')).toEqual([null, null, null]);
     expect(versionTags(['A', 'B这是一个完全不同而且很长很长的片名'])).toEqual(['A', null]);
   });
+
+  it('合并了不同译名（无共同开头）时，不把完整片名当成版本标签', () => {
+    expect(versionTags(['复仇公主斯嘉丽', '复仇公主斯嘉丽', '无尽的斯嘉丽'], '复仇公主斯嘉丽')).toEqual([null, null, null]);
+    expect(versionTags(['复仇公主斯嘉丽', '复仇公主斯嘉丽 粤语', '无尽的斯嘉丽'], '复仇公主斯嘉丽')).toEqual([null, '粤语', null]);
+  });
 });
 
 describe('线路展示名', () => {
