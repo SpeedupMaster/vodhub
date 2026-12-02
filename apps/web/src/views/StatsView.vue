@@ -5,17 +5,19 @@ import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
 import MyTabs from '../components/MyTabs.vue';
 import { WEEKDAYS, dateLong, daysBetween, dur, durText, monthDay, weekdayOf } from '../lib/duration.ts';
+import { buildCategoryShares, buildStatsInsight, topShowSharePct } from '../lib/myPages.ts';
 
 const route = useRoute();
 const router = useRouter();
 
-const RANGES: { value: StatsRange; label: string }[] = [
-  { value: 7, label: '近 7 天' },
-  { value: 30, label: '近 30 天' },
-  { value: 90, label: '近 90 天' },
-  { value: 365, label: '近一年' },
-  { value: 0, label: '全部' },
+const RANGES: { value: StatsRange; label: string; short: string }[] = [
+  { value: 7, label: '近 7 天', short: '7天' },
+  { value: 30, label: '近 30 天', short: '30天' },
+  { value: 90, label: '近 90 天', short: '90天' },
+  { value: 365, label: '近一年', short: '一年' },
+  { value: 0, label: '全部', short: '全部' },
 ];
+
 const range = computed<StatsRange>(() => {
   const r = Number(route.query.range ?? 30);
   return (RANGES.find((x) => x.value === r)?.value ?? 30) as StatsRange;
@@ -23,10 +25,11 @@ const range = computed<StatsRange>(() => {
 const setRange = (r: StatsRange) => void router.replace({ query: r === 30 ? {} : { range: String(r) } });
 
 const data = ref<WatchStats | null>(null);
-/** 热力图总是画最近一年；范围不到一年时单独取一次 */
 const yearData = ref<WatchStats | null>(null);
 const loading = ref(false);
 const error = ref('');
+const clearConfirmOpen = ref(false);
+const clearing = ref(false);
 
 async function load() {
   loading.value = true;
@@ -43,18 +46,21 @@ async function load() {
 }
 watch(range, load, { immediate: true });
 
-async function clearAll() {
-  if (!confirm('清空你的全部观看统计？观看记录（看到哪一集）不受影响。这个操作不能撤销。')) return;
+async function confirmClearAll() {
+  clearing.value = true;
   try {
     await api.clearStats();
     yearData.value = null;
+    clearConfirmOpen.value = false;
     await load();
   } catch (e) {
     error.value = (e as Error).message;
+  } finally {
+    clearing.value = false;
   }
 }
 
-// ---------------------------------------------------------------- 概览
+// ---------------------------------------------------------------- 主数据带与洞察
 
 const rangeDays = computed(() => {
   const d = data.value;
@@ -66,25 +72,25 @@ const rangeDays = computed(() => {
 const hasAny = computed(() => !!data.value?.since);
 const perDay = computed(() => (data.value && rangeDays.value ? data.value.totals.seconds / rangeDays.value : 0));
 const year = computed(() => data.value?.today.slice(0, 4) ?? '');
+const totalDur = computed(() => (data.value ? dur(data.value.totals.seconds) : { n: '0', unit: '分钟' }));
+const activePct = computed(() =>
+  data.value && rangeDays.value ? Math.min(100, Math.round((data.value.totals.activeDays / rangeDays.value) * 100)) : 0,
+);
+const insight = computed(() => (data.value ? buildStatsInsight(data.value, rangeDays.value) : ''));
+const rangeLabel = computed(() => RANGES.find((r) => r.value === range.value)?.label ?? '本周期');
 
-const kpis = computed(() => {
-  const d = data.value;
-  if (!d) return [];
-  const t = dur(d.totals.seconds);
-  return [
-    { label: '观看时长', value: t.n, unit: t.unit, sub: `平均每天 ${durText(perDay.value)}`, hot: true },
-    { label: '看过的剧', value: String(d.totals.videos), unit: '部', sub: `${d.totals.episodes} 集，看完 ${d.totals.completed} 集` },
-    { label: '有观看的天数', value: String(d.totals.activeDays), unit: '天', sub: `共 ${rangeDays.value} 天 · 看满 1 分钟才算` },
-    { label: '连续观看', value: String(d.streak.current), unit: '天', sub: `最长连续 ${d.streak.longest} 天` },
-  ];
-});
-
-/** 坐标轴上的短写：45m / 1.5h */
 const short = (sec: number) => (sec < 3600 ? `${Math.round(sec / 60)}m` : `${+(sec / 3600).toFixed(1)}h`);
 
-// ---------------------------------------------------------------- 柱状图（≤ 90 天按天，更长按月）
+// ---------------------------------------------------------------- 趋势柱状图
 
-interface Col { key: string; seconds: number; label: string; aria: string; tip: string; now: boolean }
+interface Col {
+  key: string;
+  seconds: number;
+  label: string;
+  aria: string;
+  tip: string;
+  now: boolean;
+}
 const byMonth = computed(() => !!data.value && (data.value.range === 0 || data.value.range > 90));
 const cols = computed<Col[]>(() => {
   const d = data.value;
@@ -94,8 +100,22 @@ const cols = computed<Col[]>(() => {
     const every = n <= 7 ? 1 : n <= 31 ? 5 : 14;
     return d.daily.map((x, i) => {
       const now = x.date === d.today;
-      const label = n <= 7 ? WEEKDAYS[weekdayOf(x.date)]! : now ? '今天' : (n - 1 - i) % every === 0 && n - 1 - i > 2 ? monthDay(x.date) : '';
-      return { key: x.date, seconds: x.seconds, label, now, tip: dateLong(x.date), aria: `${dateLong(x.date)}：${x.seconds ? durText(x.seconds) : '没有观看'}` };
+      const label =
+        n <= 7
+          ? WEEKDAYS[weekdayOf(x.date)]!
+          : now
+            ? '今天'
+            : (n - 1 - i) % every === 0 && n - 1 - i > 2
+              ? monthDay(x.date)
+              : '';
+      return {
+        key: x.date,
+        seconds: x.seconds,
+        label,
+        now,
+        tip: dateLong(x.date),
+        aria: `${dateLong(x.date)}：${x.seconds ? durText(x.seconds) : '没有观看'}`,
+      };
     });
   }
   const months = new Map<string, number>();
@@ -104,9 +124,17 @@ const cols = computed<Col[]>(() => {
   return [...months].map(([m, s]) => {
     const name = `${Number(m.slice(5))}月`;
     const full = `${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月`;
-    return { key: m, seconds: s, label: m === thisMonth ? '本月' : name, now: m === thisMonth, tip: full, aria: `${full}：${s ? durText(s) : '没有观看'}` };
+    return {
+      key: m,
+      seconds: s,
+      label: m === thisMonth ? '本月' : name,
+      now: m === thisMonth,
+      tip: full,
+      aria: `${full}：${s ? durText(s) : '没有观看'}`,
+    };
   });
 });
+
 const colAvg = computed(() => {
   const c = cols.value;
   if (!c.length) return 0;
@@ -118,7 +146,6 @@ const colRange = computed(() => {
   return `${monthDay(d.daily[0]!.date)} – 今天`;
 });
 
-/** y 轴：不到 2 小时用分钟，否则用小时，步长取 1 / 2 / 5 × 10ⁿ */
 const yAxis = computed(() => {
   const max = Math.max(0, ...cols.value.map((c) => c.seconds));
   const unit = max < 7200 ? 60 : 3600;
@@ -131,23 +158,47 @@ const yAxis = computed(() => {
   for (let t = 0; t <= top + 1e-9; t += step) ticks.push({ value: t * unit, text: t ? short(t * unit) : '0' });
   return { top: top * unit, ticks };
 });
-const barColor = (c: Col) => (c.now ? 'now' : c.seconds >= colAvg.value ? 'hi' : 'lo');
 
-// 悬停 / 聚焦提示
-const tip = reactive({ on: false, left: 0, top: 0, title: '', seconds: 0, where: '' as 'bars' | 'heat' | '' });
-function showTip(e: Event, where: 'bars' | 'heat', title: string, seconds: number) {
-  const el = e.currentTarget as HTMLElement;
-  const box = el.closest('.plot') as HTMLElement | null;
-  if (!box) return;
-  const r = el.getBoundingClientRect();
-  const b = box.getBoundingClientRect();
-  Object.assign(tip, { on: true, where, title, seconds, left: Math.min(Math.max(r.left + r.width / 2 - b.left, 70), b.width - 70), top: r.top - b.top });
+const selectedBarKey = ref<string | null>(null);
+const readoutText = ref('悬停或点击柱条与热力格查看单日详情');
+
+watch(cols, (list) => {
+  const last = list[list.length - 1];
+  selectedBarKey.value = last?.key ?? null;
+  readoutText.value = last ? `${last.tip} · ${last.seconds ? durText(last.seconds) : '未观看'}` : '悬停或点击柱条查看详情';
+});
+
+const barColor = (c: Col) =>
+  selectedBarKey.value === c.key || c.now ? 'now' : c.seconds >= colAvg.value ? 'hi' : 'lo';
+
+function pickBar(c: Col) {
+  selectedBarKey.value = c.key;
+  readoutText.value = `${c.tip} · ${c.seconds ? durText(c.seconds) : '未观看'}`;
 }
-const hideTip = () => (tip.on = false);
+
+function inspectHeat(date: string, seconds: number) {
+  readoutText.value = `${dateLong(date)} · ${seconds ? durText(seconds) : '未观看'}`;
+}
+
+// ---------------------------------------------------------------- 最常看 / 分类 / 星期
+
+const topMax = computed(() => Math.max(1, ...(data.value?.top.map((t) => t.seconds) ?? [1])));
+const topFirst = computed(() => data.value?.top[0] ?? null);
+const topRest = computed(() => data.value?.top.slice(1) ?? []);
+const broken = reactive(new Set<number>());
+const TINTS = ['#3b2a20', '#23303f', '#2b3a2a', '#402626', '#33243d', '#1f3340'];
+const tint = (id: number) => TINTS[id % TINTS.length]!;
+
+const cats = computed(() => buildCategoryShares(data.value?.categories ?? []));
+const wdMax = computed(() => Math.max(1, ...(data.value?.weekdays ?? [1])));
+const wdBest = computed(() => {
+  const w = data.value?.weekdays ?? [];
+  const max = Math.max(0, ...w);
+  return max > 0 ? { day: WEEKDAYS[w.indexOf(max)]!, seconds: max } : null;
+});
 
 // ---------------------------------------------------------------- 热力图（最近一年）
 
-/** 色阶：0、<30 分钟、30–60 分钟、1–2 小时、2 小时以上 */
 const LEVELS = [
   { max: 0, label: '没看' },
   { max: 1800, label: '不到 30 分钟' },
@@ -165,16 +216,18 @@ const heat = computed(() => {
   const days = yearDaily.value;
   if (!days.length) return { cells: [], months: [], cols: 0, active: 0 };
   const pad = weekdayOf(days[0]!.date);
-  const cells: ({ date: string; seconds: number; lv: number } | null)[] = [...Array(pad).fill(null), ...days.map((d) => ({ ...d, lv: level(d.seconds) }))];
-  const cols = Math.ceil(cells.length / 7);
+  const cells: ({ date: string; seconds: number; lv: number } | null)[] = [
+    ...Array(pad).fill(null),
+    ...days.map((d) => ({ ...d, lv: level(d.seconds) })),
+  ];
+  const colsCount = Math.ceil(cells.length / 7);
   const months: { col: number; text: string }[] = [];
   cells.forEach((c, i) => {
     if (c && c.date.endsWith('-01')) months.push({ col: Math.floor(i / 7) + 1, text: `${Number(c.date.slice(5, 7))}月` });
   });
-  return { cells, months, cols, active: days.filter((d) => d.seconds >= 60).length };
+  return { cells, months, cols: colsCount, active: days.filter((d) => d.seconds >= 60).length };
 });
 
-/** 窄屏下热力图要横向滚动，默认滚到最右，先看到最近几周 */
 const heatScroll = useTemplateRef<HTMLElement>('heatScroll');
 watch(
   () => heat.value.cols,
@@ -183,31 +236,6 @@ watch(
     if (heatScroll.value) heatScroll.value.scrollLeft = heatScroll.value.scrollWidth;
   },
 );
-
-// ---------------------------------------------------------------- 最常看 / 分类 / 星期
-
-const topMax = computed(() => Math.max(1, ...(data.value?.top.map((t) => t.seconds) ?? [1])));
-const broken = reactive(new Set<number>());
-const TINTS = ['#3b2a20', '#23303f', '#2b3a2a', '#402626', '#33243d', '#1f3340'];
-const tint = (id: number) => TINTS[id % TINTS.length];
-
-const CAT_COLORS = ['var(--accent)', '#7c9cff', '#5bc2a0', '#c79bf2', '#e8705f', '#b5ada3'];
-const cats = computed(() => {
-  const list = data.value?.categories ?? [];
-  const total = Math.max(1, list.reduce((n, c) => n + c.seconds, 0));
-  const main = list.slice(0, 5);
-  const rest = list.slice(5).reduce((n, c) => n + c.seconds, 0);
-  const rows = main.map((c) => ({ key: c.slug ?? c.name, name: c.name, seconds: c.seconds }));
-  if (rest > 0) rows.push({ key: '_rest', name: '其他', seconds: rest });
-  return rows.map((c, i) => ({ ...c, color: CAT_COLORS[c.key === '_rest' ? 5 : i] ?? '#6e675f', share: Math.round((c.seconds / total) * 100) }));
-});
-
-const wdMax = computed(() => Math.max(1, ...(data.value?.weekdays ?? [1])));
-const wdBest = computed(() => {
-  const w = data.value?.weekdays ?? [];
-  const max = Math.max(0, ...w);
-  return max > 0 ? WEEKDAYS[w.indexOf(max)] : '';
-});
 </script>
 
 <template>
@@ -215,20 +243,27 @@ const wdBest = computed(() => {
     <div class="head">
       <div class="title">
         <h1 class="title-serif">观看统计</h1>
-        <span v-if="data" class="summary">只有你自己能看到 · 按 <span class="mono">{{ data.timezone }}</span> 计算日期</span>
+        <span v-if="data" class="summary">仅自己可见 · 按 <span class="mono">{{ data.timezone }}</span> 记录实际播放时长</span>
       </div>
       <MyTabs />
     </div>
 
-    <div class="filters">
+    <div class="toolbar">
       <div class="seg" role="group" aria-label="统计范围">
-        <button v-for="r in RANGES" :key="r.value" type="button" :aria-pressed="range === r.value" @click="setRange(r.value)">{{ r.label }}</button>
+        <button
+          v-for="r in RANGES"
+          :key="r.value"
+          type="button"
+          :class="{ on: range === r.value }"
+          :aria-pressed="range === r.value"
+          @click="setRange(r.value)"
+        >
+          <span class="lbl-full">{{ r.label }}</span>
+          <span class="lbl-short">{{ r.short }}</span>
+        </button>
       </div>
-      <span class="grow" />
-      <RouterLink v-if="hasAny" to="/stats/year" class="review">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z" /></svg>
-        {{ year }} 年度回顾
-      </RouterLink>
+      <span v-if="hasAny" class="readout mono" role="status">{{ readoutText }}</span>
+      <RouterLink v-if="hasAny" to="/stats/year" class="mob-year-pill">✦ {{ year }} 年度回顾 →</RouterLink>
     </div>
 
     <p v-if="error" class="error-box" role="alert">{{ error }}</p>
@@ -236,26 +271,57 @@ const wdBest = computed(() => {
 
     <div v-else-if="data && !hasAny" class="panel blank">
       <p class="blank-title title-serif">还没有观看统计</p>
-      <p class="faint small">从现在开始，播放时会按实际播放的时长记录（拖动进度条不算），每天、每部剧分开统计，只有你自己能看到。</p>
+      <p class="faint small">播放时会按实际播放的时长记录（拖动进度条不算），每天、每部剧分开统计，只有你自己能看到。</p>
     </div>
 
     <div v-else-if="data" class="body" :class="{ stale: loading }">
-      <ul class="kpis">
-        <li v-for="k in kpis" :key="k.label" class="panel kpi">
-          <span class="k-label">{{ k.label }}</span>
-          <span class="k-value"><b class="title-serif" :class="{ hot: k.hot }">{{ k.value }}</b>{{ k.unit }}</span>
-          <span class="k-sub">{{ k.sub }}</span>
-        </li>
-      </ul>
+      <!-- Hero Cinema Ledger Ribbon -->
+      <section class="ledger" aria-label="观影概览">
+        <div class="ledger-hero">
+          <span class="lh-eyebrow">{{ rangeLabel }}总观看时长</span>
+          <div class="lh-num">
+            <b class="title-serif">{{ totalDur.n }}</b>
+            <span>{{ totalDur.unit }}</span>
+          </div>
+          <span class="lh-insight">{{ insight }}</span>
+        </div>
 
+        <div class="ledger-stats">
+          <div class="ledger-stat">
+            <span class="ls-label">看过的剧</span>
+            <div class="ls-val"><b class="title-serif">{{ data.totals.videos }}</b><span>部</span></div>
+            <span class="ls-sub mono">{{ data.totals.episodes }} 集 · 看完 {{ data.totals.completed }} 集</span>
+          </div>
+          <div class="ledger-stat">
+            <span class="ls-label">活跃天数</span>
+            <div class="ls-val"><b class="title-serif">{{ data.totals.activeDays }}</b><span>天</span></div>
+            <span class="ls-sub mono">共 {{ rangeDays }} 天 · 占比 {{ activePct }}%</span>
+          </div>
+          <div class="ledger-stat">
+            <span class="ls-label">连续观看</span>
+            <div class="ls-val"><b class="title-serif">{{ data.streak.current }}</b><span>天</span></div>
+            <span class="ls-sub mono">最长连续 {{ data.streak.longest }} 天</span>
+          </div>
+        </div>
+
+        <RouterLink to="/stats/year" class="ledger-ticket">
+          <span class="lt-kicker">YEAR IN REVIEW</span>
+          <span class="lt-title title-serif">{{ year }} 年度回顾 →</span>
+          <span class="lt-sub">查看年度海报墙与首看记忆</span>
+        </RouterLink>
+      </section>
+
+      <!-- Leading Visualization: Daily / Monthly Duration Chart -->
       <section class="panel sec" aria-labelledby="h-daily">
         <div class="sec-head">
-          <h2 id="h-daily">{{ byMonth ? '每月观看时长' : '每天观看时长' }}</h2>
-          <span class="faint small">{{ byMonth ? '最近一年' : colRange }}</span>
-          <span class="grow" />
+          <h2 id="h-daily">
+            {{ byMonth ? '每月观看时长' : '每天观看时长' }}
+            <span class="sec-sub mono">{{ byMonth ? '最近一年' : colRange }}</span>
+          </h2>
           <span class="avg-key"><i aria-hidden="true" />{{ byMonth ? '月均' : '日均' }} {{ durText(colAvg) }}</span>
         </div>
-        <div class="plot" @pointerleave="hideTip">
+
+        <div class="plot">
           <div class="chart">
             <div v-for="t in yAxis.ticks" :key="t.value" class="gl" :style="{ bottom: `${(t.value / yAxis.top) * 100}%` }" aria-hidden="true">
               <span class="tick mono">{{ t.text }}</span>
@@ -268,9 +334,9 @@ const wdBest = computed(() => {
                 type="button"
                 class="col"
                 :aria-label="c.aria"
-                @pointerenter="showTip($event, 'bars', c.tip, c.seconds)"
-                @focus="showTip($event, 'bars', c.tip, c.seconds)"
-                @blur="hideTip"
+                @pointerenter="pickBar(c)"
+                @focus="pickBar(c)"
+                @click="pickBar(c)"
               >
                 <i :class="barColor(c)" :style="{ height: c.seconds ? `max(3px, ${(c.seconds / yAxis.top) * 100}%)` : '0' }" />
               </button>
@@ -279,13 +345,10 @@ const wdBest = computed(() => {
           <div class="x-labels mono" :style="{ gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))` }" :class="{ dense: cols.length > 40 }" aria-hidden="true">
             <span v-for="c in cols" :key="c.key" :class="{ now: c.now }">{{ c.label }}</span>
           </div>
-          <div v-if="tip.on && tip.where === 'bars'" class="tooltip" :style="{ left: `${tip.left}px` }" role="status">
-            <b>{{ tip.seconds ? durText(tip.seconds) : '没有观看' }}</b>
-            <span>{{ tip.title }}</span>
-          </div>
         </div>
+
         <details class="table-view">
-          <summary class="small">数据表</summary>
+          <summary class="small">查看明细数据表</summary>
           <div class="table-scroll">
             <table>
               <thead><tr><th scope="col">日期</th><th scope="col" class="num">观看时长</th></tr></thead>
@@ -300,31 +363,56 @@ const wdBest = computed(() => {
         </details>
       </section>
 
-      <div class="two">
+      <!-- Asymmetric Editorial Split: Poster-Led Top Ranking + Merged Habits -->
+      <div class="split">
         <section class="panel sec" aria-labelledby="h-top">
-          <h2 id="h-top">最常看的剧</h2>
-          <p v-if="!data.top.length" class="faint small">这段时间没有观看记录。</p>
-          <ol v-else class="top">
-            <li v-for="(t, i) in data.top" :key="t.video.id" class="top-row" :class="{ first: i === 0 }">
-              <span class="rank title-serif">{{ i + 1 }}</span>
-              <RouterLink :to="`/v/${t.video.id}`" class="thumb" :style="{ background: tint(t.video.id) }" :aria-label="`${t.video.title} 详情`">
-                <img v-if="t.video.poster && !broken.has(t.video.id)" :src="t.video.poster" alt="" loading="lazy" referrerpolicy="no-referrer" @error="broken.add(t.video.id)" />
-                <span v-else class="title-serif" aria-hidden="true">{{ t.video.title.slice(0, 2) }}</span>
+          <div class="sec-head">
+            <h2 id="h-top">最常看的剧 <span class="sec-sub">按实际播放时长排序</span></h2>
+            <span v-if="data.top.length" class="mono faint small">Top {{ data.top.length }}</span>
+          </div>
+          <p v-if="!topFirst" class="faint small">这段时间没有观看记录。</p>
+          <template v-else>
+            <div class="top-hero">
+              <span class="rank title-serif">01</span>
+              <RouterLink :to="`/v/${topFirst.video.id}`" class="thumb lg" :style="{ background: tint(topFirst.video.id) }" :aria-label="`${topFirst.video.title} 详情`">
+                <img v-if="topFirst.video.poster && !broken.has(topFirst.video.id)" :src="topFirst.video.poster" alt="" loading="lazy" referrerpolicy="no-referrer" @error="broken.add(topFirst.video.id)" />
+                <span v-else class="title-serif" aria-hidden="true">{{ topFirst.video.title.slice(0, 2) }}</span>
               </RouterLink>
               <div class="top-main">
                 <div class="top-label">
-                  <RouterLink :to="`/v/${t.video.id}`" class="name">{{ t.video.title }}</RouterLink>
-                  <span class="val"><b>{{ durText(t.seconds) }}</b> · {{ t.episodes }} 集</span>
+                  <RouterLink :to="`/v/${topFirst.video.id}`" class="name hero-name">{{ topFirst.video.title }}</RouterLink>
+                  <span class="val mono"><b>{{ durText(topFirst.seconds) }}</b> · {{ topFirst.episodes }} 集</span>
                 </div>
-                <div class="track" aria-hidden="true"><i :style="{ width: `${Math.max(2, (t.seconds / topMax) * 100)}%` }" /></div>
+                <span class="faint small">占本周期总时长 {{ topShowSharePct(topFirst.seconds, data.totals.seconds) }}% · 最近观看 {{ monthDay(topFirst.lastDay) }}</span>
+                <div class="track" aria-hidden="true"><i style="width: 100%" /></div>
               </div>
-            </li>
-          </ol>
+            </div>
+
+            <ol v-if="topRest.length" class="top" start="2">
+              <li v-for="(t, idx) in topRest" :key="t.video.id" class="top-row">
+                <span class="rank title-serif">{{ String(idx + 2).padStart(2, '0') }}</span>
+                <RouterLink :to="`/v/${t.video.id}`" class="thumb" :style="{ background: tint(t.video.id) }" :aria-label="`${t.video.title} 详情`">
+                  <img v-if="t.video.poster && !broken.has(t.video.id)" :src="t.video.poster" alt="" loading="lazy" referrerpolicy="no-referrer" @error="broken.add(t.video.id)" />
+                  <span v-else class="title-serif" aria-hidden="true">{{ t.video.title.slice(0, 2) }}</span>
+                </RouterLink>
+                <div class="top-main">
+                  <div class="top-label">
+                    <RouterLink :to="`/v/${t.video.id}`" class="name">{{ t.video.title }}</RouterLink>
+                    <span class="val mono"><b>{{ durText(t.seconds) }}</b> · {{ t.episodes }} 集</span>
+                  </div>
+                  <div class="track" aria-hidden="true"><i :style="{ width: `${Math.max(3, (t.seconds / topMax) * 100)}%` }" /></div>
+                </div>
+              </li>
+            </ol>
+          </template>
         </section>
 
-        <div class="stack">
-          <section class="panel sec" aria-labelledby="h-cat">
-            <h2 id="h-cat">分类</h2>
+        <section class="panel sec habits" aria-label="观影偏好与节律">
+          <div class="habit-block">
+            <div class="sec-head">
+              <h2>分类偏好</h2>
+              <span v-if="cats.length" class="faint small">共 {{ cats.length }} 类</span>
+            </div>
             <p v-if="!cats.length" class="faint small">这段时间没有观看记录。</p>
             <template v-else>
               <div class="cat-bar" aria-hidden="true">
@@ -338,216 +426,372 @@ const wdBest = computed(() => {
                 </li>
               </ul>
             </template>
-          </section>
+          </div>
 
-          <section class="panel sec grow-sec" aria-labelledby="h-wd">
+          <div class="hairline" aria-hidden="true" />
+
+          <div class="habit-block">
             <div class="sec-head">
-              <h2 id="h-wd">一周里哪天看得多</h2>
-              <span v-if="wdBest" class="faint small">{{ wdBest }}最多</span>
+              <h2>一周观影节律</h2>
+              <span v-if="wdBest" class="peak-note">{{ wdBest.day }}最多 · {{ short(wdBest.seconds) }}</span>
             </div>
             <ul class="wd">
               <li v-for="(s, i) in data.weekdays" :key="i" :aria-label="`${WEEKDAYS[i]}：${durText(s)}`">
-                <span class="mono wd-val">{{ s ? short(s) : '–' }}</span>
-                <i :class="{ best: s > 0 && s === wdMax }" :style="{ height: `${Math.max(s > 0 ? 3 : 0, (s / wdMax) * 100)}%` }" aria-hidden="true" />
-                <span class="wd-name">{{ WEEKDAYS[i] }}</span>
+                <span class="mono wd-val" :class="{ peak: s > 0 && s === wdMax }">{{ s ? short(s) : '–' }}</span>
+                <i :class="{ best: s > 0 && s === wdMax }" :style="{ height: `${Math.max(s > 0 ? 4 : 0, (s / wdMax) * 100)}%` }" aria-hidden="true" />
+                <span class="wd-name" :class="{ peak: s > 0 && s === wdMax }">{{ WEEKDAYS[i]!.replace('周', '') }}</span>
               </li>
             </ul>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
 
+      <!-- Annual Warm-Amber Heatmap -->
       <section class="panel sec" aria-labelledby="h-year">
         <div class="sec-head">
-          <h2 id="h-year">最近一年</h2>
-          <span class="faint small">每格一天，颜色越亮看得越久 · 当前连续 {{ data.streak.current }} 天，最长连续 {{ data.streak.longest }} 天</span>
+          <h2 id="h-year">
+            最近一年观影轨迹
+            <span class="sec-sub">共 {{ heat.active }} 天有观看 · 当前连续 {{ data.streak.current }} 天，最长连续 {{ data.streak.longest }} 天</span>
+          </h2>
+          <div class="legend" aria-label="色阶">
+            少
+            <span v-for="(l, i) in LEVELS" :key="i" class="cell" :class="`lv${i}`" :title="l.label" />
+            多
+          </div>
         </div>
         <p v-if="!heat.cols" class="faint small">加载中…</p>
-        <div v-else class="plot heat-box" @pointerleave="hideTip">
-          <div ref="heatScroll" class="heat-scroll">
+        <div v-else ref="heatScroll" class="heat-scroll">
           <div class="heat-plot">
-            <div class="months" :style="{ gridTemplateColumns: `repeat(${heat.cols}, 12px)` }" aria-hidden="true">
+            <div class="months mono" :style="{ gridTemplateColumns: `repeat(${heat.cols}, 13px)` }" aria-hidden="true">
               <span v-for="m in heat.months" :key="m.col" :style="{ gridColumn: `${m.col} / span 3` }">{{ m.text }}</span>
             </div>
             <div class="heat-row">
               <div class="wd-labels" aria-hidden="true"><span>一</span><span /><span>三</span><span /><span>五</span><span /><span>日</span></div>
               <div class="heat" role="img" :aria-label="`最近一年每天的观看时长热力图，共 ${heat.active} 天有观看`">
-                <span
+                <button
                   v-for="(c, i) in heat.cells"
                   :key="i"
+                  type="button"
                   class="cell"
                   :class="c ? `lv${c.lv}` : 'pad'"
-                  @pointerenter="c && showTip($event, 'heat', dateLong(c.date), c.seconds)"
+                  :disabled="!c"
+                  :aria-label="c ? `${dateLong(c.date)}：${c.seconds ? durText(c.seconds) : '没有观看'}` : undefined"
+                  @pointerenter="c && inspectHeat(c.date, c.seconds)"
+                  @click="c && inspectHeat(c.date, c.seconds)"
                 />
               </div>
             </div>
           </div>
-          </div>
-          <div v-if="tip.on && tip.where === 'heat'" class="tooltip" :style="{ left: `${tip.left}px`, top: `${tip.top - 52}px` }" role="status">
-            <b>{{ tip.seconds ? durText(tip.seconds) : '没有观看' }}</b>
-            <span>{{ tip.title }}</span>
-          </div>
-        </div>
-        <div class="legend" aria-label="色阶">
-          少
-          <span v-for="(l, i) in LEVELS" :key="i" class="cell" :class="`lv${i}`" :title="l.label" />
-          多
-          <span class="legend-note">（{{ LEVELS.slice(1).map((l) => l.label).join(' / ') }}）</span>
         </div>
       </section>
 
       <div class="foot">
-        <span class="grow">统计从 {{ data.since }} 开始，按实际播放时长记录，拖动进度条不算。删除观看记录不影响统计。</span>
+        <span class="grow">统计从 {{ data.since }} 开始，按实际播放时长记录（拖动进度条不算）；删除观看记录不影响统计。</span>
         <a :href="api.statsCsvUrl" class="btn ghost small" download>导出 CSV</a>
-        <button type="button" class="btn ghost small danger" @click="clearAll">清空统计</button>
+        <button type="button" class="btn ghost small danger" @click="clearConfirmOpen = true">清空统计</button>
       </div>
     </div>
+
+    <!-- Inline Clear Stats Confirmation Modal (replaces native confirm()) -->
+    <Teleport to="body">
+      <div v-if="clearConfirmOpen" class="cd-backdrop" @click.self="clearConfirmOpen = false">
+        <div class="cd-card" role="dialog" aria-modal="true" aria-labelledby="clear-title">
+          <h2 id="clear-title" class="title-serif">清空全部观看统计？</h2>
+          <p class="faint small" style="margin: 0">
+            这会清除所有观看时长与连续天数记录，且无法撤销；观看记录（每部剧看到哪一集）不受影响。
+          </p>
+          <div class="cd-ops">
+            <button type="button" class="btn ghost small" :disabled="clearing" @click="clearConfirmOpen = false">取消</button>
+            <button type="button" class="btn small danger" :disabled="clearing" @click="confirmClearAll">
+              {{ clearing ? '清空中…' : '确认清空' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <style scoped>
-.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
-h1 { margin: 0; font-size: 32px; }
-h2 { margin: 0; font-size: 18px; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+h1 { margin: 0; font-size: 30px; }
+h2 { margin: 0; font-size: 16.5px; display: inline-flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .title { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
-.summary { font-size: 14px; color: var(--text-2); }
+.summary { font-size: 14px; color: var(--text-3); }
 .small { font-size: 13px; }
 .grow { flex: 1; }
-.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--rim); }
+.danger { color: var(--bad-text); }
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  box-shadow: var(--rim);
+}
 .blank { padding: 48px 28px; text-align: center; }
 .blank p { margin: 4px auto; max-width: 480px; }
 .blank-title { font-size: 20px; }
 
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 20px; }
-.seg { display: flex; flex-wrap: wrap; padding: 3px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--rim); }
-.seg button { height: 34px; padding: 0 14px; border-radius: 7px; border: 0; background: transparent; color: var(--text-2); font-size: 13px; cursor: pointer; white-space: nowrap; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--rim);
+  gap: 2px;
+}
+.seg button {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
 .seg button:hover { color: var(--text); }
-.seg button[aria-pressed='true'] { background: var(--surface-3); color: var(--text); font-weight: 600; box-shadow: var(--rim); }
-.review { height: 40px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent); font-size: 13.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
-.review:hover { background: rgb(242 166 59 / 0.2); border-color: var(--accent); color: var(--accent-hover); }
-.review:active { transform: scale(0.97); }
+.seg button.on { background: var(--surface-3); color: var(--text); font-weight: 600; box-shadow: var(--rim); }
+.lbl-short { display: none; }
 
-.body { display: grid; gap: 20px; transition: opacity var(--t-fast) var(--ease); }
+.readout {
+  font-size: 12px;
+  color: var(--text-2);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.mob-year-pill {
+  display: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  align-items: center;
+}
+
+.body { display: grid; gap: 16px; transition: opacity var(--t-fast) var(--ease); }
 .body.stale { opacity: 0.55; }
 
-.kpis { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.kpi { padding: 20px 22px; display: grid; gap: 6px; transition: border-color var(--t-fast) var(--ease); }
-.kpi:hover { border-color: var(--line-strong); }
-.k-label { font-size: 13px; color: var(--text-2); }
-.k-value { display: flex; align-items: baseline; gap: 6px; font-size: 15px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.k-value b { font-size: 42px; font-weight: 700; line-height: 1.1; color: var(--text); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.k-value b.hot { color: var(--accent); }
-.k-sub { font-size: 12.5px; color: var(--text-3); }
+/* Hero Cinema Ledger Ribbon */
+.ledger {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.35fr) minmax(0, 2.2fr) auto;
+  align-items: stretch;
+  border-radius: var(--r-lg);
+  background: linear-gradient(95deg, rgb(242 166 59 / 0.11) 0%, var(--surface) 38%);
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--rim);
+  overflow: hidden;
+}
+.ledger-hero { padding: 20px 24px; display: grid; gap: 4px; align-content: center; }
+.lh-eyebrow { font-size: 12px; color: var(--text-2); }
+.lh-num { display: flex; align-items: baseline; gap: 7px; }
+.lh-num b { font-size: 42px; line-height: 1.05; color: var(--accent); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.lh-num span { font-size: 15px; color: var(--text-2); }
+.lh-insight { font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
 
-.sec { padding: 22px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; align-content: start; }
-.sec-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
-.avg-key { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
-.avg-key i { width: 18px; border-top: 2px dashed var(--ad); }
+.ledger-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ledger-stat {
+  padding: 18px 20px;
+  border-left: 1px solid var(--line-soft);
+  display: grid;
+  gap: 4px;
+  align-content: center;
+}
+.ls-label { font-size: 12px; color: var(--text-3); }
+.ls-val { display: flex; align-items: baseline; gap: 5px; }
+.ls-val b { font-size: 28px; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; }
+.ls-val span { font-size: 13px; color: var(--text-2); }
+.ls-sub { font-size: 11.5px; color: var(--text-3); }
 
-/* 柱状图 */
+.ledger-ticket {
+  padding: 18px 20px;
+  border-left: 1px dashed var(--accent-border);
+  background: rgb(242 166 59 / 0.06);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  min-width: 184px;
+  transition: background-color var(--t-fast) var(--ease);
+}
+.ledger-ticket:hover { background: rgb(242 166 59 / 0.14); color: var(--text); }
+.lt-kicker { font-size: 11px; color: var(--accent); font-weight: 600; letter-spacing: 0.04em; }
+.lt-title { font-size: 16px; color: var(--text); }
+.lt-sub { font-size: 11.5px; color: var(--text-2); }
+
+/* Sections & Charts */
+.sec { padding: 18px 22px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; align-content: start; }
+.sec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 14px; }
+.sec-sub { font-size: 12.5px; font-weight: 400; color: var(--text-3); }
+.avg-key { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-2); }
+.avg-key i { width: 16px; border-top: 1.5px dashed var(--ad); }
+
 .plot { position: relative; }
-.chart { position: relative; height: 240px; margin-left: 40px; }
+.chart { position: relative; height: 196px; margin-left: 38px; }
 .gl { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line-soft); pointer-events: none; }
-.tick { position: absolute; left: -40px; top: -9px; width: 32px; text-align: right; font-size: 11px; color: var(--text-3); }
-.avg-line { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--ad); z-index: 1; pointer-events: none; }
-.cols { position: absolute; inset: 0; display: grid; gap: 6px; align-items: end; }
+.tick { position: absolute; left: -38px; top: -8px; width: 30px; text-align: right; font-size: 11px; color: var(--text-3); }
+.avg-line { position: absolute; left: 0; right: 0; border-top: 1.5px dashed var(--ad); z-index: 2; pointer-events: none; }
+.cols { position: absolute; inset: 0; display: grid; gap: 5px; align-items: end; }
 .cols.dense { gap: 2px; }
-.col { height: 100%; padding: 0; border: 0; background: transparent; cursor: default; display: flex; align-items: flex-end; justify-content: center; }
-.col i { display: block; width: 100%; max-width: 48px; border-radius: 5px 5px 1px 1px; transition: height var(--t-mid) var(--ease), filter var(--t-fast) var(--ease); }
+.col { height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: flex-end; justify-content: center; }
+.col i { display: block; width: 100%; max-width: 32px; border-radius: 4px 4px 1px 1px; transition: height var(--t-mid) var(--ease), filter var(--t-fast) var(--ease); }
 .col i.now { background: var(--accent); }
-.col i.hi { background: color-mix(in srgb, var(--accent) 72%, transparent); }
-.col i.lo { background: color-mix(in srgb, var(--accent) 36%, transparent); }
-.col:hover i, .col:focus-visible i { filter: brightness(1.22); }
-.col:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
-.x-labels { margin: 8px 0 0 40px; display: grid; gap: 6px; font-size: 11px; color: var(--text-3); }
+.col i.hi { background: rgb(242 166 59 / 0.68); }
+.col i.lo { background: rgb(242 166 59 / 0.28); }
+.col:hover i, .col:focus-visible i { filter: brightness(1.24); }
+.x-labels { margin: 7px 0 0 38px; display: grid; gap: 5px; font-size: 11px; color: var(--text-3); }
 .x-labels.dense { gap: 2px; }
-.x-labels span { text-align: center; white-space: nowrap; overflow: visible; display: flex; justify-content: center; }
-.x-labels .now { color: var(--accent); }
-.tooltip { position: absolute; top: -8px; transform: translateX(-50%); display: grid; padding: 7px 11px; border-radius: var(--r-sm); background: var(--surface-3); border: 1px solid var(--line-strong); font-size: 12px; white-space: nowrap; pointer-events: none; box-shadow: var(--shadow-md); z-index: 3; }
-.tooltip b { font-size: 14px; color: var(--text); }
-.tooltip span { color: var(--text-2); }
+.x-labels span { text-align: center; white-space: nowrap; display: flex; justify-content: center; }
+.x-labels .now { color: var(--accent); font-weight: 600; }
 
 .table-view summary { cursor: pointer; color: var(--text-3); width: max-content; }
-.table-scroll { max-height: 260px; overflow-y: auto; margin-top: 8px; }
+.table-scroll { max-height: 240px; overflow-y: auto; margin-top: 8px; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th { text-align: left; font-weight: 500; color: var(--text-2); padding: 6px 8px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); }
 td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
 .num { text-align: right; }
 
-/* 最常看 */
-.two { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: stretch; }
-.stack { display: grid; gap: 20px; grid-template-rows: auto 1fr; min-width: 0; }
-.top { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.top-row { display: flex; align-items: center; gap: 14px; }
-.rank { flex: 0 0 28px; text-align: center; font-size: 24px; font-weight: 700; line-height: 1; color: var(--text-3); opacity: 0.6; font-variant-numeric: tabular-nums; }
-.top-row.first .rank { color: var(--accent); opacity: 1; }
-.thumb { flex: 0 0 40px; height: 60px; border-radius: 5px; overflow: hidden; display: grid; place-items: center; font-size: 12px; color: rgb(255 255 255 / 0.65); }
-.thumb img { width: 100%; height: 100%; object-fit: cover; }
-.top-main { flex: 1; min-width: 0; display: grid; gap: 6px; }
-.top-label { display: flex; align-items: baseline; gap: 10px; }
-.top-label .name { flex: 1; min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.val { font-size: 13px; color: var(--text-2); white-space: nowrap; }
-.val b { color: var(--text); }
-.track { height: 6px; border-radius: 3px; background: #221f1c; overflow: hidden; }
-.track i { display: block; height: 100%; border-radius: 3px; background: color-mix(in srgb, var(--accent) 50%, transparent); }
-.top-row.first .track i { background: var(--accent); }
+/* Asymmetric Split */
+.split { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
 
-/* 分类 */
-.cat-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px; }
-.cat-bar span { flex: 1 1 0; min-width: 3px; }
-.cat-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
-.cat-list li { display: flex; align-items: center; gap: 8px; font-size: 14px; min-width: 0; }
-.cat-list i { flex: 0 0 10px; height: 10px; border-radius: 3px; }
+.top-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  background: linear-gradient(90deg, rgb(242 166 59 / 0.1), var(--surface-0) 65%);
+  border: 1px solid var(--accent-border);
+}
+.top-hero .rank { font-size: 28px; color: var(--accent); opacity: 1; }
+.top-hero .track i { background: var(--accent); }
+
+.top { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; min-width: 0; }
+.top-row { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 4px 6px; border-radius: var(--r-sm); }
+.top-row:hover { background: rgb(244 239 230 / 0.03); }
+.rank { flex: 0 0 28px; text-align: center; font-size: 21px; line-height: 1; color: var(--text-3); opacity: 0.7; font-variant-numeric: tabular-nums; }
+.thumb { flex: 0 0 38px; height: 57px; border-radius: 5px; overflow: hidden; display: grid; place-items: center; font-size: 12px; color: rgb(255 255 255 / 0.65); }
+.thumb.lg { flex-basis: 56px; height: 84px; border-radius: 6px; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+.top-main { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.top-label { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; min-width: 0; }
+.top-label .name { flex: 1; min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top-label .hero-name { font-size: 15.5px; }
+.val { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+.val b { color: var(--text); }
+.track { height: 5px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.track i { display: block; height: 100%; border-radius: 99px; background: rgb(242 166 59 / 0.56); }
+
+/* Merged Habits Panel */
+.habits { display: flex; flex-direction: column; justify-content: space-between; gap: 18px; }
+.habit-block { display: grid; gap: 12px; }
+.hairline { height: 1px; background: var(--line-soft); }
+.cat-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; gap: 2px; }
+.cat-bar span { flex: 1 1 0; min-width: 4px; }
+.cat-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 16px; }
+.cat-list li { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+.cat-list i { flex: 0 0 9px; height: 9px; border-radius: 2.5px; }
 .cat-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cat-share { font-size: 12px; color: var(--text-2); white-space: nowrap; }
 
-/* 星期 */
-.wd { list-style: none; margin: 0; padding: 0; min-height: 160px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
-.wd li { display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 6px; min-width: 0; }
-.wd i { align-self: end; width: 100%; max-width: 36px; border-radius: 6px 6px 2px 2px; background: #4a443d; }
+.peak-note { font-size: 12.5px; color: var(--accent); font-weight: 600; }
+.wd { list-style: none; margin: 0; padding: 0; height: 128px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.wd li { display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 5px; min-width: 0; }
+.wd i { align-self: end; width: 100%; max-width: 28px; border-radius: 5px 5px 2px 2px; background: var(--surface-3); }
 .wd i.best { background: var(--accent); }
 .wd-val { font-size: 11px; color: var(--text-3); }
-.wd-name { font-size: 13px; color: #d9d2c8; white-space: nowrap; }
+.wd-name { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+.wd-val.peak, .wd-name.peak { color: var(--accent); font-weight: 600; }
 
-/* 热力图 */
-.heat-scroll { overflow-x: auto; padding-top: 4px; }
+/* Heatmap */
+.heat-scroll { overflow-x: auto; padding-top: 2px; }
 .heat-plot { width: max-content; }
 .months { display: grid; margin-left: 24px; column-gap: 3px; height: 18px; font-size: 11px; color: var(--text-3); }
 .months span { white-space: nowrap; }
 .heat-row { display: flex; gap: 6px; }
-.wd-labels { display: grid; grid-template-rows: repeat(7, 12px); row-gap: 3px; width: 18px; font-size: 10px; line-height: 12px; color: var(--text-3); }
-.heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 12px); grid-auto-columns: 12px; gap: 3px; }
-.cell { display: block; width: 12px; height: 12px; border-radius: 3px; }
+.wd-labels { display: grid; grid-template-rows: repeat(7, 13px); row-gap: 3px; width: 18px; font-size: 10.5px; line-height: 13px; color: var(--text-3); }
+.heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 13px); grid-auto-columns: 13px; gap: 3px; }
+.cell { display: block; width: 13px; height: 13px; padding: 0; border: 0; border-radius: 3px; cursor: pointer; }
+.cell:disabled { cursor: default; }
 .heat .cell:not(.pad):hover { outline: 1px solid var(--text); }
-.lv0 { background: #1d1a17; }
-.lv1 { background: color-mix(in srgb, var(--accent) 25%, #131110); }
-.lv2 { background: color-mix(in srgb, var(--accent) 45%, #131110); }
-.lv3 { background: color-mix(in srgb, var(--accent) 70%, #131110); }
+.lv0 { background: var(--surface-2); }
+.lv1 { background: rgb(242 166 59 / 0.22); }
+.lv2 { background: rgb(242 166 59 / 0.44); }
+.lv3 { background: rgb(242 166 59 / 0.7); }
 .lv4 { background: var(--accent); }
 .pad { background: transparent; }
-.legend { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--text-3); }
-.legend-note { margin-left: 8px; }
+.legend { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-3); }
 
-.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: var(--text-3); }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-3); }
 .foot .grow { flex: 1 1 320px; }
-.danger { color: #ff9c8c; }
 
-@media (max-width: 1000px) {
-  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .two { grid-template-columns: minmax(0, 1fr); }
+/* Clear Confirmation Dialog */
+.cd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgb(7 6 6 / 0.72);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
 }
+.cd-card {
+  width: min(380px, 100%);
+  padding: 20px 22px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-lg), var(--rim);
+  display: grid;
+  gap: 14px;
+}
+.cd-card h2 { font-size: 18px; }
+.cd-ops { display: flex; justify-content: flex-end; gap: 8px; }
+
+@media (max-width: 1080px) {
+  .ledger { grid-template-columns: minmax(0, 1fr); }
+  .ledger-stats { border-top: 1px solid var(--line-soft); }
+  .ledger-stat:first-child { border-left: 0; }
+  .ledger-ticket { border-left: 0; border-top: 1px dashed var(--accent-border); flex-direction: row; align-items: center; justify-content: space-between; }
+  .split { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 640px) {
   h1 { font-size: 26px; }
-  .kpis { gap: 10px; }
-  .kpi { padding: 14px; }
-  .k-value b { font-size: 32px; }
-  .sec { padding: 18px 16px; }
-  .chart { height: 180px; margin-left: 32px; }
-  .tick { left: -34px; width: 28px; }
-  .x-labels { margin-left: 32px; }
-  .cols { gap: 3px; }
-  .cols.dense, .x-labels.dense { gap: 1px; }
-  .x-labels { gap: 3px; }
+  .lbl-full { display: none; }
+  .lbl-short { display: inline; }
+  .seg { width: 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .seg button { padding: 0 4px; text-align: center; justify-content: center; }
+  .readout { width: 100%; text-align: center; }
+  .mob-year-pill { display: inline-flex; }
+  .ledger-ticket { display: none; }
+  .ledger-hero { padding: 14px 16px; }
+  .lh-num b { font-size: 34px; }
+  .ledger-stat { padding: 12px; }
+  .ls-val b { font-size: 20px; }
+  .ls-sub { display: none; }
+  .sec { padding: 15px 14px; }
+  .chart { height: 150px; margin-left: 30px; }
+  .tick { left: -32px; width: 26px; }
+  .x-labels { margin-left: 30px; }
+  .top-hero { gap: 10px; padding: 11px 12px; }
+  .top-hero .rank { font-size: 22px; flex-basis: 24px; }
+  .thumb.lg { flex-basis: 46px; height: 69px; }
+  .top-label { flex-wrap: wrap; }
+  .top-label .name { flex: 1 1 100%; }
   .cat-list { grid-template-columns: minmax(0, 1fr); }
-  .wd { gap: 6px; }
 }
 </style>

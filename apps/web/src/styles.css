@@ -37,6 +37,14 @@
   --ad-soft: rgb(130 159 255 / 0.13);
   --ad-text: #b8c8ff;
 
+  /* Harmonized cinema chart palette */
+  --cat-1: #f2a63b;
+  --cat-2: #d49b6a;
+  --cat-3: #7f97c8;
+  --cat-4: #65ab8c;
+  --cat-5: #c97b68;
+  --cat-6: #6f675e;
+
   /* Radii */
   --r-xs: 6px;
   --r-sm: 8px;
