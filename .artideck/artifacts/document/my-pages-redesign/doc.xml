@@ -1,0 +1,147 @@
+<doc>
+  <h1 id="ZD4Juqel">VodHub 收藏・更新日历・观看统计 重构技术设计规格书</h1>
+  <p id="1jNG0VKD">本文档固化 VodHub「我的」空间其余三个核心页面——<b>我的收藏</b>（<code>FavoritesView.vue</code>）、<b>更新日历</b>（<code>CalendarView.vue</code>）与<b>观看统计</b>（<code>StatsView.vue</code>）的重构设计与工程拆解，涵盖桌面端与移动端竖屏（≤ 640px）的完整交互、组件拆分、逻辑单测及验收标准，与已定稿的「我的追剧」（<code>FollowingView.vue</code>）保持统一的暖黑放映室视觉语言。</p>
+  <alert id="S5l0Ezu2" type="important">
+    <p><b>核心架构约束</b>：1）<b>零后端与 Schema 改动</b>，全部复用既有 <code>/api/favorites</code>、<code>/api/favorite-folders</code>、<code>/api/follows/:id</code>、<code>/api/calendar</code> 与 <code>/api/stats</code> 接口；2）彻底移除收藏页 232px 左侧常驻栏与原生 <code>prompt()</code>/<code>confirm()</code> 对话框，统一改用页面内联弹窗与移动端半屏底部抽屉；3）彻底移除更新日历固定 520px 高 7 列空网格，全面升级为「7 日索引胶囊 + 按日放映时间轴」；4）彻底移除观看统计中的硬编码色值与 6 色彩虹分类条，改用暖黑放映室语义色板与影院主数据带。</p>
+  </alert>
+  <h2 id="34KtLRyz">1. 现状诊断与重构目标</h2>
+  <table id="9jfW_r57">
+    <tr>
+      <th>
+        <p>页面</p>
+      </th>
+      <th>
+        <p>重构前痛点</p>
+      </th>
+      <th>
+        <p>定稿重构方向</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>我的收藏</b><br /><code>FavoritesView.vue</code></p>
+      </td>
+      <td>
+        <p>左侧 232px 固定分组栏打断单栏影院流；海报卡下方备注框导致网格行高参差；缺少「直接播放 / 一键追剧」衔接；分组管理依赖浏览器原生 <code>prompt()</code>/<code>confirm()</code>。</p>
+      </td>
+      <td>
+        <p>桌面端 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" board="fav-a-cinema">单栏影院流 + 片单胶囊带</ref>；移动端 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" board="r2-mob-fav-cards">单列紧凑横卡 + 半屏编辑抽屉</ref>。支持海报墙（齐底基线 + 悬停快捷操作）与笔记列表双视图切换。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>更新日历</b><br /><code>CalendarView.vue</code></p>
+      </td>
+      <td>
+        <p>桌面端强行 7 列等宽且 <code>min-height: 520px</code>，追剧稀疏时出现 4–5 列大片空白，有更列被挤窄导致片名与标签截断；移动端信息层级偏重。</p>
+      </td>
+      <td>
+        <p>桌面端 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" board="cal-a-timeline">周历索引胶囊 + 按日放映时间轴</ref>；移动端 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" board="r2-mob-cal-strip">7 日紧凑单行日期条 + 按日时间轴</ref>。支持点日期单日聚焦、自动折叠无更日与一键直达播放。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>观看统计</b><br /><code>StatsView.vue</code></p>
+      </td>
+      <td>
+        <p>顶部 4 块平权 KPI 卡片偏通用后台模板感；分类条 6 色彩虹配色与暖黑放映室割裂；存在硬编码色值（<code>#221f1c</code>/<code>#4a443d</code>）；移动端柱状图仅靠 hover 提示不友好。</p>
+      </td>
+      <td>
+        <p>桌面端 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" board="stats-a-ledger">影院观影档案流</ref>；移动端 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" board="r2-mob-stats-ledger">影院紧凑主卡 + 点击柱条读数 + 纵向深读</ref>。主数据带聚合总时长、一句话洞察与年度回顾票根；分类改用暖金/暖沙/靛蓝/鼠尾草协调色板。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="TdDoLM0O">2. 视觉体系与设计令牌对齐</h2>
+  <p id="TLlzqkJz">三页严格复用 <code>apps/web/src/styles.css</code> 中的暖黑放映室令牌（与 <code>FollowingView.vue</code> 完全一致），并仅在 <code>styles.css</code> 补充 6 个协调图表色令牌以替代 <code>StatsView.vue</code> 原先的硬编码与彩虹色：</p>
+  <codeblock id="iS0-mQWn" lang="css">/* Harmonized cinema chart palette (added to apps/web/src/styles.css :root) */
+--cat-1: #f2a63b; /* 放映琥珀金 */
+--cat-2: #d49b6a; /* 暖沙 */
+--cat-3: #7f97c8; /* 胶片冷靛 */
+--cat-4: #65ab8c; /* 鼠尾草绿 */
+--cat-5: #c97b68; /* 暖陶红 */
+--cat-6: #6f675e; /* 暖石岩灰 */</codeblock>
+  <ul id="pcY8T5r-">
+    <li><b>页头与导航</b>：三页统一采用 <code>30px</code> 衬线大标题（<code>.title-serif</code>）+ 单行精简摘要 + 右侧 <code>MyTabs.vue</code>（移动端转为紧凑页头 + 横向可滑胶囊）。</li>
+    <li><b>海报规范</b>：全站保持清晰 <code>2:3</code> 竖版海报与 <code>3.5px</code> 底缘进度细条，禁止拉伸模糊背景。</li>
+    <li><b>数字与对比度</b>：所有时长、集数、占比、日期与计数严格使用 <code>.mono</code>（<code>tabular-nums</code>），正文与次要信息维持 ≥ 4.5:1 对比度。</li>
+  </ul>
+  <h2 id="nuaCCq6v">3. 分页详细交互与组件拆解</h2>
+  <h3 id="qtbr3Cno">3.1 我的收藏（FavoritesView + FavoriteSheet + FolderDialog）</h3>
+  <p id="OBWa9Yl4">对照定稿画板 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" group="g-favorites">收藏桌面端</ref> 与 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" group="g-r2-mob-fav">收藏移动端</ref>：</p>
+  <ul id="APm3n5CN">
+    <li><b>顶部单行片单胶囊带</b>：结构与追剧页「本周动态条」同构（<code>--surface</code> 圆角条 + <code>1px solid var(--line)</code>），展示「全部收藏 / 各自定义片单 / 未分组」及对应片数；右侧提供「+ 新建片单」，当选中自定义片单时原地露出「重命名 / 删除片单」轻量按钮。</li>
+    <li><b>统一控制栏</b>：左侧状态筛选胶囊——<code>全部</code> / <code>还没看</code> / <code>看过</code> / <code>已在追</code>（新增 <code>following</code> 筛选态，无缝衔接追剧页）；右侧提供排序（最近收藏 / 最近更新 / 片名）与桌面端「海报墙 / 笔记列表」分段切换（沿用 <code>localStorage</code> 键 <code>vodhub.favView</code>）。</li>
+    <li>
+      <b>桌面端双视图</b>：
+      <ul>
+        <li><b>海报墙</b>：5 列均匀网格（窄屏自适应 3–4 列），每张卡固定底部基线（片名 + <code>⋯</code> 编辑 + 观看状态 + 单行截断备注/片单标签），悬停时海报底缘浮现「▶ 继续看 / 开始看」与「备注」快捷按钮。</li>
+        <li><b>笔记列表</b>：追剧页同款圆角卡片行（<code>52px 海报 | 片名+徽章+进度条 | 左侧琥珀竖线编辑式备注框 | ▶ 播放 / + 追剧 / 编辑</code>）。</li>
+      </ul>
+    </li>
+    <li><b>移动端竖屏（≤ 640px）</b>：默认呈现单列紧凑横卡流（左 <code>64×96px</code> 海报 + 右片名/徽章/单行备注 + 底部 38px 续播与「片单 / 备注」按钮）。</li>
+    <li><b>统一编辑抽屉与片单弹窗</b>：新建 <code>apps/web/src/components/favorites/FavoriteEditSheet.vue</code>（桌面端居中弹窗、移动端自动贴底半屏抽屉，与 <code>FollowBottomSheet.vue</code> 视觉完全一致）：提供片单胶囊点选、快速新建片单输入、200 字备注文本框、<b>「加入追剧提醒」开关</b>（直接调用 <code>api.follow</code> / <code>api.unfollow</code>）以及「取消收藏」按钮（支持页内撤销条恢复）；同步移除浏览器原生 <code>prompt()</code> 与 <code>confirm()</code>，改用组件内联表单与二次确认。</li>
+  </ul>
+  <h3 id="tUDivByT">3.2 更新日历（CalendarView）</h3>
+  <p id="R5LQFc5f">对照定稿画板 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" group="g-calendar">日历桌面端</ref> 与 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" group="g-r2-mob-cal">日历移动端</ref>：</p>
+  <ul id="hXgc-LHk">
+    <li><b>精简工具栏</b>：左侧周切换（<code>‹ 本周 11/30–12/06 ›</code> + 非本周时显示「回到本周」）+ 范围分段切换（<code>我追的剧 | 全站更新</code>）+ 单日筛选激活时显示「查看整周」复位胶囊；右侧精简 3 态图例（已更新 / TMDB 播出 / 规律预计）+ 「折叠无更日」开关（默认开启，记忆在组件态）。</li>
+    <li>
+      <b>7 日交互索引带</b>：
+      <ul>
+        <li>桌面端 7 列胶囊卡（展示日号、星期、更新部数与状态色点，今天高亮琥珀边框与暖金微渐变，无更日降低不透明度）；</li>
+        <li>移动端自动收紧为 7 列免横滑单行日期条（<code>一 30</code>–<code>日 06</code> + 底部圆点），确保单屏一眼纵览全周。</li>
+        <li>点击任意日期聚焦该日，再次点击同一日期恢复整周视图；切换周或范围时自动清空单日聚焦。</li>
+      </ul>
+    </li>
+    <li><b>按日放映时间轴</b>：仅展开有条目的日期（关闭折叠时无更日收拢为单行静默横条 <code>12/01 周二 · 暂无更新</code>）。每个有更日左侧展示大号衬线日号与星期锚点，右侧以双列（移动端单列）宽敞影院横卡展示：清晰 <code>2:3</code> 海报、完整片名、集数文案、状态徽章与采集时间/TMDB 标注，已更新条目直接提供「▶ 播放」按钮（今日新集为琥珀主按钮），未播/预计条目提供「详情」入口。</li>
+  </ul>
+  <h3 id="y8c7S5np">3.3 观看统计（StatsView）</h3>
+  <p id="D0RPNemE">对照定稿画板 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" group="g-stats">统计桌面端</ref> 与 <ref artboard="my-pages-redesign" to="58L5J4NoRPkuQ56wjyt79" group="g-r2-mob-stats">统计移动端</ref>：</p>
+  <ul id="aPFoLyrV">
+    <li><b>影院观影主数据带（Hero Ledger Ribbon）</b>：替代原先 4 块平权 KPI 卡片。桌面端采用 5 段横向丝带（左侧琥珀大号衬线总时长 + 一句话自动洞察如「日均 1.6 小时 · 周六最常看 · 完播率 88%」；中间 3 栏细线分隔「看过的剧 / 活跃天数 / 连续观看」；最右侧虚线票根区直达 <code>/stats/year</code> 年度回顾）。移动端折叠为上主时长 + 下 3 列等宽数据网格，年度回顾收进页头琥珀胶囊。</li>
+    <li><b>单一主视觉趋势图</b>：桌面与移动端均支持<b>悬停 + 点击（触屏友好）</b>即时更新右上角单日读数胶囊（如 <code>11 月 28 日 周六 · 2.4 小时</code>），保留虚线日均/月均基准线与可折叠无障碍数据表。</li>
+    <li>
+      <b>非对称双栏深读（桌面 <code>1.38fr : 1fr</code>，移动单列）</b>：
+      <ul>
+        <li>左栏「最常看的剧」：第 1 名以琥珀描边特写横卡 + <code>58px</code> 清晰海报 + 占本周期总时长百分比领衔，第 2–5 名以紧凑进度行顺排。</li>
+        <li>右栏「观影偏好与节律」合并单卡：上半为协调暖色分类占比条与图例，中间 <code>1px</code> 细线分隔，下半为一周 7 天迷你柱图（峰值日琥珀高亮）。</li>
+      </ul>
+    </li>
+    <li><b>琥珀金 365 天年度热力图</b>：保留最近一年按周列阵的 5 阶琥珀色块、窄屏自动右滚至最近几周，悬停/点击热力格同步更新读数提示；底部静默行保留「导出 CSV」与组件内二次确认的「清空统计」。</li>
+  </ul>
+  <h2 id="UiYONSKJ">4. 模块依赖与文件变更架构</h2>
+  <mermaid id="etU2y61B">flowchart TD
+  tokens[&quot;styles.css · 暖色图表令牌 (--cat-1..6)&quot;]
+  logic[&quot;lib/myPages.ts · 纯逻辑与计算模块&quot;]
+  tests[&quot;test/myPages.test.ts · Vitest 单元回归&quot;]
+  favSheet[&quot;components/favorites/FavoriteEditSheet.vue&quot;]
+  favView[&quot;views/FavoritesView.vue&quot;]
+  calView[&quot;views/CalendarView.vue&quot;]
+  statsView[&quot;views/StatsView.vue&quot;]
+
+  logic --&gt; tests
+  tokens --&gt; statsView
+  logic --&gt; favView
+  logic --&gt; calView
+  logic --&gt; statsView
+  favSheet --&gt; favView</mermaid>
+  <h2 id="Z4kzM_ck">5. 工程实施拆解与验证计划</h2>
+  <steps id="f9v2ookN">
+    <step id="s_f5uxvtvd" title="抽取纯逻辑模块并完成 TDD 单测">
+      <p>创建 <code>apps/web/src/lib/myPages.ts</code> 与 <code>apps/web/test/myPages.test.ts</code>，覆盖：收藏筛选与状态计数（含 <code>following</code> 态与分组统计）、日历按日折叠/单日聚焦与周汇总逻辑、统计主数据带洞察文案与完播率/占比计算及协调色板映射。所有函数先写红测再实现转绿。</p>
+    </step>
+    <step id="s_oytjjbgk" title="补充全局图表色令牌与收藏页重构">
+      <p>在 <code>apps/web/src/styles.css</code> 添加 <code>--cat-1..6</code>；新增 <code>FavoriteEditSheet.vue</code> 统一承接片单选择、快速建片单、备注编辑、追剧开关与删除确认；重构 <code>FavoritesView.vue</code> 为单栏片单胶囊带 + 双视图 + 移动端紧凑横卡流，彻底去除原生 <code>prompt()</code>/<code>confirm()</code>。</p>
+    </step>
+    <step id="s_nseq3cp9" title="重构更新日历页">
+      <p>重构 <code>CalendarView.vue</code>，落地 7 日交互索引带（桌面胶囊 / 移动单行免横滑）与按日放映时间轴，支持单日过滤、空日折叠切换、我追的剧/全站更新切换及直达播放。</p>
+    </step>
+    <step id="s_6v7ljpyn" title="重构观看统计页">
+      <p>重构 <code>StatsView.vue</code>，落地影院观影主数据带（含洞察与年度回顾票根）、点击/悬停双端可读柱状图、Top 1 海报领衔榜、合并式习惯卡、琥珀热力图及内联清空确认。</p>
+    </step>
+    <step id="s_ffyzv59x" title="全量测试、生产构建与真机视觉验收">
+      <p>运行 <code>pnpm -r test</code>、<code>pnpm -r typecheck</code> 与 <code>pnpm build</code>；启动本地服务对三个页面分别在桌面 1440×900 与手机 390×844 下验证真实渲染、交互与对比度，零报错、零溢出后交付。</p>
+    </step>
+  </steps>
+</doc>
+
