@@ -39,6 +39,7 @@ import type {
   Category,
   CollectRun,
   FollowingData,
+  FollowItem,
   KeywordSub,
   NotificationList,
   NotifyPrefs,
@@ -202,6 +203,7 @@ export const api = {
   following: () => request<FollowingData>('GET', '/api/following'),
   follow: (videoId: number, notify?: boolean) =>
     request<{ notify: boolean }>('PUT', `/api/follows/${videoId}`, notify === undefined ? {} : { notify }),
+  markFollowSeen: (videoId: number, ep: number) => request<FollowItem>('PUT', `/api/follows/${videoId}/seen`, { ep }),
   unfollow: (videoId: number) => request<{ ok: true }>('DELETE', `/api/follows/${videoId}`),
   addKeyword: (keyword: string) => request<KeywordSub[]>('POST', '/api/following/keywords', { keyword }),
   removeKeyword: (id: number) => request<KeywordSub[]>('DELETE', `/api/following/keywords/${id}`),

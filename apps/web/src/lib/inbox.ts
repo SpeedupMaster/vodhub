@@ -1,8 +1,12 @@
+import type { NotificationItem, NotificationList } from '@vodhub/shared';
 import { ref } from 'vue';
 import { api } from '../api.ts';
 
 /** 站内信未读数（顶栏角标），页面可见时每 2 分钟刷新一次 */
 export const unread = ref(0);
+export const inbox = ref<NotificationList | null>(null);
+export const inboxLoading = ref(false);
+export const inboxError = ref('');
 
 export async function refreshUnread() {
   try {
@@ -10,6 +14,43 @@ export async function refreshUnread() {
   } catch {
     // 未登录或网络问题：保持原值
   }
+}
+
+export async function loadInbox() {
+  inboxLoading.value = true;
+  inboxError.value = '';
+  try {
+    const res = await api.notifications();
+    inbox.value = res;
+    unread.value = res.unread;
+  } catch (e) {
+    inboxError.value = (e as Error).message;
+  } finally {
+    inboxLoading.value = false;
+  }
+}
+
+export async function markNotificationRead(n: NotificationItem) {
+  if (n.readAt) return;
+  n.readAt = new Date().toISOString();
+  if (inbox.value && inbox.value.unread > 0) {
+    inbox.value.unread -= 1;
+    unread.value = inbox.value.unread;
+  }
+  const res = await api.readNotifications([n.id]).catch(() => null);
+  if (res) {
+    unread.value = res.unread;
+    if (inbox.value) inbox.value.unread = res.unread;
+  }
+}
+
+export async function markAllNotificationsRead() {
+  if (!inbox.value || !inbox.value.unread) return;
+  const nowIso = new Date().toISOString();
+  await api.readAllNotifications();
+  for (const n of inbox.value.items) n.readAt ??= nowIso;
+  inbox.value.unread = 0;
+  unread.value = 0;
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;

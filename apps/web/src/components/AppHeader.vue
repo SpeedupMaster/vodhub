@@ -2,8 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
-import { unread, watchUnread } from '../lib/inbox.ts';
+import { watchUnread } from '../lib/inbox.ts';
 import { isAdmin, me, user } from '../lib/session.ts';
+import NotificationBell from './NotificationBell.vue';
 
 defineProps<{
   /** 播放页：平板取消吸顶，手机竖屏隐藏全局顶栏，改由播放器内返回键导航 */
@@ -114,10 +115,8 @@ async function logout() {
       </form>
 
       <div class="tools">
-        <RouterLink to="/following" class="nav-link" :class="{ on: isMyRoute }">
-          我的追剧
-          <span v-if="unread" class="dot-count mono" :aria-label="`${unread} 条未读通知`">{{ unread > 99 ? '99+' : unread }}</span>
-        </RouterLink>
+        <RouterLink to="/following" class="nav-link" :class="{ on: isMyRoute }">我的追剧</RouterLink>
+        <NotificationBell v-if="!me?.authRequired || user" />
         <RouterLink to="/history" class="nav-link" :class="{ on: route.path === '/history' }">观看记录</RouterLink>
         <RouterLink v-if="isAdmin" to="/admin" class="nav-link" :class="{ on: route.path.startsWith('/admin') }">管理</RouterLink>
         <template v-if="me?.authRequired && user">
@@ -196,19 +195,6 @@ async function logout() {
   background: var(--accent);
 }
 
-.dot-count {
-  margin-left: 5px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 18px;
-  text-align: center;
-}
 .plain { background: none; border: 0; cursor: pointer; }
 .who { gap: 7px; }
 .avatar {
