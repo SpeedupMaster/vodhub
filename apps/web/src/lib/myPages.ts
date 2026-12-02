@@ -1,4 +1,4 @@
-import type { CalendarDay, FavoriteItem, WatchStats } from '@vodhub/shared';
+import type { CalendarDay, FavoriteItem, WatchStats, WatchStatsTop } from '@vodhub/shared';
 import { WEEKDAYS, durText } from './duration.ts';
 
 export type FavoriteFolderFilter = 'all' | 'none' | number;
@@ -116,6 +116,26 @@ export function buildCategoryShares(
 export function topShowSharePct(itemSeconds: number, totalSeconds: number): number {
   if (totalSeconds <= 0 || itemSeconds <= 0) return 0;
   return Math.min(100, Math.round((itemSeconds / totalSeconds) * 100));
+}
+
+export function selectTopShows(
+  top: WatchStatsTop[],
+  opts?: { minSeconds?: number; limit?: number; expanded?: boolean },
+) {
+  const minSeconds = opts?.minSeconds ?? 60;
+  const limit = opts?.limit ?? 5;
+  const expanded = opts?.expanded ?? false;
+
+  const substantive = top.filter((t) => t.seconds >= minSeconds);
+  const pool = substantive.length > 0 ? substantive : top;
+  const visible = expanded ? pool : pool.slice(0, limit);
+
+  return {
+    first: visible[0] ?? null,
+    rest: visible.slice(1),
+    hiddenCount: Math.max(0, pool.length - visible.length),
+    totalShownPool: pool.length,
+  };
 }
 
 export function buildStatsInsight(stats: WatchStats, rangeDays: number): string {

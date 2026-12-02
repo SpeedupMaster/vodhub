@@ -1,10 +1,11 @@
-import type { CalendarDay, FavoriteItem, VideoCard, WatchStats } from '@vodhub/shared';
+import type { CalendarDay, FavoriteItem, VideoCard, WatchStats, WatchStatsTop } from '@vodhub/shared';
 import { describe, expect, it } from 'vitest';
 import {
   buildCategoryShares,
   buildStatsInsight,
   countFavoriteStatuses,
   filterFavorites,
+  selectTopShows,
   summarizeCalendarWeek,
   topShowSharePct,
   visibleCalendarDays,
@@ -141,5 +142,33 @@ describe('myPages — stats helpers', () => {
   it('calculates top show duration share percentage clamped 0..100', () => {
     expect(topShowSharePct(14.2 * 3600, 48.5 * 3600)).toBe(29);
     expect(topShowSharePct(500, 100)).toBe(100);
+  });
+
+  it('filters <60s preview noise and caps default top shows to 5 with expandable remainder', () => {
+    const top: WatchStatsTop[] = [
+      { video: video(1, 'S1'), seconds: 3960, episodes: 4, lastDay: '2026-11-24' },
+      { video: video(2, 'S2'), seconds: 1980, episodes: 1, lastDay: '2026-11-24' },
+      { video: video(3, 'S3'), seconds: 240, episodes: 3, lastDay: '2026-11-24' },
+      { video: video(4, 'S4'), seconds: 90, episodes: 1, lastDay: '2026-11-24' },
+      { video: video(5, 'S5'), seconds: 70, episodes: 1, lastDay: '2026-11-24' },
+      { video: video(6, 'S6'), seconds: 65, episodes: 1, lastDay: '2026-11-24' },
+      { video: video(7, 'Noise1'), seconds: 25, episodes: 2, lastDay: '2026-11-24' },
+      { video: video(8, 'Noise2'), seconds: 10, episodes: 1, lastDay: '2026-11-24' },
+    ];
+
+    const collapsed = selectTopShows(top);
+    expect(collapsed.first?.video.id).toBe(1);
+    expect(collapsed.rest.map((x) => x.video.id)).toEqual([2, 3, 4, 5]);
+    expect(collapsed.hiddenCount).toBe(1);
+    expect(collapsed.totalShownPool).toBe(6);
+
+    const expanded = selectTopShows(top, { expanded: true });
+    expect(expanded.rest.map((x) => x.video.id)).toEqual([2, 3, 4, 5, 6]);
+    expect(expanded.hiddenCount).toBe(0);
+
+    // Fallback when every entry is under 60s: still show them instead of blank
+    const onlyShort = selectTopShows(top.slice(6));
+    expect(onlyShort.first?.video.id).toBe(7);
+    expect(onlyShort.rest.map((x) => x.video.id)).toEqual([8]);
   });
 });

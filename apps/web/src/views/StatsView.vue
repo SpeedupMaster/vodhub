@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
 import MyTabs from '../components/MyTabs.vue';
 import { WEEKDAYS, dateLong, daysBetween, dur, durText, monthDay, weekdayOf } from '../lib/duration.ts';
-import { buildCategoryShares, buildStatsInsight, topShowSharePct } from '../lib/myPages.ts';
+import { buildCategoryShares, buildStatsInsight, selectTopShows, topShowSharePct } from '../lib/myPages.ts';
 
 const route = useRoute();
 const router = useRouter();
@@ -182,9 +182,15 @@ function inspectHeat(date: string, seconds: number) {
 
 // ---------------------------------------------------------------- 最常看 / 分类 / 星期
 
-const topMax = computed(() => Math.max(1, ...(data.value?.top.map((t) => t.seconds) ?? [1])));
-const topFirst = computed(() => data.value?.top[0] ?? null);
-const topRest = computed(() => data.value?.top.slice(1) ?? []);
+const topExpanded = ref(false);
+watch(range, () => {
+  topExpanded.value = false;
+});
+const topPack = computed(() => selectTopShows(data.value?.top ?? [], { expanded: topExpanded.value }));
+const topFirst = computed(() => topPack.value.first);
+const topRest = computed(() => topPack.value.rest);
+const topMax = computed(() => Math.max(1, topFirst.value?.seconds ?? 1));
+const showDur = (sec: number) => (sec > 0 && sec < 60 ? '不到 1 分钟' : durText(sec));
 const broken = reactive(new Set<number>());
 const TINTS = ['#3b2a20', '#23303f', '#2b3a2a', '#402626', '#33243d', '#1f3340'];
 const tint = (id: number) => TINTS[id % TINTS.length]!;
@@ -368,7 +374,7 @@ watch(
         <section class="panel sec" aria-labelledby="h-top">
           <div class="sec-head">
             <h2 id="h-top">最常看的剧 <span class="sec-sub">按实际播放时长排序</span></h2>
-            <span v-if="data.top.length" class="mono faint small">Top {{ data.top.length }}</span>
+            <span v-if="topPack.totalShownPool" class="mono faint small">Top {{ Math.min(topExpanded ? topPack.totalShownPool : 5, topPack.totalShownPool) }}</span>
           </div>
           <p v-if="!topFirst" class="faint small">这段时间没有观看记录。</p>
           <template v-else>
@@ -381,7 +387,7 @@ watch(
               <div class="top-main">
                 <div class="top-label">
                   <RouterLink :to="`/v/${topFirst.video.id}`" class="name hero-name">{{ topFirst.video.title }}</RouterLink>
-                  <span class="val mono"><b>{{ durText(topFirst.seconds) }}</b> · {{ topFirst.episodes }} 集</span>
+                  <span class="val mono"><b>{{ showDur(topFirst.seconds) }}</b> · {{ topFirst.episodes }} 集</span>
                 </div>
                 <span class="faint small">占本周期总时长 {{ topShowSharePct(topFirst.seconds, data.totals.seconds) }}% · 最近观看 {{ monthDay(topFirst.lastDay) }}</span>
                 <div class="track" aria-hidden="true"><i style="width: 100%" /></div>
@@ -398,12 +404,21 @@ watch(
                 <div class="top-main">
                   <div class="top-label">
                     <RouterLink :to="`/v/${t.video.id}`" class="name">{{ t.video.title }}</RouterLink>
-                    <span class="val mono"><b>{{ durText(t.seconds) }}</b> · {{ t.episodes }} 集</span>
+                    <span class="val mono"><b>{{ showDur(t.seconds) }}</b> · {{ t.episodes }} 集</span>
                   </div>
                   <div class="track" aria-hidden="true"><i :style="{ width: `${Math.max(3, (t.seconds / topMax) * 100)}%` }" /></div>
                 </div>
               </li>
             </ol>
+
+            <button
+              v-if="topPack.hiddenCount > 0 || topExpanded"
+              type="button"
+              class="top-more"
+              @click="topExpanded = !topExpanded"
+            >
+              {{ topExpanded ? '收起榜单' : `展开其余 ${topPack.hiddenCount} 部` }}
+            </button>
           </template>
         </section>
 
@@ -662,7 +677,7 @@ td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
 .num { text-align: right; }
 
 /* Asymmetric Split */
-.split { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
+.split { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 
 .top-hero {
   display: flex;
@@ -695,7 +710,20 @@ td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
 .track i { display: block; height: 100%; border-radius: 99px; background: rgb(242 166 59 / 0.56); }
 
 /* Merged Habits Panel */
-.habits { display: flex; flex-direction: column; justify-content: space-between; gap: 18px; }
+.habits { display: flex; flex-direction: column; gap: 20px; }
+.top-more {
+  justify-self: center;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-0);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.top-more:hover { border-color: var(--line-strong); color: var(--text); background: var(--surface-2); }
 .habit-block { display: grid; gap: 12px; }
 .hairline { height: 1px; background: var(--line-soft); }
 .cat-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; gap: 2px; }
