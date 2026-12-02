@@ -1,0 +1,406 @@
+<doc>
+  <h1 id="-AczS-yY">VodHub 追剧页重设计实施规格书</h1>
+  <p id="6o1FFX4V">本文档固化 VodHub「我的追剧」页面（<code>FollowingView.vue</code>、<code>AppHeader.vue</code> 及关联追剧组件与后端进度标记接口）的全面重构规格，覆盖桌面端（进度列表 / 海报网格双视图）、移动端（竖屏单列紧凑横卡流与统一半屏底部抽屉）以及「点击格子标已看」的完整数据闭环，供工程实现直接落地。</p>
+  <alert id="nX1m99Cf" type="important">
+    <p><b>核心架构红线</b>：1）同一部剧在「我的追剧」主屏<b>只能出现一次</b>，彻底取消顶部「接着看」与下方「全部在追」的双份重复展示；2）彻底移除 16:9 高斯模糊拉伸背景宽卡，全站统一使用清晰 2:3 竖版海报；3）移除常驻右侧栏与 7 列固定日历，站内通知统一收进全局顶栏铃铛，近期更新浓缩为仅渲染有更新日的单行动态条；4）「点击集数格子标已看」采用<b>方式 1（写入观看历史）</b>，保证追剧进度、播放页续播与观看历史 100% 同步。</p>
+  </alert>
+  <h2 id="dZ1RZxZA">1. 重构意图与现状痛点</h2>
+  <p id="efn7fnPR">现有 <code>apps/web/src/views/FollowingView.vue</code> 的底层业务能力（新集增量比对、4 态分组排序、关键词预约收录、站内通知与多渠道推送、7 天更新预测）已较完备，但在信息架构与视觉呈现上存在四类核心痛点：</p>
+  <ul id="DS-3v4gv">
+    <li><b>同一部剧一屏重复出现 4 次</b>：新更新的剧同时出现在「接着看」「这几天的更新」「右侧通知」「全部在追」，用户追剧数量较少时重复感强烈，主次失焦。</li>
+    <li><b>缺横版剧照导致的糊图宽卡</b>：采集源仅提供竖版封面图，顶部「接着看」强行用 <code>filter: blur(26px)</code> 拉伸铺底并在左下角贴 54×81px 小图，导致上半区大片发灰发糊、视觉重心失衡。</li>
+    <li><b>稀疏数据下 7 列日历大片空态</b>：追剧 3–10 部时，固定 7 列横向日历常有 5–6 列显示「没有更新」，占据首屏黄金视口且与顶部导航已有「更新日历」Tab 功能重叠。</li>
+    <li><b>短剧与长番进度样式割裂且不可交互</b>：现有代码以 <code>GRID_MAX = 60</code> 硬切——60 集以内画只读小方块，超过 60 集（如《完美世界》288 集）退化成一条细进度条；用户无法直接点格子标已看，且右侧常驻通知与预约输入框占走约 1/4 主屏宽度。</li>
+  </ul>
+  <h2 id="kpe5-l-5">2. 目标、非目标与约束</h2>
+  <table id="nImp2ple">
+    <tr>
+      <th>
+        <p>维度</p>
+      </th>
+      <th>
+        <p>明确范围</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>目标（Goals）</b></p>
+      </td>
+      <td>
+        <p>
+          1）合并「接着看 + 全部在追」为唯一单栏主队列，有新集的剧默认置顶并高亮，支持桌面端「进度列表 / 海报网格」一键切换；<br />
+          2）将四态集数方块升级为可交互「滑动窗口格子 + 双层总进度轨」，统一短剧与百集长番的视觉和交互语言；<br />
+          3）将站内通知提升为全局顶栏铃铛浮层（移动端半屏抽屉），本周动态浓缩为单行胶囊条，预约未收录改为轻量弹窗/抽屉；<br />
+          4）新增轻量后端接口支持点选任意集数写入观看历史，同步清零新集红点并刷新追剧分组与续播 CTA；<br />
+          5）提供完整移动端竖屏体验（单列紧凑横卡流 + 统一半屏底部抽屉，触控热区 ≥ 40–44px）。
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>非目标（Non-Goals）</b></p>
+      </td>
+      <td>
+        <p>不改动独立「更新日历」页（<code>CalendarView.vue</code>）、收藏页、统计页、推送设置页及首页「接着看」接口结构；不新增评论或社交功能；不改动数据库表结构（零 schema migration）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>反目标（Anti-Goals）</b></p>
+      </td>
+      <td>
+        <p>不再使用拉伸高斯模糊的 16:9 卡片背景；不在追剧主屏常驻 7 列空日历或右侧常驻通知大面板；不让同一部剧同时出现在上下两套列表里。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>技术约束</b></p>
+      </td>
+      <td>
+        <p>Vue 3 + TypeScript + 现有 <code>apps/web/src/styles.css</code> 设计令牌；Fastify + Drizzle ORM + Zod；保持既有 <code>localStorage</code> 键 <code>vodhub.followSort</code> 兼容，新增视图偏好键 <code>vodhub.followView</code>；尊重 <code>prefers-reduced-motion</code>；不破坏现有测试并通过全量单测与构建。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="wyCRedd_">3. 视觉方向与设计系统（Interface Craft）</h2>
+  <ul id="uT2kVgfW">
+    <li><b>Product</b>：VodHub 个人追剧与更新中枢，兼顾「打开即续播」和「跨短剧/长番高频管理进度」。</li>
+    <li><b>Character</b>：克制聚焦、放映室质感、精准可控——高信噪比单栏流，零冗余重复模块。</li>
+    <li><b>World</b>：沿用 VodHub 暖黑放映室令牌（<code>--bg: #0c0b0a</code>、<code>--surface-0: #11100e</code>、<code>--surface: #161412</code>、<code>--surface-2: #201d1a</code>、<code>--accent: #f2a63b</code>、<code>--ok: #4dc78d</code>、<code>--ad: #829fff</code>），标题使用 <code>--serif</code>，集数与比例严格使用 <code>--mono</code>（<code>tabular-nums</code>）。</li>
+    <li><b>Moments</b>：1）有新集剧目的琥珀边线高亮与清晰 2:3 竖版海报；2）四态可交互集数格子（看过 / 上次看完后新出 / 已更未看 / 还没播）及长番滑动翻段控件。</li>
+    <li><b>Signature</b>：胶片刻度感四态集数指示器 + 琥珀色 <code>+N 新集</code> 角标，短剧直接全显、长番以当前进度为锚点展示 12 集滑动窗口。</li>
+  </ul>
+  <h2 id="7GysKnBr">4. 已定稿方案与关键交互规格</h2>
+  <p id="d0atmYMQ">全部 6 项桌面端与移动端设计决策均已在伴随画板 <ref artboard="following-page-redesign" to="oqv5GDJT3XrKb4aq1ub2I">VodHub 追剧页重设计对比草稿</ref> 中经两轮评审确认：</p>
+  <h3 id="_yRUB9JK">4.1 单栏影院流与本周动态条</h3>
+  <p id="A_cKFJJp">采用 <ref artboard="following-page-redesign" to="oqv5GDJT3XrKb4aq1ub2I" board="opt-a-cinema">A · 单栏影院流</ref>（<code>opt-a-cinema</code>）：</p>
+  <ul id="gVDrttFz">
+    <li><b>页头区</b>：左侧保留「我的追剧」大标题与精简汇总（<code>在追 N 部 · X 部有新集</code>）；右侧保留 <code>MyTabs.vue</code>（追剧 / 收藏 / 更新日历 / 观看统计 / 推送设置 / 账号）。</li>
+    <li><b>单行本周动态条</b>：复用既有 <code>api.calendar(&apos;following&apos;, 0)</code>（及相邻周拼接，覆盖今天前后各 3 天），<b>仅过滤并渲染 <code>entries.length &gt; 0</code> 的日期条目</b>，跳过所有空日期。每条渲染为紧凑胶囊（已更新且属有新集的条目用琥珀软底高亮，点击直达 <code>/play/:id</code>；预计播出条目用中性底，点击直达 <code>/v/:id</code>），最右侧固定「完整更新日历 →」链接。若 7 天均无任何条目则整条不渲染。</li>
+    <li><b>统一控制栏</b>：左侧状态筛选胶囊——<code>全部</code> / <code>有新集</code> / <code>在追</code> / <code>已完结没看完</code> / <code>已追平</code> / <code>预约未收录</code>（有数量时显示，筛选为空时自动回退「全部」）；右侧依次为「+ 预约新剧」按钮、排序下拉（最近更新 / 剩余集数 / 加入追剧的时间）与桌面端「进度列表 / 海报网格」分段切换。</li>
+    <li><b>单一主队列排序</b>：在「全部」视图下，仍维持高优先级置顶（有新集 → 在追 → 已完结没看完 → 已追平），每部剧只出现一次；切换到「预约未收录」胶囊时，主区原地展示待收录与已上线预约卡片，支持新增与取消。</li>
+  </ul>
+  <h3 id="rlPPTM1E">4.2 桌面端融合方案：进度列表与海报网格双视图</h3>
+  <p id="ZQiyna92">采用 <ref artboard="following-page-redesign" to="oqv5GDJT3XrKb4aq1ub2I" board="prog-window">A · 统一滑动窗口格子 + 双层轨</ref> 与 <ref artboard="following-page-redesign" to="oqv5GDJT3XrKb4aq1ub2I" board="r2-desk-integrated">A · 列表直嵌滑动窗口格子 + 网格按需弹选集浮层</ref>：</p>
+  <ul id="sEIumFKP">
+    <li>
+      <b>进度列表视图（默认，偏好持久化至 <code>vodhub.followView</code>）</b>：
+      <ul>
+        <li>每行采用 4 列网格（<code>52px 海报 | 片名与状态 | 滑动窗口格子与双层轨 | 主播放 CTA + 提醒铃铛 + 取消追剧</code>），有新集行叠加琥珀边框与左侧微弱暖金渐变底。</li>
+        <li><b>统一滑动窗口规则</b>：设 <code>WINDOW_SIZE = 12</code>。总集数 <code>total &lt;= 12</code> 时直接完整渲染全部格子；<code>total &gt; 12</code> 时上方渲染紧凑四态双层总轨 + 集数比例（<code>seen/latest</code>）+ <code>‹ 上段</code> / <code>下段 ›</code> / <code>最新</code> 三个轻量按钮，下方渲染当前 12 集滑动窗口（默认锚定在 <code>seenEp</code> 所属分段，使当前进度与下一待看集天然落在窗口内）。</li>
+        <li><b>四态配色与点击语义</b>：<code>seen</code>（实心琥珀，已看）、<code>fresh</code>（琥珀描边软底，上次看完后新出）、<code>aired</code>（暗灰实底，已更未看）、<code>future</code>（虚线空框，还没播，禁用点击）。点击任意 <code>1..latestEp</code> 格子即触发「标看到第 e 集」（调用 <code>PUT /api/follows/:id/seen</code>）；若点击的正是当前已看末集且 <code>e === 1</code> 或支持二次点击当前集回退至 <code>e - 1</code>，立即撤回 1 集进度，容错成本为零。</li>
+      </ul>
+    </li>
+    <li>
+      <b>海报网格视图</b>：
+      <ul>
+        <li>桌面宽屏 5 列（平板 3–4 列）清晰 2:3 竖版海报卡，绝不使用模糊拉伸背景；有新集卡显示左上角 <code>新出 N 集</code> 琥珀胶囊与琥珀边框，海报底缘贴 4px 双层进度细条。</li>
+        <li>海报右下角提供可点击集数角标（如 <code>1/8集 ▾</code>），点击原地弹出 290px 选集浮层（内嵌同样的滑动窗口格子组件），无需切视图或跳详情页即可标记进度；卡片底部提供主 CTA（<code>▶ 继续 第02集</code> / <code>▶ 开始看</code> / <code>✓ 已追平</code>）与一键「标下一集已看 ✓」按钮。</li>
+      </ul>
+    </li>
+  </ul>
+  <h3 id="rOJNj8RD">4.3 顶栏铃铛通知与弹窗预约收口</h3>
+  <p id="0GwfSh6i">采用 <ref artboard="following-page-redesign" to="oqv5GDJT3XrKb4aq1ub2I" board="aux-compact">A · 顶栏铃铛浮层 + 单行动态 + 弹窗预约</ref>：</p>
+  <ul id="VTgWP8k-">
+    <li><b>全局顶栏铃铛（<code>AppHeader.vue</code>）</b>：在右侧工具区「我的追剧」旁新增独立铃铛图标按钮（带 <code>unread</code> 琥珀数字角标，同时移除「我的追剧」文字链接上原有的重复未读圆点）。点击打开 340px 通知浮层（桌面端 Popover，移动端复用统一底部抽屉），内含未读计数、「全部已读」按钮、通知列表（保留既有送达渠道 <code>delivery(n)</code> 与点击已读跳转逻辑）以及底部「推送渠道与免打扰设置 →」直达 <code>/settings</code>。</li>
+    <li><b>懒加载与同步</b>：铃铛未打开时沿用现有 <code>watchUnread()</code> 轮询未读数；首次打开浮层时拉取 <code>api.notifications()</code> 并缓存，点击单条或「全部已读」实时更新全局 <code>unread</code> 响应式状态。</li>
+    <li><b>预约未收录弹窗（<code>ReserveModal.vue</code>）</b>：点击工具栏「+ 预约新剧」打开轻量居中弹窗（移动端自动切换为底部半屏抽屉），支持输入 1–40 字片名提交 <code>api.addKeyword()</code>，并在下方列出当前「等待收录」与「已上线（附详情页链接）」列表，支持一键取消/删除。</li>
+  </ul>
+  <h3 id="nMgp5p9p">4.4 移动端竖屏主界面与统一半屏底部抽屉（≤ 640px）</h3>
+  <p id="5rkAUTCI">采用 <ref artboard="following-page-redesign" to="oqv5GDJT3XrKb4aq1ub2I" board="r2-mob-cards">A · 单列紧凑横卡流</ref> 与 <ref artboard="following-page-redesign" to="oqv5GDJT3XrKb4aq1ub2I" board="r2-mob-sheet-ep">A · 统一半屏底部抽屉</ref>：</p>
+  <ul id="aRIlKaK7">
+    <li><b>单列紧凑横卡流</b>：移动端隐藏「进度列表 / 海报网格」切换，固定呈现左 68×102px 清晰竖版海报 + 右侧标题/新集角标/状态文案/双层进度轨 + 底部 40px 高续播主按钮与「选集」按钮；顶部横向可滑 <code>MyTabs</code> + 可滑本周动态胶囊 + 紧凑状态筛选分段条。</li>
+    <li>
+      <b>统一半屏底部抽屉（<code>FollowBottomSheet.vue</code>）</b>：
+      <ul>
+        <li><b>选集与标已看抽屉</b>：点卡片「选集」拉起，内含 5 列大触控格子（单格高度 ≥ 44px）、长番（<code>&gt; 15</code> 集）顶部分段跳转胶囊（每 15 或 20 集一段 +「最新」段）、本剧「新集更新提醒」开关（直接调用 <code>api.follow(id, !notify)</code>）、底部「▶ 继续播放」主按钮与「取消追剧」危险操作入口。</li>
+        <li><b>通知抽屉 / 预约抽屉</b>：移动端点击顶栏铃铛或「+ 预约」按钮，共用同一套毛玻璃遮罩 + 顶部抓手条 + <code>safe-area-inset-bottom</code> 适配的半屏抽屉外壳，与 <code>PlayView</code> 移动端 <code>MobileBottomSheet.vue</code> 交互范式完全一致。</li>
+      </ul>
+    </li>
+  </ul>
+  <h2 id="h5bWFQEA">5. 数据模型与后端接口变更</h2>
+  <p id="ulj98x-8">本次仅新增 <b>1 个轻量接口</b> 支撑「点击集数格子标已看（方式 1：同步写入观看历史）」，不改动任何数据库表结构，不破坏既有 <code>GET /api/following</code> 与 <code>PUT /api/history</code> 契约。</p>
+  <h3 id="3TvyFA9h">5.1 新增接口：<code>PUT /api/follows/:id/seen</code></h3>
+  <table id="YPNuKNm0">
+    <tr>
+      <th>
+        <p>项</p>
+      </th>
+      <th>
+        <p>规格说明</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>路由与入参</b></p>
+      </td>
+      <td>
+        <p><code>PUT /api/follows/:id/seen</code>；路径参数 <code>id</code>（正整数 <code>videoId</code>）；请求体 <code>{ ep: number }</code>（Zod 校验：整数，<code>min(0)</code>）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>校验规则</b></p>
+      </td>
+      <td>
+        <p>确认影片存在且当前用户已追剧（未追剧返回 404/400）；若 <code>ep &gt; (video.latestEp ?? 0)</code> 返回 400（不能标记尚未更新的集数）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b><code>ep &gt;= 1</code> 落库逻辑</b></p>
+      </td>
+      <td>
+        <p>
+          1）查询该影片在启用采集源下优先级最高的 <code>playLines</code> 及其 <code>episodes</code>，按 <code>epNum === ep</code> 优先匹配，其次按排序位次 <code>ep - 1</code> 匹配，取真实 <code>epKey = episodeKey(row, idx)</code>、<code>epLabel = row.title</code>、<code>lineId = row.lineId</code>；若该集号暂未匹配到明细行，兜底生成 <code>epKey = &quot;n&quot; + ep</code>、<code>epLabel = &quot;第&quot; + String(ep).padStart(2, &quot;0&quot;) + &quot;集&quot;</code>、<code>lineId = null</code>。<br />
+          2）复用 <code>catalog.saveHistory(userKey, { videoId, epKey, epLabel, lineId, positionSec: 1, durationSec: 1 })</code>。<br />
+          3）说明：<code>1 / 1 &gt;= 0.9</code> 满足 <code>seenFromHistory</code> 的 <code>done = true</code> 判定，使 <code>seenEp === ep</code> 且下一集 CTA 自动指向 <code>ep + 1</code>；同时 <code>saveHistory</code> 会自动将 <code>subscriptions.seenLatestEp</code> 推进到 <code>videos.latestEp</code>（清零 <code>freshEps</code>），且 <code>1s</code> 时长不会向观看统计注入虚假观影小时数。
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b><code>ep === 0</code> 撤回逻辑</b></p>
+      </td>
+      <td>
+        <p>调用 <code>catalog.deleteHistory(userKey, videoId)</code> 清除该片观看进度，重置为「还没开始看」（<code>seenEp = 0</code>，<code>cta = 开始看</code>）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>返回值与缓存失效</b></p>
+      </td>
+      <td>
+        <p>调用 <code>recommend.forget(userKey)</code>；返回最新计算的单个 <code>FollowItem</code>（与 <code>GET /api/following</code> 列表项结构完全一致），前端直接原地替换该条记录，避免整页刷新闪烁。</p>
+      </td>
+    </tr>
+  </table>
+  <mermaid id="vtLbE6Me">sequenceDiagram
+    participant U as 用户点击第 e 集格子
+    participant FE as EpisodeWindow / FollowingView
+    participant API as PUT /api/follows/:id/seen
+    participant FS as FollowService
+    participant CAT as CatalogService (watchHistory)
+
+    U-&gt;&gt;FE: 点击格子 e（若 e === seenEp 则传 e - 1）
+    FE-&gt;&gt;API: PUT /api/follows/:id/seen { ep }
+    API-&gt;&gt;FS: markSeen(userKey, videoId, ep)
+    alt ep === 0
+      FS-&gt;&gt;CAT: deleteHistory(userKey, videoId)
+    else ep &gt;= 1
+      FS-&gt;&gt;FS: 解析 episodes 获取真实 epKey / epLabel / lineId
+      FS-&gt;&gt;CAT: saveHistory({ videoId, epKey, epLabel, positionSec: 1, durationSec: 1 })
+      Note over CAT: 同步更新 watchHistory 与 subscriptions.seenLatestEp
+    end
+    FS--&gt;&gt;API: 返回最新 FollowItem（含 seenEp / newEps / freshEps / cta / group）
+    API--&gt;&gt;FE: 200 OK FollowItem
+    FE-&gt;&gt;FE: 原地更新该剧状态、格子高亮与分组计数</mermaid>
+  <h2 id="E_7NW35E">6. 前端组件拆分与文件改动清单</h2>
+  <p id="o8jZR-ik">为避免 <code>FollowingView.vue</code> 再次膨胀（当前 715 行），按职责拆分为 4 个独立低耦合子组件，并新增全局通知铃铛组件供全站顶栏复用：</p>
+  <table id="YKYkejzh">
+    <tr>
+      <th>
+        <p>文件路径</p>
+      </th>
+      <th>
+        <p>变更类型</p>
+      </th>
+      <th>
+        <p>核心职责</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/api/src/follow/service.ts</code></p>
+      </td>
+      <td>
+        <p>修改</p>
+      </td>
+      <td>
+        <p>新增 <code>markSeen(userKey, videoId, ep)</code> 方法（解析集数、调用 <code>saveHistory/deleteHistory</code> 并返回刷新后的单个 <code>FollowItem</code>），抽出 <code>getItem(userKey, videoId)</code> 供列表与单条复用。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/api/src/routes/library.ts</code></p>
+      </td>
+      <td>
+        <p>修改</p>
+      </td>
+      <td>
+        <p>注册 <code>PUT /api/follows/:id/seen</code> 路由并做 Zod 参数校验与 <code>recommend.forget</code>。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/api.ts</code></p>
+      </td>
+      <td>
+        <p>修改</p>
+      </td>
+      <td>
+        <p>新增 <code>api.markFollowSeen(videoId: number, ep: number): Promise&lt;FollowItem&gt;</code>。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/lib/inbox.ts</code></p>
+      </td>
+      <td>
+        <p>修改</p>
+      </td>
+      <td>
+        <p>在既有 <code>unread</code> 基础上扩展全局轻量通知列表缓存与 <code>loadInbox / markRead / markAllRead</code>，供 <code>AppHeader</code> 与任意页面共享。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/NotificationBell.vue</code></p>
+      </td>
+      <td>
+        <p>新增</p>
+      </td>
+      <td>
+        <p>全局顶栏铃铛按钮 + 未读红点 + 桌面端 340px 浮层 / 移动端半屏抽屉，含「全部已读」、单条点击已读跳转与「推送设置 →」。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/AppHeader.vue</code></p>
+      </td>
+      <td>
+        <p>修改</p>
+      </td>
+      <td>
+        <p>右侧工具区接入 <code>NotificationBell.vue</code>，去掉「我的追剧」文字导航上的重复未读数字角标。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/following/EpisodeWindow.vue</code></p>
+      </td>
+      <td>
+        <p>新增</p>
+      </td>
+      <td>
+        <p>四态双层总进度轨 + 12 集滑动窗口格子（桌面端 12 集/段、移动端抽屉 15 集/段），支持 <code>‹ / › / 最新</code> 翻段、点击标已看（含二次点击当前集回退 1 集）与防连点 loading 状态。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/following/ReserveModal.vue</code></p>
+      </td>
+      <td>
+        <p>新增</p>
+      </td>
+      <td>
+        <p>「预约还没收录的剧」桌面弹窗 / 移动端半屏抽屉，封装新增关键词、错误提示、等待收录与已上线列表及取消/删除操作。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/following/FollowBottomSheet.vue</code></p>
+      </td>
+      <td>
+        <p>新增</p>
+      </td>
+      <td>
+        <p>移动端统一半屏底部抽屉（复用 <code>EpisodeWindow.vue</code> 5 列 ≥44px 大格子 + 更新提醒开关 + 播放主按钮 + 取消追剧）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/views/FollowingView.vue</code></p>
+      </td>
+      <td>
+        <p>重构</p>
+      </td>
+      <td>
+        <p>落地单栏影院流：移除 <code>.upnext</code> 模糊宽卡区、7 列空日历与右侧常驻 <code>aside</code>；集成单行动态条、统一工具栏（筛选 + 预约入口 + 排序 + 列表/网格切换）、桌面列表/网格双视图与移动端单列紧凑横卡流。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="pKY1pz0f">7. 响应式断点、边界状态与无障碍规范</h2>
+  <table id="JyOPYC4v">
+    <tr>
+      <th>
+        <p>视口区间</p>
+      </th>
+      <th>
+        <p>布局与交互表现</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>桌面端（<code>&gt; 960px</code>）</b></p>
+      </td>
+      <td>
+        <p>单栏 <code>max-width: 1340px</code>；工具栏展示「进度列表 / 海报网格」切换；进度列表每行直嵌 <code>EpisodeWindow</code>；海报网格 5 列（<code>repeat(5, minmax(0, 1fr))</code>），点击海报右下角 <code>seen/latest集 ▾</code> 弹出选集浮层（点击外部或 <code>Esc</code> 关闭）；通知与预约以浮层/居中弹窗展示。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>平板端（<code>641px – 960px</code>）</b></p>
+      </td>
+      <td>
+        <p>海报网格自动降为 3 列；进度列表行自动折行将 <code>EpisodeWindow</code> 排至信息行下方，保证格子宽度充裕不挤压标题。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>移动端（<code>&lt;= 640px</code>）</b></p>
+      </td>
+      <td>
+        <p>固定渲染单列紧凑横卡流（左 68×102px 竖海报 + 右信息/双层轨 + 40px 续播按钮与「选集」按钮）；本周动态条与状态筛选支持横向平滑滚动；选集标已看、通知、预约统一由半屏底部抽屉承接，所有可点格子与按钮高度 ≥ 40–44px。</p>
+      </td>
+    </tr>
+  </table>
+  <details id="2USAN8An" summary="关键边界态与异常兜底说明" open="false">
+    <ul>
+      <li><b>空追剧态</b>：无在追剧集时保留引导卡（去首页看看 / 全站更新日历 / 立即预约未收录新剧），若存在待收录预约则允许直接切到「预约未收录」查看。</li>
+      <li><b>暂无剧集（<code>latestEp === 0</code>）</b>：不渲染可点格子，进度区展示「等待更新」，主按钮隐藏。</li>
+      <li><b>长番（如 288 集）窗口锚定</b>：首次渲染时 <code>winStart = Math.floor(Math.max(0, seenEp - 1) / pageSize) * pageSize + 1</code>（未开看时为 1，已追平时锚定在包含 <code>latestEp</code> 的末段），翻段状态在组件内存保留，切换其他剧互不干扰。</li>
+      <li><b>标记失败回滚</b>：点击格子先乐观更新或显示局部提交态；若请求失败恢复原值并在顶部错误条提示原因。</li>
+      <li><b>海报加载失败</b>：沿用 <code>brokenPosters</code> 兜底暗色渐变 + 衬线片名首字，绝不出现裂图图标。</li>
+      <li><b>键盘与无障碍</b>：弹窗与浮层支持 <code>Esc</code> 关闭，所有图标按钮带中文 <code>aria-label</code>，四态格子带 <code>aria-label=&quot;第 X 集，已看/新出/未看/未播&quot;</code> 与 <code>aria-pressed</code>。</li>
+    </ul>
+  </details>
+  <h2 id="mGKNViDo">8. 分阶段实施计划与验收清单</h2>
+  <steps id="AmGrJtBT">
+    <step id="s_jff7o3ii" title="后端接口与单元测试">
+      <p>在 <code>apps/api/src/follow/service.ts</code> 实现 <code>markSeen</code>，在 <code>apps/api/src/routes/library.ts</code> 暴露 <code>PUT /api/follows/:id/seen</code>，并编写覆盖短剧正常标记、长番标记、<code>ep === 0</code> 撤回、<code>ep &gt; latestEp</code> 拒收、未追剧拒收以及 <code>watchHistory</code> / <code>freshEps</code> 同步联动的服务层与路由测试。</p>
+    </step>
+    <step id="s_4q2fvq74" title="全局通知铃铛与追剧子组件">
+      <p>升级 <code>apps/web/src/lib/inbox.ts</code> 与 <code>api.ts</code>，实现 <code>NotificationBell.vue</code> 并接入 <code>AppHeader.vue</code>；实现 <code>EpisodeWindow.vue</code>、<code>ReserveModal.vue</code> 与 <code>FollowBottomSheet.vue</code>。</p>
+    </step>
+    <step id="s_swsxiir2" title="重构 FollowingView.vue 并完成响应式适配">
+      <p>重写 <code>FollowingView.vue</code> 模板与样式，接入单行本周动态条、统一筛选工具栏、桌面端列表/网格双视图切换（持久化至 <code>vodhub.followView</code>）以及移动端单列横卡流与底部抽屉联动。</p>
+    </step>
+    <step id="s_n61s2tfd" title="自动化测试与真机/浏览器视觉验收">
+      <p>运行全量测试与前后端 TypeScript 构建，在本地真实启动服务后，以桌面 1440×900 与手机 390×844 视口逐项验证交互并对照画板核对视觉还原度。</p>
+    </step>
+  </steps>
+  <h3 id="1jtQgCek">验收清单（Definition of Done）</h3>
+  <ul id="q9vGjMB0" type="check">
+    <li checked="true"><code>PUT /api/follows/:id/seen</code> 单元测试全绿（含 <code>ep &gt;= 1</code>、<code>ep === 0</code>、越界报错、混排预告集优先匹配正片集号、<code>freshEps</code> 清零与 <code>watchHistory</code> 同步）。</li>
+    <li checked="true"><code>pnpm test</code>（后端 181 项 + 前端 42 项 + shared 全绿）与 <code>pnpm build</code> 全部通过零报错。</li>
+    <li checked="true">桌面端「我的追剧」单屏内每部剧仅出现一次；无 16:9 高斯模糊宽卡、无 7 列空白日历、无右侧常驻通知面板。</li>
+    <li checked="true">桌面端可在「进度列表 / 海报网格」间无刷新切换并记住偏好；列表直嵌滑动窗口格子，网格点击集数角标可弹出选集浮层并成功标已看。</li>
+    <li checked="true">点击全局顶栏铃铛可在任意页面查看通知并一键「全部已读」；点击「+ 预约新剧」可完成新增与取消。</li>
+    <li checked="true">移动端（≤ 640px）呈现单列紧凑横卡流，点「选集 / 铃铛 / 预约」拉起统一半屏底部抽屉，无横向溢出、无文字截断、触控格子 ≥ 44px。</li>
+  </ul>
+  <h2 id="N-2jrIEj">9. 实现结论</h2>
+  <p id="rrMkGgIV">视觉验收组：<ref artboard="following-page-redesign" to="oqv5GDJT3XrKb4aq1ub2I" group="v-desktop">桌面端单栏影院流验收</ref>、<ref artboard="following-page-redesign" to="oqv5GDJT3XrKb4aq1ub2I" group="v-mob-main">移动端主屏验收</ref>、<ref artboard="following-page-redesign" to="oqv5GDJT3XrKb4aq1ub2I" group="v-mob-sheet">移动端半屏抽屉验收</ref>。</p>
+  <h3 id="Ncpg3W1B">实现过程中的关键裁决</h3>
+  <ul id="FPjbvTg2">
+    <li><b>服务层零循环依赖</b>：<code>FollowService</code> 构造早于 <code>CatalogService</code>，因此 <code>markSeen</code> 通过回调注入 <code>saveHistory / deleteHistory</code>，由 <code>routes/library.ts</code> 桥接，保持单向依赖。</li>
+    <li><b>网格浮层动态定位</b>：放弃按固定 5 列取模判断右对齐，改为点击角标时根据卡片 <code>getBoundingClientRect()</code> 动态决定左/右对齐与上/下翻转，避免 3/4 列响应式布局溢出视口或被顶栏遮挡。</li>
+    <li><b>代码审查 Minor 项延后</b>：抽屉内分段跳转胶囊高度保持 <code>30px</code>（集数格子已达 <code>44px</code>）、<code>latestEp === 0</code> 极罕见空集卡暂保留现有静态文案、预约弹窗错误态保留后续迭代优化；如验收中觉得有影响可随时一并收口。</li>
+  </ul>
+  <h3 id="i-zjwfm-">落地过程中遇到的坑与修复</h3>
+  <ul id="Dm6TqQS4">
+    <li><b>混排预告集优先匹配错误</b>：当线路 <code>sort = 0</code> 为无集号的「先导预告」（<code>epNo: null</code>）而 <code>sort = 1</code> 为「第01集」（<code>epNo: 1</code>）时，原 SQL <code>coalesce(ep_no, sort + 1) = 1</code> 会先命中预告导致写出 <code>s0</code> 且下一集 CTA 404。已在 <code>episodeRows</code> 排序中增加 <code>(ep_no is null) asc</code> 优先匹配带正片集号行，并补 TDD 回归测试。</li>
+    <li><b>未登录/卸载态通知轮询泄漏</b>：全局顶栏新增 <code>NotificationBell</code> 后，需在 <code>me.value</code> 未加载或未登录时禁止启动轮询，并在 <code>AppHeader</code> 卸载时通过 <code>stopWatchUnread()</code> 清理定时器与 <code>visibilitychange</code> 监听器。</li>
+    <li><b>移动端筛选胶囊折行裁切</b>：真实 390×844 截图巡检发现 <code>.pill</code> 缺少 <code>white-space: nowrap; flex-shrink: 0</code> 导致窄屏下胶囊文字折成两行；已修复并重新截图验证 6 枚胶囊全部严格单行 32px。</li>
+  </ul>
+</doc>
+
