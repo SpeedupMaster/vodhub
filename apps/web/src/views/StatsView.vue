@@ -445,7 +445,7 @@ watch(
 
           <div class="hairline" aria-hidden="true" />
 
-          <div class="habit-block">
+          <div class="habit-block habit-grow">
             <div class="sec-head">
               <h2>一周观影节律</h2>
               <span v-if="wdBest" class="peak-note">{{ wdBest.day }}最多 · {{ short(wdBest.seconds) }}</span>
@@ -677,7 +677,7 @@ td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
 .num { text-align: right; }
 
 /* Asymmetric Split */
-.split { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.split { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
 
 .top-hero {
   display: flex;
@@ -710,7 +710,9 @@ td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
 .track i { display: block; height: 100%; border-radius: 99px; background: rgb(242 166 59 / 0.56); }
 
 /* Merged Habits Panel */
-.habits { display: flex; flex-direction: column; gap: 20px; }
+.habits { display: flex; flex-direction: column; gap: 18px; }
+.habit-block { display: grid; gap: 12px; flex: none; }
+.habit-block.habit-grow { flex: 1; display: flex; flex-direction: column; }
 .top-more {
   justify-self: center;
   height: 30px;
@@ -724,7 +726,6 @@ td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
   transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 .top-more:hover { border-color: var(--line-strong); color: var(--text); background: var(--surface-2); }
-.habit-block { display: grid; gap: 12px; }
 .hairline { height: 1px; background: var(--line-soft); }
 .cat-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; gap: 2px; }
 .cat-bar span { flex: 1 1 0; min-width: 4px; }
@@ -735,7 +736,7 @@ td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
 .cat-share { font-size: 12px; color: var(--text-2); white-space: nowrap; }
 
 .peak-note { font-size: 12.5px; color: var(--accent); font-weight: 600; }
-.wd { list-style: none; margin: 0; padding: 0; height: 128px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.wd { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 128px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 .wd li { display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 5px; min-width: 0; }
 .wd i { align-self: end; width: 100%; max-width: 28px; border-radius: 5px 5px 2px 2px; background: var(--surface-3); }
 .wd i.best { background: var(--accent); }
