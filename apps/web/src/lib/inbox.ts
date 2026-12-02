@@ -45,15 +45,18 @@ export async function markNotificationRead(n: NotificationItem) {
 }
 
 export async function markAllNotificationsRead() {
-  if (!inbox.value || !inbox.value.unread) return;
+  if (!unread.value && !inbox.value?.unread) return;
   const nowIso = new Date().toISOString();
   await api.readAllNotifications();
-  for (const n of inbox.value.items) n.readAt ??= nowIso;
-  inbox.value.unread = 0;
+  if (inbox.value) {
+    for (const n of inbox.value.items) n.readAt ??= nowIso;
+    inbox.value.unread = 0;
+  }
   unread.value = 0;
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
+let visHandler: (() => void) | null = null;
 
 export function watchUnread() {
   if (timer) return;
@@ -61,7 +64,19 @@ export function watchUnread() {
   timer = setInterval(() => {
     if (document.visibilityState === 'visible') void refreshUnread();
   }, 120_000);
-  document.addEventListener('visibilitychange', () => {
+  visHandler = () => {
     if (document.visibilityState === 'visible') void refreshUnread();
-  });
+  };
+  document.addEventListener('visibilitychange', visHandler);
+}
+
+export function stopWatchUnread() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+  if (visHandler) {
+    document.removeEventListener('visibilitychange', visHandler);
+    visHandler = null;
+  }
 }

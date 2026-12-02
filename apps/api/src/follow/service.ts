@@ -387,7 +387,7 @@ export class FollowService {
       .innerJoin(videoSources, eq(videoSources.id, playLines.videoSourceId))
       .innerJoin(sources, eq(sources.id, videoSources.sourceId))
       .where(and(eq(videoSources.videoId, videoId), eq(sources.enabled, true), sql`coalesce(${episodes.epNo}, ${episodes.sort} + 1) = ${epNo}`))
-      .orderBy(desc(sources.weight), asc(playLines.sort));
+      .orderBy(sql`(${episodes.epNo} is null) asc`, desc(sources.weight), asc(sources.id), asc(videoSources.id), asc(playLines.sort), asc(episodes.sort));
   }
 
   private async keyFor(videoId: number, epNo: number) {

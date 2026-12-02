@@ -15,8 +15,10 @@ const error = ref('');
 const kwError = ref('');
 const brokenPosters = ref(new Set<number>());
 const markingIds = ref(new Set<number>());
+const notifyBusy = ref(new Set<number>());
 const reserveOpen = ref(false);
 const gridPopId = ref<number | null>(null);
+const gridPopAlign = ref({ right: false, down: false });
 const sheetVideoId = ref<number | null>(null);
 const isMobile = ref(false);
 
@@ -228,19 +230,34 @@ async function markNextOne(item: FollowItem) {
 }
 
 async function toggleNotify(i: FollowItem) {
+  const id = i.video.id;
+  if (markingIds.value.has(id) || notifyBusy.value.has(id)) return;
+  const nextBusy = new Set(notifyBusy.value);
+  nextBusy.add(id);
+  notifyBusy.value = nextBusy;
   try {
-    i.notify = (await api.follow(i.video.id, !i.notify)).notify;
+    const res = await api.follow(id, !i.notify);
+    const live = data.value?.items.find((x) => x.video.id === id);
+    if (live) live.notify = res.notify;
   } catch (e) {
     error.value = (e as Error).message;
+  } finally {
+    const done = new Set(notifyBusy.value);
+    done.delete(id);
+    notifyBusy.value = done;
   }
 }
 
 async function unfollow(i: FollowItem) {
   if (!confirm(`不再追《${i.video.title}》？`)) return;
-  await api.unfollow(i.video.id);
-  if (data.value) data.value.items = data.value.items.filter((x) => x.video.id !== i.video.id);
-  if (sheetVideoId.value === i.video.id) sheetVideoId.value = null;
-  if (gridPopId.value === i.video.id) gridPopId.value = null;
+  try {
+    await api.unfollow(i.video.id);
+    if (data.value) data.value.items = data.value.items.filter((x) => x.video.id !== i.video.id);
+    if (sheetVideoId.value === i.video.id) sheetVideoId.value = null;
+    if (gridPopId.value === i.video.id) gridPopId.value = null;
+  } catch (e) {
+    error.value = (e as Error).message;
+  }
 }
 
 async function addKeyword(kw: string) {
@@ -254,11 +271,32 @@ async function addKeyword(kw: string) {
 }
 
 async function removeKeyword(id: number) {
-  if (data.value) data.value.keywords = await api.removeKeyword(id);
+  kwError.value = '';
+  if (!data.value) return;
+  try {
+    data.value.keywords = await api.removeKeyword(id);
+  } catch (e) {
+    kwError.value = (e as Error).message;
+    error.value = (e as Error).message;
+  }
 }
 
-function toggleGridPop(videoId: number) {
-  gridPopId.value = gridPopId.value === videoId ? null : videoId;
+function toggleGridPop(videoId: number, e: MouseEvent) {
+  if (gridPopId.value === videoId) {
+    gridPopId.value = null;
+    return;
+  }
+  const card = (e.currentTarget as HTMLElement | null)?.closest('.grid-card');
+  if (card) {
+    const rect = card.getBoundingClientRect();
+    gridPopAlign.value = {
+      right: rect.left + 318 > window.innerWidth - 16,
+      down: rect.top < 250,
+    };
+  } else {
+    gridPopAlign.value = { right: false, down: false };
+  }
+  gridPopId.value = videoId;
 }
 
 function onDocClick(e: MouseEvent) {
@@ -493,13 +531,19 @@ function onKeydown(e: KeyboardEvent) {
         <!-- Desktop Poster Grid Mode (Crisp 2:3 Posters + On-Demand Episode Popover) -->
         <div v-else class="cinema-grid">
           <article
-            v-for="(i, idx) in visibleItems"
+            v-for="i in visibleItems"
             :key="i.video.id"
             class="grid-card"
-            :class="{ fresh: i.freshEps > 0 }"
+            :class="{ fresh: i.freshEps > 0, 'pop-open': gridPopId === i.video.id }"
           >
             <!-- On-demand floating sliding-window popover -->
-            <div v-if="gridPopId === i.video.id" class="grid-pop" :class="{ alignRight: (idx + 1) % 5 === 0 }" role="dialog" :aria-label="`${i.video.title} 快速选集标已看`">
+            <div
+              v-if="gridPopId === i.video.id"
+              class="grid-pop"
+              :class="{ alignRight: gridPopAlign.right, alignDown: gridPopAlign.down }"
+              role="dialog"
+              :aria-label="`${i.video.title} 快速选集标已看`"
+            >
               <div class="grid-pop-head">
                 <strong>{{ i.video.title }} · 点格子标已看</strong>
                 <button type="button" class="btn ghost small pop-x" aria-label="关闭选集浮层" @click="gridPopId = null">✕</button>
@@ -519,7 +563,7 @@ function onKeydown(e: KeyboardEvent) {
                 type="button"
                 class="grid-ep-trigger mono"
                 :aria-expanded="gridPopId === i.video.id"
-                @click.stop="toggleGridPop(i.video.id)"
+                @click.stop="toggleGridPop(i.video.id, $event)"
               >
                 {{ i.seenEp }}/{{ i.video.latestEp }}集 ▾
               </button>
@@ -832,6 +876,7 @@ h1 { margin: 0; font-size: 30px; }
   box-shadow: 0 0 0 1px rgb(242 166 59 / 0.14), var(--shadow-md);
 }
 .grid-card:hover { transform: translateY(-2px); border-color: var(--line-strong); }
+.grid-card.pop-open { z-index: 25; transform: none; }
 .grid-card.fresh:hover { border-color: var(--accent); }
 
 .grid-poster-wrap { position: relative; border-radius: var(--r-md) var(--r-md) 0 0; overflow: hidden; }
@@ -888,7 +933,7 @@ h1 { margin: 0; font-size: 30px; }
   bottom: calc(100% + 8px);
   width: 310px;
   max-width: calc(100vw - 32px);
-  z-index: 40;
+  z-index: 26;
   padding: 12px;
   border-radius: var(--r-md);
   background: var(--surface);
@@ -896,6 +941,7 @@ h1 { margin: 0; font-size: 30px; }
   box-shadow: var(--shadow-lg), var(--rim);
 }
 .grid-pop.alignRight { left: auto; right: 0; }
+.grid-pop.alignDown { bottom: auto; top: calc(100% + 8px); }
 .grid-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; font-size: 13px; }
 .pop-x { min-height: 24px; padding: 0 7px; font-size: 12px; }
 

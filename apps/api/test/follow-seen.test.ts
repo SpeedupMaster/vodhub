@@ -13,6 +13,7 @@ let handle: DbHandle;
 let app: FastifyInstance;
 let shortVideoId: number;
 let varietyVideoId: number;
+let mixedVideoId: number;
 let longVideoId: number;
 let unfollowedVideoId: number;
 
@@ -66,6 +67,23 @@ beforeAll(async () => {
     { lineId: lineVar!.id, sort: 2, label: '20261208期', epNo: null, url: 'http://test.local/var/3.m3u8' },
   ]);
 
+  // 2b. Mixed trailer (epNo: null, sort: 0) before Episode 1 (epNo: 1, sort: 1)
+  const [vMix] = await handle.db
+    .insert(videos)
+    .values({ title: '带预告的剧', titleNorm: '带预告的剧', latestEp: 3, totalEps: 3, isFinished: false })
+    .returning();
+  mixedVideoId = vMix!.id;
+  const [vsMix] = await handle.db
+    .insert(videoSources)
+    .values({ videoId: mixedVideoId, sourceId: src!.id, remoteVodId: '102b', remoteTitle: '带预告的剧' })
+    .returning();
+  const [lineMix] = await handle.db.insert(playLines).values({ videoSourceId: vsMix!.id, name: '混排线', sort: 0 }).returning();
+  await handle.db.insert(episodes).values([
+    { lineId: lineMix!.id, sort: 0, label: '先导预告', epNo: null, url: 'http://test.local/mix/trailer.m3u8' },
+    { lineId: lineMix!.id, sort: 1, label: '第01集', epNo: 1, url: 'http://test.local/mix/1.m3u8' },
+    { lineId: lineMix!.id, sort: 2, label: '第02集', epNo: 2, url: 'http://test.local/mix/2.m3u8' },
+  ]);
+
   // 3. Long-running show (latestEp = 288, no episode rows for ep 25 -> fallback)
   const [vLong] = await handle.db
     .insert(videos)
@@ -83,6 +101,7 @@ beforeAll(async () => {
   // Follow first 3 shows; simulate freshEps = 2 on shortVideoId
   await app.inject({ method: 'PUT', url: `/api/follows/${shortVideoId}`, payload: {} });
   await app.inject({ method: 'PUT', url: `/api/follows/${varietyVideoId}`, payload: {} });
+  await app.inject({ method: 'PUT', url: `/api/follows/${mixedVideoId}`, payload: {} });
   await app.inject({ method: 'PUT', url: `/api/follows/${longVideoId}`, payload: {} });
   await handle.db.update(subscriptions).set({ seenLatestEp: 6 }).where(eq(subscriptions.videoId, shortVideoId));
 });
@@ -157,6 +176,17 @@ describe('PUT /api/follows/:id/seen', () => {
       newEps: 1,
       history: { epKey: 's1', epLabel: '20261201期' },
       cta: { label: '看下一集', epKey: 's2' },
+    });
+  });
+
+  it('prioritizes numbered epNo over non-numbered trailer at sort 0 when marking ep 1', async () => {
+    const r = await putSeen(mixedVideoId, { ep: 1 });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      seenEp: 1,
+      newEps: 2,
+      history: { epKey: 'n1', epLabel: '第01集' },
+      cta: { label: '看 第 2 集', epKey: 'n2' },
     });
   });
 

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
-import { watchUnread } from '../lib/inbox.ts';
+import { stopWatchUnread, watchUnread } from '../lib/inbox.ts';
 import { isAdmin, me, user } from '../lib/session.ts';
 import NotificationBell from './NotificationBell.vue';
 
@@ -58,11 +58,22 @@ function onGlobalKey(e: KeyboardEvent) {
   searchInput.value?.select();
 }
 
+const canNotify = computed(() => Boolean(me.value && (!me.value.authRequired || user.value)));
+
+watch(
+  canNotify,
+  (allowed) => {
+    if (allowed) watchUnread();
+    else stopWatchUnread();
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
-  watchUnread();
   window.addEventListener('keydown', onGlobalKey);
 });
 onBeforeUnmount(() => {
+  stopWatchUnread();
   window.removeEventListener('keydown', onGlobalKey);
 });
 
@@ -116,7 +127,7 @@ async function logout() {
 
       <div class="tools">
         <RouterLink to="/following" class="nav-link" :class="{ on: isMyRoute }">我的追剧</RouterLink>
-        <NotificationBell v-if="!me?.authRequired || user" />
+        <NotificationBell v-if="canNotify" />
         <RouterLink to="/history" class="nav-link" :class="{ on: route.path === '/history' }">观看记录</RouterLink>
         <RouterLink v-if="isAdmin" to="/admin" class="nav-link" :class="{ on: route.path.startsWith('/admin') }">管理</RouterLink>
         <template v-if="me?.authRequired && user">

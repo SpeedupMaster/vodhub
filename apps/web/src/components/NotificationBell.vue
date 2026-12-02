@@ -37,7 +37,12 @@ async function openItem(n: NotificationItem) {
 }
 
 async function readAll() {
-  await markAllNotificationsRead();
+  inboxError.value = '';
+  try {
+    await markAllNotificationsRead();
+  } catch (e) {
+    inboxError.value = (e as Error).message;
+  }
 }
 
 function onDocClick(e: MouseEvent) {
