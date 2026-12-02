@@ -41,6 +41,17 @@ export function registerLibraryRoutes(app: FastifyInstance, ctx: AppContext) {
     return follow.status(req.userKey, videoId);
   });
 
+  app.put('/api/follows/:id/seen', async (req) => {
+    const { id: videoId } = idParam.parse(req.params);
+    const body = z.object({ ep: z.number().int().min(0) }).parse(req.body);
+    const item = await follow.markSeen(req.userKey, videoId, body.ep, {
+      saveHistory: (u, h) => catalog.saveHistory(u, h),
+      deleteHistory: (u, v) => catalog.deleteHistory(u, v),
+    });
+    recommend.forget(req.userKey);
+    return item;
+  });
+
   app.delete('/api/follows/:id', async (req) => {
     const { id: videoId } = idParam.parse(req.params);
     await follow.unfollow(req.userKey, videoId);

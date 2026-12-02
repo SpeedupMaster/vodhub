@@ -1,4 +1,4 @@
-import { episodeKey, escapeLike, normalizeTitle, type FollowItem, type FollowingData, type KeywordSub } from '@vodhub/shared';
+import { episodeKey, escapeLike, normalizeTitle, type FollowItem, type FollowingData, type HistoryEntry, type KeywordSub } from '@vodhub/shared';
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, sql } from 'drizzle-orm';
 import type { FetchLike } from '../collector/applecms.ts';
 import type { Collector, Logger } from '../collector/collector.ts';
@@ -116,6 +116,62 @@ export class FollowService {
     return row ?? null;
   }
 
+  private toFollowItem(sub: typeof subscriptions.$inferSelect, v: CardRow, h: History | null): FollowItem {
+    const c = classify(v, h);
+    const latest = v.latestEp ?? 0;
+    return {
+      video: toCard(v),
+      notify: sub.notify,
+      ...c,
+      freshEps: Math.min(c.newEps, Math.max(0, latest - (sub.seenLatestEp ?? latest))),
+      history: h ? { epKey: h.epKey, epLabel: h.epLabel } : null,
+      followedAt: sub.createdAt.toISOString(),
+    };
+  }
+
+  async getItem(userKey: string, videoId: number): Promise<FollowItem | null> {
+    const [row] = await this.db
+      .select({ sub: subscriptions, v: cardColumns, h: watchHistory })
+      .from(subscriptions)
+      .innerJoin(videos, eq(videos.id, subscriptions.videoId))
+      .leftJoin(watchHistory, and(eq(watchHistory.userKey, subscriptions.userKey), eq(watchHistory.videoId, subscriptions.videoId)))
+      .where(and(eq(subscriptions.userKey, userKey), eq(subscriptions.videoId, videoId)));
+    return row ? this.toFollowItem(row.sub, row.v as CardRow, row.h) : null;
+  }
+
+  async markSeen(
+    userKey: string,
+    videoId: number,
+    ep: number,
+    historyStore: {
+      saveHistory: (userKey: string, h: Omit<HistoryEntry, 'updatedAt'>) => Promise<void>;
+      deleteHistory: (userKey: string, videoId: number) => Promise<void>;
+    },
+  ): Promise<FollowItem> {
+    const [row] = await this.db
+      .select({ latestEp: videos.latestEp })
+      .from(subscriptions)
+      .innerJoin(videos, eq(videos.id, subscriptions.videoId))
+      .where(and(eq(subscriptions.userKey, userKey), eq(subscriptions.videoId, videoId)));
+    if (!row) throw new FollowError('还没有追这部剧');
+    const latest = row.latestEp ?? 0;
+    if (ep < 0 || !Number.isInteger(ep)) throw new FollowError('集数必须是非负整数');
+    if (ep > latest) throw new FollowError('不能标记尚未更新的集数');
+
+    if (ep === 0) {
+      await historyStore.deleteHistory(userKey, videoId);
+    } else {
+      const [epRow] = await this.episodeRows(videoId, ep);
+      const epKey = epRow ? episodeKey(epRow) : `n${ep}`;
+      const epLabel = epRow ? epRow.label : `第${String(ep).padStart(2, '0')}集`;
+      const lineId = epRow ? epRow.lineId : null;
+      await historyStore.saveHistory(userKey, { videoId, epKey, epLabel, lineId, positionSec: 1, durationSec: 1 });
+    }
+    const updated = await this.getItem(userKey, videoId);
+    if (!updated) throw new FollowError('还没有追这部剧');
+    return updated;
+  }
+
   async list(userKey: string): Promise<FollowingData> {
     const rows = await this.db
       .select({ sub: subscriptions, v: cardColumns, h: watchHistory })
@@ -124,18 +180,7 @@ export class FollowService {
       .leftJoin(watchHistory, and(eq(watchHistory.userKey, subscriptions.userKey), eq(watchHistory.videoId, subscriptions.videoId)))
       .where(eq(subscriptions.userKey, userKey))
       .orderBy(desc(videos.updatedAt));
-    const items: FollowItem[] = rows.map(({ sub, v, h }) => {
-      const c = classify(v, h);
-      const latest = v.latestEp ?? 0;
-      return {
-        video: toCard(v as CardRow),
-        notify: sub.notify,
-        ...c,
-        freshEps: Math.min(c.newEps, Math.max(0, latest - (sub.seenLatestEp ?? latest))),
-        history: h ? { epKey: h.epKey, epLabel: h.epLabel } : null,
-        followedAt: sub.createdAt.toISOString(),
-      };
-    });
+    const items: FollowItem[] = rows.map(({ sub, v, h }) => this.toFollowItem(sub, v as CardRow, h));
     // 分组内上次看过以后有更新的排前面，其余按更新时间
     items.sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || Number(b.freshEps > 0) - Number(a.freshEps > 0));
     return { items, keywords: await this.keywords(userKey) };
@@ -336,7 +381,7 @@ export class FollowService {
   /** 第 epNo 集的所有地址（启用中的源） */
   private async episodeRows(videoId: number, epNo: number) {
     return this.db
-      .select({ url: episodes.url, epNo: episodes.epNo, sort: episodes.sort, headers: sources.headers })
+      .select({ url: episodes.url, epNo: episodes.epNo, sort: episodes.sort, label: episodes.label, lineId: episodes.lineId, headers: sources.headers })
       .from(episodes)
       .innerJoin(playLines, eq(playLines.id, episodes.lineId))
       .innerJoin(videoSources, eq(videoSources.id, playLines.videoSourceId))
