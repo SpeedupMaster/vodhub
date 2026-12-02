@@ -726,6 +726,8 @@ h1 { margin: 0; font-size: 30px; }
   background: var(--surface);
   color: var(--text-2);
   font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all var(--t-fast) var(--ease);
 }
