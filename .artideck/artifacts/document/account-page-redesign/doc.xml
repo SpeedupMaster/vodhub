@@ -1,0 +1,88 @@
+<doc>
+  <h1 id="SnXURS3p">VodHub 账号页重构技术设计规格书</h1>
+  <p id="tHHl5R1l">本文档固化 VodHub「账号」（<code>AccountView.vue</code>、<code>SessionsCard.vue</code> 及关联安全弹窗组件）的重构设计与工程拆解，使其彻底告别老式 232px 左侧栏与 860px 窄主区，与「追剧 / 收藏 / 更新日历 / 观看统计 / 推送设置」五页全面对齐暖黑放映室单栏影院流语言。</p>
+  <alert id="qoXyhn1C" type="important">
+    <p><b>核心架构约束</b>：1）<b>零后端与 Schema 改动</b>，完全复用既有 <code>/api/account/*</code>、<code>/api/auth/me</code> 与 <code>/api/categories</code> 接口；2）取消 232px 左侧常驻锚点栏，升级为「顶部身份与安全状态带 + 双区等高影院卡 + 统一 520px 安全弹窗/移动半屏抽屉」；3）片库偏好由原生 checkbox 升级为可点击琥珀分类胶囊；4）彻底移除 <code>SessionsCard.vue</code> 中的浏览器原生 <code>confirm()</code>，全部改用内联二次确认。</p>
+  </alert>
+  <h2 id="hGVvub3M">1. 已定稿方案（对照对比画板）</h2>
+  <p id="f0phufkR">全部 3 项设计选择均已在画板 <ref artboard="account-page-redesign" to="4yqnPxBcqglMpWZn45F2K">VodHub 账号页重构对比草图</ref> 第一轮评审中确认：</p>
+  <table id="uIG0LTJ9">
+    <tr>
+      <th>
+        <p>维度</p>
+      </th>
+      <th>
+        <p>定稿方案</p>
+      </th>
+      <th>
+        <p>核心要点</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>桌面端整体布局</b></p>
+      </td>
+      <td>
+        <p><ref artboard="account-page-redesign" to="4yqnPxBcqglMpWZn45F2K" board="acc-a-cinema">A · 顶部身份状态带 + 双区等高影院卡</ref></p>
+      </td>
+      <td>
+        <p>30px 衬线页头 + <code>MyTabs</code>；顶部琥珀描边身份与安全状态带（头像、角色、时区钟表、片库显示比、2FA 余量、登录设备数 + 快捷「修改密码/设置密码」主按钮）；上区 <code>1.25fr : 1fr</code> 等高双卡（基本资料与片库胶囊 / 时区实时校准）；下区 <code>1fr : 1.25fr</code> 等高双卡（登录密码与 2FA 保护 / 登录设备管理；免密码模式优雅收拢为引导卡）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>密码与 2FA 交互</b></p>
+      </td>
+      <td>
+        <p><ref artboard="account-page-redesign" to="4yqnPxBcqglMpWZn45F2K" board="sec-a-sheet">A · 统一安全弹窗 / 移动半屏抽屉</ref></p>
+      </td>
+      <td>
+        <p>主屏仅展示密码与 2FA 状态及恢复码余量，零裸露空密码框；点击「修改密码 / 设置密码 / 开启 2FA / 管理 2FA」打开 <code>AccountSecuritySheet.vue</code>（桌面 520px 居中暖黑弹窗、移动 ≤ 640px 贴底半屏抽屉），完整承载密码强度实时评估、2FA 验密→扫码→确认→10 恢复码复制/下载、关闭 2FA 与重生成恢复码。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>移动端竖屏（≤ 640px）</b></p>
+      </td>
+      <td>
+        <p><ref artboard="account-page-redesign" to="4yqnPxBcqglMpWZn45F2K" board="mob-a-seg">A · 分段胶囊 + 半屏安全抽屉</ref></p>
+      </td>
+      <td>
+        <p>紧凑页头 + 自动居中的 <code>MyTabs</code> + 迷你身份状态卡 + <code>资料与偏好 / 安全与设备</code> 双段切换胶囊，点击改密或 2FA 自动滑起统一半屏底部抽屉，触控热区 ≥ 40px。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="WO6tBmZA">2. 模块拆分与工程架构</h2>
+  <mermaid id="X8Ij2ag4">flowchart TD
+  logic[&quot;lib/accountSettings.ts · 角色/强度/时区/片库纯逻辑&quot;]
+  tests[&quot;test/accountSettings.test.ts · Vitest 单元回归&quot;]
+  sheet[&quot;components/account/AccountSecuritySheet.vue · 统一改密与 2FA 弹窗/抽屉&quot;]
+  sessions[&quot;components/SessionsCard.vue · 内联二次确认设备卡&quot;]
+  view[&quot;views/AccountView.vue · 单栏影院流账号主视图&quot;]
+
+  logic --&gt; tests
+  logic --&gt; view
+  logic --&gt; sheet
+  logic --&gt; sessions
+  sheet --&gt; view
+  sessions --&gt; view</mermaid>
+  <ul id="SHO2Tf3v">
+    <li><b><code>apps/web/src/lib/accountSettings.ts</code></b>：抽离无副作用纯函数，涵盖密码强度评分（0–4 级与中文提示）、角色标签/首字母头像、片库隐藏分类切换守卫（至少保留 1 个可见分类）、UTC 偏移与实时钟表格式化、设备类型识别（手机/电脑）。</li>
+    <li><b><code>apps/web/src/components/account/AccountSecuritySheet.vue</code></b>：统一承接设置/修改密码与完整 TOTP 两步验证流程（<code>uqr</code> 二维码、手动密钥分组、恢复码复制与 `.txt` 下载），支持 <code>Escape</code> 与遮罩关闭（展示一次性恢复码阶段提示确认防误关）。</li>
+    <li><b><code>apps/web/src/components/SessionsCard.vue</code></b>：升级为暖黑放映室同款等高卡片，淘汰所有原生 <code>confirm()</code>，单台退出与「退出其他所有设备」均采用内联红色确认条。</li>
+    <li><b><code>apps/web/src/views/AccountView.vue</code></b>：全面落地单栏影院流、顶部身份状态带、胶囊式片库偏好、等高双区布局与移动端双段切换。</li>
+  </ul>
+  <h2 id="hURh7xPe">3. 实施与验收计划</h2>
+  <steps id="mz5yfaQE">
+    <step id="s_qdfjk4tb" title="抽取纯逻辑并完成 TDD 单测">
+      <p>新建 <code>apps/web/src/lib/accountSettings.ts</code> 与 <code>apps/web/test/accountSettings.test.ts</code>，先验证红测再实现转绿。</p>
+    </step>
+    <step id="s_gaztddot" title="实现安全弹窗/抽屉并重构 SessionsCard 与 AccountView">
+      <p>新建 <code>AccountSecuritySheet.vue</code>，升级 <code>SessionsCard.vue</code>（消除原生 <code>confirm()</code>），重构 <code>AccountView.vue</code>，保留 100% 既有业务能力与免密码模式兼容。</p>
+    </step>
+    <step id="s_cu8sy6e6" title="全量测试、生产构建与双端浏览器真机验收">
+      <p>运行 <code>pnpm -r test</code>、<code>pnpm -r typecheck</code> 与 <code>pnpm build</code>，在 <code>http://localhost:5174/account</code> 验证桌面 1440×900 与移动 390×844 的真实渲染、资料/片库/时区交互、安全弹窗/半屏抽屉与移动端分段切换。</p>
+    </step>
+  </steps>
+</doc>
+
