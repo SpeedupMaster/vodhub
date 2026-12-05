@@ -1,0 +1,84 @@
+<doc>
+  <h1 id="ll41KHYN">VodHub 推送设置重构技术设计规格书</h1>
+  <p id="7zCWbQhu">本文档固化 VodHub「推送设置」（<code>apps/web/src/views/SettingsView.vue</code>）的重构设计与工程拆解，使其在桌面端与移动端竖屏（≤ 640px）上与已定稿的「我的追剧」（<code>FollowingView.vue</code>）及「我的」其余三页保持统一的暖黑放映室单栏影院流语言。</p>
+  <alert id="W9U5_8bT" type="important">
+    <p><b>核心架构约束</b>：1）<b>零后端与 Schema 改动</b>，完全复用既有 <code>/api/push/*</code> 与 <code>/api/notifications</code> 接口；2）彻底移除右侧常驻 344px 大空侧栏与页面内长期裸露的渠道空输入框，升级为「顶部通道状态条 + 2×3 渠道网格 + 规则与实时预览同高区 + 统一配置弹窗/移动端半屏抽屉」；3）全面淘汰删除渠道时的浏览器原生 <code>confirm()</code>，改为组件内联二次确认；4）修正站内信仍指向旧版「我的追剧通知栏」的过时文案，统一指向全局顶栏通知铃铛。</p>
+  </alert>
+  <h2 id="Eb1K0liw">1. 已定稿方案（对照对比画板）</h2>
+  <p id="HZyYRLU6">全部 3 项设计选择均已在画板 <ref artboard="push-settings-redesign" to="ApATdyhN7XdilQfVY2NHk">VodHub 推送设置重构对比草图</ref> 第一轮评审中确认：</p>
+  <table id="TdwgavjH">
+    <tr>
+      <th>
+        <p>维度</p>
+      </th>
+      <th>
+        <p>定稿方案</p>
+      </th>
+      <th>
+        <p>核心要点</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>桌面端整体布局</b></p>
+      </td>
+      <td>
+        <p><ref artboard="push-settings-redesign" to="ApATdyhN7XdilQfVY2NHk" board="layout-a-cinema">A · 单栏影院流 + 渠道网格 + 联动规则区</ref></p>
+      </td>
+      <td>
+        <p>30px 衬线页头 + <code>MyTabs</code>；与追剧页「本周动态条」同构的单行通道状态条（含「给启用渠道发测试」主按钮）；2×3 渠道卡片网格（已启琥珀描边微渐变高亮）；下方 <code>1.55fr : 1fr</code> 规则与实时联动预览/最近记录同高并排，彻底消灭右栏大空白。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>渠道配置与管理交互</b></p>
+      </td>
+      <td>
+        <p><ref artboard="push-settings-redesign" to="ApATdyhN7XdilQfVY2NHk" board="ch-a-modal">A · 统一配置弹窗 / 移动半屏抽屉</ref></p>
+      </td>
+      <td>
+        <p>点击任一渠道的「管理 / 配置 / + 添加」拉起 <code>ChannelConfigSheet.vue</code>（桌面 520px 居中暖黑弹窗，移动 ≤ 640px 贴底半屏抽屉），统一承载设备管理、Telegram Bot 与两步绑定、Bark/Webhook 地址增删、邮件 6 位验证码与内联二次确认删除。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>移动端竖屏（≤ 640px）</b></p>
+      </td>
+      <td>
+        <p><ref artboard="push-settings-redesign" to="ApATdyhN7XdilQfVY2NHk" board="mob-a-cinema">A · 胶囊分段 + 渠道横卡 + 半屏抽屉</ref></p>
+      </td>
+      <td>
+        <p>紧凑页头 + 横向可滑 <code>MyTabs</code> + 单行状态摘要 + <code>渠道 / 规则 / 记录</code> 分段胶囊切换，渠道以单列紧凑横卡呈现，点击配置自动拉起与 <code>FollowBottomSheet.vue</code> 同源的半屏底部抽屉，触控热区 ≥ 40px。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="FbEXCN8j">2. 模块拆分与交互规格</h2>
+  <mermaid id="6o9Zwjn2">flowchart TD
+  logic[&quot;lib/pushSettings.ts · 纯逻辑与预览/时间轴/摘要计算&quot;]
+  tests[&quot;test/pushSettings.test.ts · Vitest 单元回归&quot;]
+  sheet[&quot;components/settings/ChannelConfigSheet.vue · 统一配置弹窗/半屏抽屉&quot;]
+  view[&quot;views/SettingsView.vue · 推送设置单栏影院流主视图&quot;]
+
+  logic --&gt; tests
+  logic --&gt; view
+  logic --&gt; sheet
+  sheet --&gt; view</mermaid>
+  <ul id="u43RhYWb">
+    <li><b><code>apps/web/src/lib/pushSettings.ts</code></b>：抽离无副作用纯函数，包含 24h 免打扰时间轴分段与避让定位（确保当前时间竖线不遮挡文字标签）、规则变动 diff 清单、页头摘要生成、实时联动提醒预览文案（随 <code>realtime</code> / <code>digest</code> / <code>quietEnabled</code> 动态变化）以及渠道状态胶囊计算。</li>
+    <li><b><code>apps/web/src/components/settings/ChannelConfigSheet.vue</code></b>：承接浏览器推送、Telegram、Bark、Webhook、邮件五大外部渠道的完整配置与管理流，支持 <code>Escape</code> 关闭、遮罩点击关闭、内联删除二次确认（按 <code>channel.id</code> 切换「确认删除 / 取消」，不再调用原生 <code>confirm()</code>）。</li>
+    <li><b><code>apps/web/src/views/SettingsView.vue</code></b>：严格复用 <code>styles.css</code> 暖黑放映室令牌与 <code>FollowingView.vue</code> 同款页头、状态条、胶囊、琥珀开关与吸顶保存栏，支持桌面单栏全览与移动端三段聚焦无缝切换。</li>
+  </ul>
+  <h2 id="U6z4xB5v">3. 实施步骤与验收标准</h2>
+  <steps id="rJDasoNS">
+    <step id="s_bwj6z48v" title="抽取纯逻辑并完成 TDD 单测">
+      <p>新建 <code>apps/web/src/lib/pushSettings.ts</code> 与 <code>apps/web/test/pushSettings.test.ts</code>，先验证红测再实现转绿。</p>
+    </step>
+    <step id="s_xpqxz0an" title="实现统一渠道配置弹窗/抽屉并重构主视图">
+      <p>新建 <code>ChannelConfigSheet.vue</code> 并重构 <code>SettingsView.vue</code>，保留全部 100% 既有后端业务能力与未保存离开拦截。</p>
+    </step>
+    <step id="s_vj7ieuxx" title="全量测试、生产构建与双端浏览器真机验收">
+      <p>运行 <code>pnpm -r test</code>、<code>pnpm -r typecheck</code> 与 <code>pnpm build</code>，并在 <code>http://localhost:5174/settings</code> 验证桌面 1440×900 与移动 390×844 的真实渲染、弹窗/抽屉、免打扰时间轴与预览联动。</p>
+    </step>
+  </steps>
+</doc>
+
