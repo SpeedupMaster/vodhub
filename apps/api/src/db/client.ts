@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { createConnection, createServer, type Server } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 
@@ -40,6 +43,88 @@ function migrationsFolder(): string {
   return found;
 }
 
+/** 探测当前占锁进程的 PID；若 socket 已失效（僵尸文件）返回 null */
+function probeLockHolder(lockPath: string): Promise<{ alive: boolean; pid: string | null }> {
+  return new Promise((done) => {
+    const sock = createConnection(lockPath);
+    let data = '';
+    let settled = false;
+    const finish = (res: { alive: boolean; pid: string | null }) => {
+      if (settled) return;
+      settled = true;
+      sock.destroy();
+      done(res);
+    };
+    sock.setTimeout(500, () => finish({ alive: true, pid: null }));
+    sock.on('data', (chunk) => {
+      data += chunk.toString('utf8');
+    });
+    sock.on('end', () => finish({ alive: true, pid: data.trim() || null }));
+    sock.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'ECONNREFUSED' || err.code === 'ENOENT') finish({ alive: false, pid: null });
+      else finish({ alive: true, pid: null });
+    });
+  });
+}
+
+function listenLockServer(lockPath: string): Promise<Server> {
+  return new Promise((ok, fail) => {
+    const server = createServer((socket) => {
+      socket.end(String(process.pid));
+    });
+    server.unref();
+    server.once('error', fail);
+    server.listen(lockPath, () => {
+      server.removeListener('error', fail);
+      ok(server);
+    });
+  });
+}
+
+/**
+ * 为 PGlite 数据目录加跨进程独占锁（Windows Named Pipe / POSIX Unix Socket）：
+ * - 进程强杀/崩溃时由内核自动回收（Windows）或通过探活识别僵尸文件（POSIX）
+ * - 独立于监听端口，彻底阻止不同端口、启动竞态或关停窗口并发打开同一目录写坏 WAL
+ */
+async function acquirePgliteDirLock(dir: string): Promise<{ canonical: string; release: () => Promise<void> }> {
+  mkdirSync(dir, { recursive: true });
+  const canonical = realpathSync.native(dir);
+  const key = process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+  const hash = createHash('sha256').update(key).digest('hex').slice(0, 24);
+  const isWin = process.platform === 'win32';
+  const lockPath = isWin ? `\\\\.\\pipe\\vodhub-pglite-${hash}` : join(tmpdir(), `vodhub-pglite-${hash}.sock`);
+
+  let server: Server;
+  try {
+    server = await listenLockServer(lockPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err;
+    const probe = await probeLockHolder(lockPath);
+    if (!probe.alive) {
+      if (!isWin) rmSync(lockPath, { force: true });
+      else await new Promise((r) => setTimeout(r, 50));
+      try {
+        server = await listenLockServer(lockPath);
+      } catch (retryErr) {
+        if ((retryErr as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw retryErr;
+        throw new Error(`PGlite 数据目录 ${canonical} 已被另一个进程占用，禁止并发打开以防损坏 WAL`);
+      }
+    } else {
+      const who = probe.pid ? `（PID ${probe.pid}）` : '';
+      throw new Error(`PGlite 数据目录 ${canonical} 已被另一个进程${who}占用，禁止并发打开以防损坏 WAL`);
+    }
+  }
+
+  let released = false;
+  const release = async () => {
+    if (released) return;
+    released = true;
+    await new Promise<void>((done) => server.close(() => done()));
+    if (!isWin) rmSync(lockPath, { force: true });
+  };
+  return { canonical, release };
+}
+
 /**
  * 打开数据库：
  *   postgres://…   → Postgres（生产 / Docker）
@@ -52,9 +137,20 @@ export async function openDb(url: string): Promise<DbHandle> {
     const { pg_trgm } = await import('@electric-sql/pglite/contrib/pg_trgm');
     const { drizzle } = await import('drizzle-orm/pglite');
     const dir = url === 'memory:' ? undefined : url.slice('pglite:'.length);
-    if (dir) mkdirSync(dir, { recursive: true });
+    const lock = dir ? await acquirePgliteDirLock(dir) : null;
     const options = { extensions: { pg_trgm } };
     const client = dir ? new PGlite(dir, options) : new PGlite(options);
+    try {
+      await client.waitReady;
+    } catch (err) {
+      await lock?.release();
+      const target = lock?.canonical ?? 'memory:';
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `PGlite 数据目录 ${target} 启动失败（可能因 WAL/控制文件损坏；请先备份该目录，再从 data/backups 恢复最近的 .tar.gz 备份）：${detail}`,
+        { cause: err },
+      );
+    }
     const db = drizzle({ client }) as unknown as Db;
     return {
       db,
@@ -63,7 +159,13 @@ export async function openDb(url: string): Promise<DbHandle> {
         const { migrate } = await import('drizzle-orm/pglite/migrator');
         await migrate(db as never, { migrationsFolder: migrationsFolder() });
       },
-      close: () => client.close(),
+      async close() {
+        try {
+          await client.close();
+        } finally {
+          await lock?.release();
+        }
+      },
       dumpExt: '.tar.gz',
       async dump(file) {
         const blob = await client.dumpDataDir('gzip');

@@ -55,7 +55,10 @@ if (interrupted) app.log.warn({ runs: interrupted }, '上次没跑完的采集�
 if (config.runScheduler) app.tasks.start();
 else app.log.info('RUN_SCHEDULER=false：定时任务未启动');
 
+let shuttingDown = false;
 const shutdown = async (signal: string) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   app.log.info({ signal }, '正在关闭');
   await app.close();
   await handle.close();
