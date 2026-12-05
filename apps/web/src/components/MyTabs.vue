@@ -1,10 +1,22 @@
 <script setup lang="ts">
+import { nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 
 /** “我的”各页面顶部的标签导航 */
 defineProps<{ followCount?: number | null }>();
 const route = useRoute();
+const navEl = ref<HTMLElement | null>(null);
 const active = (to: string) => route.path === to || route.path.startsWith(`${to}/`);
+
+function revealActive() {
+  void nextTick(() => {
+    const cur = navEl.value?.querySelector<HTMLElement>('.tab.on');
+    cur?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  });
+}
+
+onMounted(revealActive);
+watch(() => route.path, revealActive);
 
 const TABS = [
   { to: '/following', label: '追剧' },
@@ -17,7 +29,7 @@ const TABS = [
 </script>
 
 <template>
-  <nav class="tabs" aria-label="我的">
+  <nav ref="navEl" class="tabs" aria-label="我的">
     <RouterLink
       v-for="t in TABS"
       :key="t.to"
