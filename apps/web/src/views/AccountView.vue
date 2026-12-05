@@ -1,21 +1,38 @@
 <script setup lang="ts">
-import MyTabs from '../components/MyTabs.vue';
-import SessionsCard from '../components/SessionsCard.vue';
-import TwoFactorCard from '../components/TwoFactorCard.vue';
 import type { Category, TwoFactorStatus } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { api, ApiError } from '../api.ts';
-import { browserTimeZone, loadMe, me, setUser, user } from '../lib/session.ts';
+import AccountSecuritySheet, { type SecuritySheetMode } from '../components/account/AccountSecuritySheet.vue';
+import MyTabs from '../components/MyTabs.vue';
+import SessionsCard from '../components/SessionsCard.vue';
+import {
+  avatarInitial,
+  formatClockInZone,
+  roleLabel,
+  toggleHiddenCategory,
+  utcOffsetLabel,
+} from '../lib/accountSettings.ts';
+import { browserTimeZone, me, setUser, user } from '../lib/session.ts';
 
 type Note = { ok: boolean; text: string } | null;
-const notes = reactive<Record<'profile' | 'tz' | 'pw' | 'lib', Note>>({ profile: null, tz: null, pw: null, lib: null });
-const busy = reactive({ profile: false, tz: false, pw: false, lib: false });
+const notes = reactive<Record<'profile' | 'tz' | 'security', Note>>({ profile: null, tz: null, security: null });
+const busy = reactive({ profile: false, tz: false });
 
 const profile = reactive({ username: '', displayName: '' });
 const cats = ref<Category[]>([]);
 /** 隐藏的分类 slug */
 const hidden = ref<string[]>([]);
 const tz = ref('');
+
+/** 移动端双段切换（≤ 640px，对应 mob-a-seg） */
+type MobileTab = 'profile' | 'security';
+const mobTab = ref<MobileTab>('profile');
+const isMobile = ref(false);
+
+function updateViewport() {
+  isMobile.value = window.matchMedia('(max-width: 640px)').matches;
+}
+
 watch(
   user,
   (u) => {
@@ -28,7 +45,7 @@ watch(
   { immediate: true },
 );
 
-async function run(key: keyof typeof notes, fn: () => Promise<string>) {
+async function run(key: 'profile' | 'tz', fn: () => Promise<string>) {
   busy[key] = true;
   notes[key] = null;
   try {
@@ -40,20 +57,48 @@ async function run(key: keyof typeof notes, fn: () => Promise<string>) {
   }
 }
 
-// ---------- 资料 ----------
+// ---------------------------------------------------------------- 身份与资料 / 片库偏好
+
+const roleText = computed(() => (user.value ? roleLabel(user.value) : ''));
+const initial = computed(() => (user.value ? avatarInitial(user.value.displayName, user.value.username) : '?'));
+
 const profileDirty = computed(() => {
   const u = user.value;
   if (!u) return false;
   return profile.username.trim().toLowerCase() !== u.username || (profile.displayName.trim() || u.username) !== u.displayName;
 });
-const saveProfile = () =>
-  run('profile', async () => {
-    setUser(await api.account.update({ username: profile.username.trim().toLowerCase(), displayName: profile.displayName.trim() }));
-    return '已保存';
-  });
-const initial = computed(() => (user.value?.displayName || user.value?.username || '?').slice(0, 1).toUpperCase());
 
-// ---------- 时区 ----------
+const libDirty = computed(() => [...hidden.value].sort().join() !== [...(user.value?.hiddenCategories ?? [])].sort().join());
+const prefDirty = computed(() => profileDirty.value || libDirty.value);
+
+const allCatSlugs = computed(() => cats.value.map((c) => c.slug));
+const visibleCatCount = computed(() => cats.value.filter((c) => !hidden.value.includes(c.slug)).length);
+const hiddenNames = computed(() => cats.value.filter((c) => hidden.value.includes(c.slug)).map((c) => `「${c.name}」`));
+
+function onToggleCat(slug: string) {
+  hidden.value = toggleHiddenCategory(hidden.value, slug, allCatSlugs.value);
+}
+
+const saveProfileAndPrefs = () =>
+  run('profile', async () => {
+    const patch: { username?: string; displayName?: string; hiddenCategories?: string[] } = {};
+    if (profileDirty.value) {
+      patch.username = profile.username.trim().toLowerCase();
+      patch.displayName = profile.displayName.trim();
+    }
+    if (libDirty.value) {
+      patch.hiddenCategories = hidden.value;
+    }
+    setUser(await api.account.update(patch));
+    if (patch.username && patch.hiddenCategories) return '资料与片库偏好已保存';
+    if (patch.hiddenCategories) {
+      return hidden.value.length ? '已保存，首页、搜索和全站日历不再显示隐藏的分类' : '已保存，所有分类都会显示';
+    }
+    return '资料已保存';
+  });
+
+// ---------------------------------------------------------------- 时区校准
+
 const browserTz = browserTimeZone();
 const zones = (() => {
   const list = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
@@ -61,31 +106,17 @@ const zones = (() => {
   if (user.value?.timezone) set.add(user.value.timezone);
   return [...set].sort();
 })();
-/** 时区当前的 UTC 偏移，如 UTC+8 */
-function offsetLabel(zone: string) {
-  try {
-    const part = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName');
-    const v = part?.value.replace('GMT', 'UTC') || 'UTC';
-    return v === 'UTC' ? 'UTC+0' : v;
-  } catch {
-    return '';
-  }
-}
+
 const serverTz = computed(() => (user.value && !user.value.timezoneSet ? user.value.timezone : null));
-/** 选中的时区（跟随服务器时就是服务器时区） */
 const pickedTz = computed(() => tz.value || serverTz.value || user.value?.timezone || 'UTC');
 const tzDirty = computed(() => !!user.value && tz.value !== (user.value.timezoneSet ? user.value.timezone : ''));
+const tzMatchesBrowser = computed(() => browserTz === pickedTz.value);
+
 const now = ref(new Date());
 const clock = setInterval(() => (now.value = new Date()), 15_000);
-const nowIn = computed(() => {
-  try {
-    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: pickedTz.value, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now.value);
-    const g = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
-    return `${g('month')}-${g('day')} ${g('hour')}:${g('minute')}`;
-  } catch {
-    return '';
-  }
-});
+const nowIn = computed(() => formatClockInZone(pickedTz.value, now.value));
+const pickedOffset = computed(() => utcOffsetLabel(pickedTz.value, now.value));
+
 const saveTz = (value: string | null) =>
   run('tz', async () => {
     setUser(await api.account.update({ timezone: value }));
@@ -93,314 +124,589 @@ const saveTz = (value: string | null) =>
     return value ? `已改为 ${value}` : '已改为跟随服务器时区';
   });
 
-// ---------- 片库偏好 ----------
-onMounted(async () => {
-  cats.value = await api.categories().catch(() => []);
-});
-const libDirty = computed(() => [...hidden.value].sort().join() !== [...(user.value?.hiddenCategories ?? [])].sort().join());
-function toggleCat(slug: string, show: boolean) {
-  hidden.value = show ? hidden.value.filter((s) => s !== slug) : [...hidden.value, slug];
-}
-const hiddenNames = computed(() => cats.value.filter((c) => hidden.value.includes(c.slug)).map((c) => `「${c.name}」`));
-const saveLib = () =>
-  run('lib', async () => {
-    setUser(await api.account.update({ hiddenCategories: hidden.value }));
-    return hidden.value.length ? '已保存，首页、搜索和全站日历不再显示隐藏的分类' : '已保存，所有分类都会显示';
-  });
+// ---------------------------------------------------------------- 安全与 2FA / 登录设备
 
-// ---------- 密码 ----------
-const pw = reactive({ current: '', next: '', next2: '' });
 const openMode = computed(() => me.value?.authRequired === false);
-/** 站长还没设自己的密码，正在用 SITE_PASSWORD 登录 */
-const usingSitePassword = computed(() => !openMode.value && user.value?.owner && !user.value.hasPassword);
-const needCurrent = computed(() => !openMode.value);
-const pwMismatch = computed(() => !!pw.next2 && pw.next !== pw.next2);
-/** 粗略的强度：长度 + 字符种类，0–4 格 */
-const strength = computed(() => {
-  const p = pw.next;
-  if (!p) return { n: 0, text: '至少 8 位' };
-  if (p.length < 8) return { n: 1, text: `太短，还差 ${8 - p.length} 位` };
-  const kinds = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(p)).length;
-  const n = Math.min(4, 1 + (p.length >= 12 ? 1 : 0) + (kinds >= 2 ? 1 : 0) + (kinds >= 3 ? 1 : 0));
-  return { n, text: ['', '偏弱', '一般', '还不错', '很强'][n]! };
-});
-const savePassword = () =>
-  run('pw', async () => {
-    if (pw.next !== pw.next2) throw new Error('两次输入的新密码不一样');
-    const wasOpen = openMode.value;
-    await api.account.password(pw.current, pw.next);
-    Object.assign(pw, { current: '', next: '', next2: '' });
-    await loadMe(true);
-    return wasOpen ? '密码已设置：以后访问需要登录，现在可以在后台“用户”里邀请其他人了' : '密码已修改，其他设备已退出登录';
-  });
-
-// ---------- 左侧导航 ----------
+const usingSitePassword = computed(() => !openMode.value && !!user.value?.owner && !user.value?.hasPassword);
 const tfa = ref<TwoFactorStatus | null>(null);
 const sessionCount = ref<number | null>(null);
-const nav = computed(() => {
-  const items = [
-    { id: 'profile', label: '资料', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0', note: '', cls: '' },
-    { id: 'tz', label: '时区', icon: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', note: offsetLabel(pickedTz.value), cls: '' },
-    { id: 'library', label: '片库偏好', icon: 'M4 5h16M4 12h16M4 19h10', note: user.value?.hiddenCategories.length ? `隐藏 ${user.value.hiddenCategories.length} 类` : '', cls: 'warn' },
-    { id: 'password', label: openMode.value ? '设置密码' : '密码', icon: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4', note: openMode.value ? '未设置' : '', cls: 'warn' },
-  ];
-  if (!openMode.value) {
-    items.push(
-      { id: 'two-factor', label: '两步验证', icon: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z', note: tfa.value ? (tfa.value.enabled ? '已开启' : '未开启') : '', cls: tfa.value?.enabled ? 'ok' : '' },
-      { id: 'sessions', label: '登录设备', icon: 'M3 4h18v12H3zM8 21h8M12 16v5', note: sessionCount.value != null ? `${sessionCount.value} 台` : '', cls: '' },
-    );
-  }
-  return items;
-});
-const active = ref('profile');
-/** 滚动高亮：顶部越过的最后一块；最后几块滚不到顶部，到底了就高亮最后一项 */
-let frame = 0;
-function spy() {
-  frame = 0;
-  const ids = nav.value.map((n) => n.id).filter((id) => document.getElementById(id));
-  if (!ids.length) return;
-  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
-    active.value = ids[ids.length - 1]!;
+const recoveryHint = ref<number | null>(null);
+const securitySheet = ref<SecuritySheetMode>(null);
+
+async function loadTfa() {
+  if (openMode.value) {
+    tfa.value = null;
     return;
   }
-  let cur = ids[0]!;
-  for (const id of ids) if (document.getElementById(id)!.getBoundingClientRect().top <= 140) cur = id;
-  active.value = cur;
+  tfa.value = await api.account.twoFactor().catch(() => null);
 }
-const onScroll = () => {
-  if (!frame) frame = requestAnimationFrame(spy);
-};
-onMounted(() => window.addEventListener('scroll', onScroll, { passive: true }));
-onBeforeUnmount(() => {
-  cancelAnimationFrame(frame);
-  clearInterval(clock);
-  window.removeEventListener('scroll', onScroll);
+
+watch(openMode, () => {
+  void loadTfa();
 });
-function jump(id: string) {
-  active.value = id;
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+function onPasswordSaved(message: string) {
+  notes.security = { ok: true, text: message };
+  void loadTfa();
 }
+
+function onTfaUpdated(status: TwoFactorStatus | null) {
+  tfa.value = status;
+  recoveryHint.value = null;
+}
+
+onMounted(async () => {
+  updateViewport();
+  window.addEventListener('resize', updateViewport);
+  const left = sessionStorage.getItem('vodhub:recoveryLeft');
+  if (left != null) {
+    recoveryHint.value = Number(left);
+    sessionStorage.removeItem('vodhub:recoveryLeft');
+  }
+  cats.value = await api.categories().catch(() => []);
+  await loadTfa();
+});
+
+onBeforeUnmount(() => {
+  clearInterval(clock);
+  window.removeEventListener('resize', updateViewport);
+});
 </script>
 
 <template>
   <div class="container page">
+    <!-- 与追剧 / 推送设置一致的页头 -->
     <div class="head">
       <div class="title">
         <h1 class="title-serif">账号</h1>
-        <span v-if="user" class="summary">{{ user.owner ? '站长' : user.role === 'admin' ? '管理员' : '成员' }} · 时区 <span class="mono">{{ user.timezone }}</span></span>
+        <span v-if="user" class="summary">
+          <b>{{ roleText }}</b> · 时区 <span class="mono">{{ user.timezone }}</span> ·
+          <template v-if="openMode">免密码模式</template>
+          <template v-else-if="tfa?.enabled">两步验证已开启</template>
+          <template v-else>两步验证未开启</template>
+        </span>
       </div>
       <MyTabs />
     </div>
 
     <p v-if="!user" class="empty">加载中…</p>
-    <div v-else class="layout">
-      <nav class="side" aria-label="账号设置">
-        <div class="who">
-          <span class="avatar title-serif" aria-hidden="true">{{ initial }}</span>
-          <span class="who-text">
+
+    <template v-else>
+      <!-- 顶部身份与安全状态带（替代老式 232px 左侧栏） -->
+      <section class="id-ribbon" aria-label="账号身份与安全状态">
+        <span class="avatar title-serif" aria-hidden="true">{{ initial }}</span>
+        <div class="id-who">
+          <div class="id-who-row">
             <b>{{ user.displayName }}</b>
-            <span class="mono">@{{ user.username }}</span>
+            <span class="state-pill" :class="user.role === 'admin' ? 'accent' : 'muted'">{{ roleText }}</span>
+          </div>
+          <span class="handle mono">@{{ user.username }}</span>
+        </div>
+
+        <div class="ribbon-chips">
+          <span class="r-chip"><i class="dot" />{{ pickedOffset }} · <span class="mono">{{ nowIn }}</span></span>
+          <span v-if="cats.length" class="r-chip" :class="{ warn: hidden.length > 0 }">
+            <i class="dot" />片库 {{ visibleCatCount }}/{{ cats.length }} 类显示
           </span>
+          <span v-if="openMode" class="r-chip warn"><i class="dot" />免密码模式</span>
+          <span v-else class="r-chip" :class="tfa?.enabled ? 'ok' : ''">
+            <i class="dot" />{{ tfa?.enabled ? `两步验证 · 余 ${tfa.recoveryLeft} 恢复码` : '两步验证未开启' }}
+          </span>
+          <span v-if="!openMode && sessionCount != null" class="r-chip"><i class="dot" />登录设备 {{ sessionCount }} 台</span>
         </div>
-        <div class="links">
-          <a v-for="n in nav" :key="n.id" :href="`#${n.id}`" class="link-row" :class="{ on: active === n.id }" :aria-current="active === n.id ? 'location' : undefined" @click.prevent="jump(n.id)">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="n.icon" /></svg>
-            <span class="grow">{{ n.label }}</span>
-            <span v-if="n.note" class="nav-note" :class="n.cls">{{ n.note }}</span>
-          </a>
+
+        <button type="button" class="btn small primary ribbon-cta" @click="securitySheet = 'password'">
+          {{ openMode ? '设置密码' : '修改密码' }}
+        </button>
+      </section>
+
+      <!-- 移动端双段切换（≤ 640px，对应 mob-a-seg） -->
+      <div v-if="isMobile" class="mob-seg" role="tablist" aria-label="账号设置分区">
+        <button type="button" class="pill" :class="{ on: mobTab === 'profile' }" :aria-selected="mobTab === 'profile'" @click="mobTab = 'profile'">
+          资料与偏好
+        </button>
+        <button type="button" class="pill" :class="{ on: mobTab === 'security' }" :aria-selected="mobTab === 'security'" @click="mobTab = 'security'">
+          安全与设备<span v-if="!openMode && sessionCount != null" class="mono">{{ sessionCount }}</span>
+        </button>
+      </div>
+
+      <!-- 区段 1：个人资料与观影偏好（1.25fr : 1fr 等高双卡） -->
+      <section v-show="!isMobile || mobTab === 'profile'" class="sec" aria-labelledby="h-pref-sec">
+        <div v-if="!isMobile" class="sec-head">
+          <h2 id="h-pref-sec">个人资料与观影偏好</h2>
+          <span class="sec-sub">用户名用于登录；隐藏的片库分类仅影响你自己，已追剧集不受影响</span>
         </div>
-      </nav>
 
-      <div class="panels">
-        <form id="profile" class="set-panel" aria-labelledby="h-profile" @submit.prevent="saveProfile">
-          <div class="set-body">
-            <div class="set-head">
-              <h2 id="h-profile">资料 <span class="role" :class="{ admin: user.role === 'admin' }">{{ user.owner ? '站长' : user.role === 'admin' ? '管理员' : '成员' }}</span></h2>
-            </div>
-            <div class="fields two">
-              <label class="field">
-                用户名（登录用）
-                <input v-model="profile.username" class="input mono" type="text" autocapitalize="none" spellcheck="false" autocomplete="username" required />
-              </label>
-              <label class="field">
-                显示名
-                <input v-model="profile.displayName" class="input" type="text" maxlength="20" :placeholder="profile.username" />
-              </label>
-            </div>
-          </div>
-          <div class="set-foot">
-            <span v-if="notes.profile" class="msg" :class="notes.profile.ok ? 'ok' : 'bad'" role="status">{{ notes.profile.text }}</span>
-            <span v-else class="msg">改了用户名，下次登录要用新的名字。显示名最多 20 个字，不填就显示用户名。</span>
-            <button class="btn small" :class="{ primary: profileDirty }" type="submit" :disabled="busy.profile || !profileDirty">保存</button>
-          </div>
-        </form>
+        <div class="deck-top">
+          <!-- 左卡：基本资料 + 片库显示分类 -->
+          <form class="panel" aria-labelledby="h-profile" @submit.prevent="saveProfileAndPrefs">
+            <div class="panel-body">
+              <div class="card-h">
+                <h2 id="h-profile">基本资料</h2>
+              </div>
+              <div class="fields-2">
+                <label class="field">
+                  用户名（登录用）
+                  <input v-model="profile.username" class="input mono" type="text" autocapitalize="none" spellcheck="false" autocomplete="username" required />
+                </label>
+                <label class="field">
+                  显示名（最多 20 字）
+                  <input v-model="profile.displayName" class="input" type="text" maxlength="20" :placeholder="profile.username" />
+                </label>
+              </div>
 
-        <section id="tz" class="set-panel" aria-labelledby="h-tz">
-          <div class="set-body">
-            <div class="set-head">
-              <h2 id="h-tz">时区</h2>
-              <span>免打扰时段、每日汇总的推送时间、更新日历和观看统计按这个时区计算</span>
+              <div class="divider" />
+
+              <div class="card-h">
+                <h2>片库显示分类</h2>
+                <span class="faint xs">点击胶囊隐藏或显示（至少留 1 类）</span>
+              </div>
+              <p v-if="!cats.length" class="faint small">加载分类中…</p>
+              <div v-else class="cat-chips" role="group" aria-label="片库显示的分类">
+                <button
+                  v-for="c in cats"
+                  :key="c.slug"
+                  type="button"
+                  class="cat-chip"
+                  :class="{ off: hidden.includes(c.slug) }"
+                  :aria-pressed="!hidden.includes(c.slug)"
+                  :disabled="!hidden.includes(c.slug) && visibleCatCount <= 1"
+                  @click="onToggleCat(c.slug)"
+                >
+                  <span aria-hidden="true">{{ hidden.includes(c.slug) ? '×' : '✓' }}</span>
+                  {{ c.name }}
+                </button>
+              </div>
             </div>
-            <div class="tz-row">
-              <label class="field grow">
+
+            <div class="panel-foot">
+              <span v-if="notes.profile && !prefDirty" class="foot-msg" :class="notes.profile.ok ? 'ok' : 'bad'" role="status">{{ notes.profile.text }}</span>
+              <span v-else-if="prefDirty" class="foot-msg warn">
+                {{ profileDirty && libDirty ? '资料与片库偏好' : libDirty ? (hiddenNames.length ? `隐藏${hiddenNames.join('')}` : '显示全部分类') : '个人资料' }}有改动，还没保存
+              </span>
+              <span v-else-if="hiddenNames.length" class="foot-msg">已隐藏{{ hiddenNames.join('') }}，其余分类正常展示。</span>
+              <span v-else class="foot-msg">改了用户名下次需用新名字登录；显示名留空时自动显示用户名。</span>
+              <button class="btn small" :class="{ primary: prefDirty }" type="submit" :disabled="busy.profile || !prefDirty">
+                {{ busy.profile ? '保存中…' : '保存资料与偏好' }}
+              </button>
+            </div>
+          </form>
+
+          <!-- 右卡：时区实时校准 -->
+          <section class="panel" aria-labelledby="h-tz">
+            <div class="panel-body">
+              <div class="card-h">
+                <h2 id="h-tz">时区校准</h2>
+                <span class="state-pill" :class="tzMatchesBrowser ? 'ok' : 'warn'">{{ tzMatchesBrowser ? '与本机一致' : '与本机不同' }}</span>
+              </div>
+              <p class="card-sub">免打扰时段、每日汇总时间、更新日历的「今天」与观看统计均按此时区计算。</p>
+
+              <div class="clock-card" aria-live="polite">
+                <div class="clock-meta">
+                  <span>当前时区时间</span>
+                  <span class="mono">{{ pickedTz }} · {{ pickedOffset }}</span>
+                </div>
+                <b class="clock-time mono">{{ nowIn }}</b>
+              </div>
+
+              <label class="field">
                 选择时区
                 <select v-model="tz" class="input">
                   <option value="">跟随服务器{{ serverTz ? `（${serverTz}）` : '' }}</option>
-                  <option v-for="z in zones" :key="z" :value="z">{{ z }} · {{ offsetLabel(z) }}</option>
+                  <option v-for="z in zones" :key="z" :value="z">{{ z }} · {{ utcOffsetLabel(z) }}</option>
                 </select>
               </label>
-              <div class="clock" aria-live="polite">
-                <span>按这个时区，现在是</span>
-                <b class="mono">{{ nowIn }}</b>
+            </div>
+
+            <div class="panel-foot">
+              <span v-if="notes.tz && !tzDirty" class="foot-msg" :class="notes.tz.ok ? 'ok' : 'bad'" role="status">{{ notes.tz.text }}</span>
+              <span v-else-if="tzDirty" class="foot-msg warn">改成 {{ pickedTz }}，还没保存</span>
+              <span v-else-if="browserTz === user.timezone" class="foot-msg">这台设备的时区和当前设置一致。</span>
+              <span v-else class="foot-msg">这台设备在 <span class="mono">{{ browserTz }}</span>，和当前设置不同。</span>
+              <div class="foot-ops">
+                <button v-if="!tzMatchesBrowser" class="btn small ghost" type="button" :disabled="busy.tz" @click="saveTz(browserTz)">
+                  改用本机时区
+                </button>
+                <button class="btn small" :class="{ primary: tzDirty }" type="button" :disabled="busy.tz || !tzDirty" @click="saveTz(tz || null)">
+                  {{ busy.tz ? '保存中…' : '保存' }}
+                </button>
               </div>
             </div>
-          </div>
-          <div class="set-foot">
-            <span v-if="notes.tz" class="msg" :class="notes.tz.ok ? 'ok' : 'bad'" role="status">{{ notes.tz.text }}</span>
-            <span v-else-if="tzDirty" class="msg warn">改成 {{ pickedTz }}，还没保存</span>
-            <span v-else-if="browserTz === user.timezone" class="msg">这台设备的时区和当前设置一致。</span>
-            <span v-else class="msg">这台设备在 <span class="mono">{{ browserTz }}</span>，和当前设置不一样。</span>
-            <button v-if="browserTz !== pickedTz" class="btn small ghost" type="button" :disabled="busy.tz" @click="saveTz(browserTz)">改用这台设备的时区</button>
-            <button class="btn small" :class="{ primary: tzDirty }" type="button" :disabled="busy.tz || !tzDirty" @click="saveTz(tz || null)">保存</button>
-          </div>
-        </section>
+          </section>
+        </div>
+      </section>
 
-        <section id="library" class="set-panel" aria-labelledby="h-lib">
-          <div class="set-body">
-            <div class="set-head">
-              <h2 id="h-lib">片库偏好</h2>
-              <span>关掉的分类不会出现在首页、顶栏、搜索结果和全站更新日历；追的剧不受影响，只影响你自己</span>
-            </div>
-            <p v-if="!cats.length" class="faint small">加载中…</p>
-            <fieldset v-else class="cats">
-              <legend class="sr-only">显示的分类</legend>
-              <label v-for="c in cats" :key="c.slug" class="cat" :class="{ off: hidden.includes(c.slug) }">
-                <input
-                  type="checkbox"
-                  :checked="!hidden.includes(c.slug)"
-                  :disabled="!hidden.includes(c.slug) && hidden.length >= cats.length - 1"
-                  @change="toggleCat(c.slug, ($event.target as HTMLInputElement).checked)"
-                />
-                <span>{{ c.name }}</span>
-              </label>
-            </fieldset>
-          </div>
-          <div class="set-foot">
-            <span v-if="notes.lib && !libDirty" class="msg" :class="notes.lib.ok ? 'ok' : 'bad'" role="status">{{ notes.lib.text }}</span>
-            <span v-else-if="libDirty" class="msg warn">{{ hiddenNames.length ? `隐藏${hiddenNames.join('')}` : '全部显示' }}，还没保存</span>
-            <span v-else-if="hiddenNames.length" class="msg">已隐藏{{ hiddenNames.join('') }}</span>
-            <span v-else class="msg">所有分类都会显示。至少要留一个分类。</span>
-            <button class="btn small" :class="{ primary: libDirty }" type="button" :disabled="busy.lib || !libDirty" @click="saveLib">保存</button>
-          </div>
-        </section>
+      <!-- 区段 2：账号安全与登录设备（1fr : 1.25fr 等高双卡） -->
+      <section v-show="!isMobile || mobTab === 'security'" class="sec" aria-labelledby="h-sec-sec">
+        <div v-if="!isMobile" class="sec-head">
+          <h2 id="h-sec-sec">账号安全与登录设备</h2>
+          <span class="sec-sub">修改密码与两步验证在独立安全弹窗内完成，退出设备支持内联二次确认</span>
+        </div>
 
-        <form id="password" class="set-panel" aria-labelledby="h-pw" @submit.prevent="savePassword">
-          <div class="set-body">
-            <div class="set-head">
-              <h2 id="h-pw">{{ openMode ? '设置密码' : '修改密码' }}</h2>
-              <span v-if="openMode">现在是免密码模式，任何能打开网站的人都是站长。设置密码后访问需要登录，也可以邀请其他人注册。</span>
-              <span v-else-if="usingSitePassword">你现在用环境变量 SITE_PASSWORD 登录。设置自己的密码后，SITE_PASSWORD 就不能再登录站长账号了。</span>
-              <span v-else>修改后，除了这台设备，其他登录的设备都会退出</span>
-            </div>
-            <input type="text" class="sr-only" :value="user.username" autocomplete="username" tabindex="-1" aria-hidden="true" readonly />
-            <div class="fields three">
-              <label v-if="needCurrent" class="field">
-                {{ usingSitePassword ? '当前密码（SITE_PASSWORD）' : '当前密码' }}
-                <input v-model="pw.current" class="input" type="password" autocomplete="current-password" required />
-              </label>
-              <label class="field">
-                新密码
-                <input v-model="pw.next" class="input" type="password" autocomplete="new-password" minlength="8" required aria-describedby="pw-strength" />
-                <span class="meter" :class="`s${strength.n}`" aria-hidden="true"><i /><i /><i /><i /></span>
-                <span id="pw-strength" class="hint">{{ strength.text }}</span>
-              </label>
-              <label class="field">
-                再输一次新密码
-                <input v-model="pw.next2" class="input" :class="{ invalid: pwMismatch }" type="password" autocomplete="new-password" required :aria-invalid="pwMismatch" />
-                <span v-if="pwMismatch" class="hint bad">两次输入的新密码不一样</span>
-              </label>
-            </div>
-          </div>
-          <div class="set-foot">
-            <span v-if="notes.pw" class="msg" :class="notes.pw.ok ? 'ok' : 'bad'" role="status">{{ notes.pw.text }}</span>
-            <span v-else class="msg">{{ openMode ? '设置后用这个密码登录。' : '忘了当前密码？验证过的邮箱可以在登录页找回。' }}</span>
-            <button class="btn small primary" type="submit" :disabled="busy.pw || pw.next.length < 8 || pw.next !== pw.next2">
-              {{ openMode ? '设置密码' : '修改密码' }}
-            </button>
-          </div>
-        </form>
+        <div class="deck-bot">
+          <!-- 左卡：登录密码与两步验证摘要 -->
+          <section class="panel" aria-labelledby="h-protect">
+            <div class="panel-body">
+              <div class="card-h">
+                <h2 id="h-protect">登录与验证保护</h2>
+              </div>
 
-        <TwoFactorCard v-if="!openMode" id="two-factor" :username="user.username" @status="tfa = $event" />
-        <SessionsCard v-if="!openMode" id="sessions" @count="sessionCount = $event" />
-      </div>
-    </div>
+              <p v-if="recoveryHint != null" class="warn-box xs" role="alert">
+                你刚用恢复码登录，还剩 {{ recoveryHint }} 个。{{ recoveryHint <= 3 ? '快用完了，建议马上重新生成一组。' : '' }}
+              </p>
+
+              <div class="sec-row">
+                <span class="ico-box accent" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+                    <rect x="5" y="11" width="14" height="10" rx="2" />
+                    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                  </svg>
+                </span>
+                <div class="sec-info">
+                  <div class="sec-info-top">
+                    <b>登录密码</b>
+                    <span v-if="openMode" class="state-pill warn">未设置</span>
+                    <span v-else-if="usingSitePassword" class="state-pill warn">使用 SITE_PASSWORD</span>
+                    <span v-else class="state-pill ok">已设置</span>
+                  </div>
+                  <small v-if="openMode">当前为免密码模式，设置密码后访问站点需要登录</small>
+                  <small v-else-if="usingSitePassword">设置自己的密码后，SITE_PASSWORD 将不再能登录站长账号</small>
+                  <small v-else>修改密码后，除这台设备外的其他会话会立即退出</small>
+                </div>
+                <button type="button" class="btn small" :class="{ primary: openMode }" @click="securitySheet = 'password'">
+                  {{ openMode ? '设置密码' : '修改密码' }}
+                </button>
+              </div>
+
+              <div v-if="!openMode" class="sec-row" :class="{ 'ok-rim': tfa?.enabled }">
+                <span class="ico-box" :class="{ ok: tfa?.enabled }" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />
+                    <path v-if="tfa?.enabled" d="m9 12 2 2 4-4" />
+                  </svg>
+                </span>
+                <div class="sec-info">
+                  <div class="sec-info-top">
+                    <b>两步验证（TOTP）</b>
+                    <span class="state-pill" :class="tfa?.enabled ? 'ok' : 'muted'">{{ tfa?.enabled ? '已开启' : '未开启' }}</span>
+                  </div>
+                  <small v-if="tfa?.enabled">还剩 <b class="emph">{{ tfa.recoveryLeft }}</b> 个备用恢复码 · 支持验证器 App</small>
+                  <small v-else>登录时需额外输入验证器 App 的 6 位动态数字，防盗登</small>
+                </div>
+                <button type="button" class="btn small" :class="{ primary: !tfa?.enabled }" @click="securitySheet = 'tfa'">
+                  {{ tfa?.enabled ? '管理 2FA' : '开启两步验证' }}
+                </button>
+              </div>
+
+              <p v-if="notes.security" class="small" :class="notes.security.ok ? 'ok' : 'bad'" role="status">{{ notes.security.text }}</p>
+            </div>
+
+            <div class="panel-foot">
+              <span>
+                <template v-if="openMode">设置密码后可开启两步验证与多设备会话管理。</template>
+                <template v-else>忘了密码？验证过的 <RouterLink to="/settings" class="link">推送邮箱</RouterLink> 可在登录页找回。</template>
+              </span>
+            </div>
+          </section>
+
+          <!-- 右卡：登录设备列表（免密码模式展示引导说明） -->
+          <SessionsCard v-if="!openMode" @count="sessionCount = $event" />
+          <section v-else class="panel open-guide" aria-label="免密码模式说明">
+            <div class="panel-body">
+              <div class="card-h">
+                <h2>免密码模式运行中</h2>
+                <span class="state-pill warn">仅限本机开发</span>
+              </div>
+              <p class="card-sub">
+                目前任何能访问此地址的人都会直接作为站长进入。给站长设置密码后，将自动启用：
+              </p>
+              <ul class="guide-list">
+                <li>登录鉴权与会话隔离，支持随时踢出陌生或丢失的设备</li>
+                <li>TOTP 两步验证与 10 组一次性应急恢复码</li>
+                <li>后台「用户管理」与邀请码注册，可安全分享给家人或朋友</li>
+              </ul>
+            </div>
+            <div class="panel-foot">
+              <span>随时可在左侧或这里一键启用登录保护。</span>
+              <button type="button" class="btn small primary" @click="securitySheet = 'password'">立即设置密码</button>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- 统一安全弹窗（桌面居中 / 移动半屏抽屉） -->
+      <AccountSecuritySheet
+        :mode="securitySheet"
+        :username="user.username"
+        :open-mode="openMode"
+        :using-site-password="usingSitePassword"
+        :tfa-status="tfa"
+        @close="securitySheet = null"
+        @password-saved="onPasswordSaved"
+        @tfa-updated="onTfaUpdated"
+      />
+    </template>
   </div>
 </template>
 
 <style scoped>
-.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
-h1 { margin: 0; font-size: 32px; }
+/* 与 FollowingView / SettingsView 100% 同构页头 */
+.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
+h1 { margin: 0; font-size: 30px; }
 .title { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
-.summary { font-size: 14px; color: var(--text-2); }
-.small { font-size: 13px; }
-.grow { flex: 1; min-width: 0; }
+.summary { font-size: 14px; color: var(--text-3); }
+.summary b { color: var(--accent); font-weight: 600; }
+.small { margin: 0; font-size: 13px; }
+.xs { font-size: 12px; }
+.ok { color: var(--ok-text); }
+.warn { color: var(--warn); }
+.bad { color: var(--bad-text); }
+.emph { color: var(--text); }
 
-.layout { display: grid; grid-template-columns: 232px minmax(0, 860px); gap: 40px; align-items: start; }
-.side { position: sticky; top: 88px; display: grid; gap: 2px; }
-.who { display: flex; align-items: center; gap: 12px; padding: 4px 12px 18px; min-width: 0; }
-.avatar { flex: none; width: 48px; height: 48px; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent); display: grid; place-items: center; font-size: 20px; font-weight: 700; }
-.who-text { display: grid; line-height: 1.35; min-width: 0; }
-.who-text b { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.who-text .mono { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.links { display: grid; gap: 3px; }
-.link-row { min-height: 40px; padding: 0 12px; border-radius: var(--radius); display: flex; align-items: center; gap: 10px; color: var(--text-2); transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
-.link-row:hover { color: var(--text); background: var(--surface); }
-.link-row.on { background: var(--surface-2); color: var(--text); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent), var(--rim); }
-.nav-note { font-size: 12px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
-.nav-note.warn { color: var(--warn); }
-.nav-note.ok { color: var(--ok-text); }
+/* 顶部身份与安全状态带（与追剧 / 推送设置 .ticker 同构） */
+.id-ribbon {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  margin-bottom: 20px;
+  border-radius: var(--r-md);
+  background: linear-gradient(90deg, rgb(242 166 59 / 0.085), var(--surface) 40%);
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--rim);
+}
+.avatar {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-size: 19px;
+  display: grid;
+  place-items: center;
+}
+.id-who {
+  display: grid;
+  gap: 2px;
+  padding-right: 14px;
+  border-right: 1px solid var(--line);
+  flex: none;
+  min-width: 0;
+}
+.id-who-row { display: flex; align-items: center; gap: 7px; }
+.id-who-row b { font-size: 15.5px; white-space: nowrap; }
+.handle { font-size: 12px; color: var(--text-3); }
 
-.panels { display: grid; gap: 24px; min-width: 0; }
-.role { padding: 0 9px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 11.5px; font-weight: 600; line-height: 22px; }
-.role.admin { background: var(--accent-soft); color: var(--accent); }
-.fields { display: grid; gap: 16px; }
-.fields.two { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-.fields.three { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: start; }
-.field { font-size: 13.5px; color: var(--text-2); }
-.input.invalid { border-color: var(--bad); }
-.hint { font-size: 12px; color: var(--text-3); }
-.hint.bad { color: var(--bad-text); }
-.meter { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-.meter i { height: 4px; border-radius: 99px; background: var(--surface-3); transition: background-color var(--t-fast) var(--ease); }
-.meter.s1 i:nth-child(-n + 1) { background: var(--bad); }
-.meter.s2 i:nth-child(-n + 2) { background: var(--warn); }
-.meter.s3 i:nth-child(-n + 3) { background: var(--accent); }
-.meter.s4 i { background: var(--ok); }
+.ribbon-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 18px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 20px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+.r-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.r-chip.ok { background: var(--ok-soft); border-color: rgb(77 199 141 / 0.3); color: var(--ok-text); }
+.r-chip.warn { background: var(--warn-soft); border-color: rgb(242 207 91 / 0.3); color: var(--warn); }
+.dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; flex: none; }
+.ribbon-cta { flex: none; }
 
-.tz-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
-.tz-row .field { flex: 1 1 320px; }
-.clock { padding: 9px 15px; border-radius: var(--radius); background: var(--bg); border: 1px solid var(--line-soft); display: grid; line-height: 1.35; }
-.clock span { font-size: 12px; color: var(--text-3); }
-.clock b { font-size: 18px; font-weight: 600; color: var(--accent); }
+/* 移动端双段胶囊 */
+.mob-seg { display: flex; gap: 6px; margin-bottom: 14px; }
+.pill {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+.pill.on { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+.pill .mono { font-size: 11.5px; opacity: 0.85; }
 
-.cats { margin: 0; padding: 0; border: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-.cat { height: 40px; padding: 0 14px 0 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
-.cat:hover { border-color: var(--line-strong); }
-.cat input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
-.cat.off { background: transparent; border-color: var(--line-soft); color: var(--text-3); }
-.cat.off span { text-decoration: line-through; }
-.cat:has(input:disabled) { cursor: not-allowed; }
+/* 区段与双栏等高网格 */
+.sec { margin-bottom: 26px; }
+.sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 13px; }
+.sec-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.sec-sub { font-size: 12.5px; color: var(--text-3); }
 
-@media (max-width: 860px) {
-  .layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-  .side { position: static; }
-  .who { padding: 0 0 8px; }
-  .links { display: flex; gap: 6px; overflow-x: auto; margin: 0 -14px; padding: 0 14px 4px; scrollbar-width: none; }
-  .link-row { flex: none; border: 1px solid var(--line); border-radius: 999px; min-height: 36px; }
-  .link-row.on { border-color: transparent; }
-  .link-row svg { display: none; }
+.deck-top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr); gap: 14px; align-items: stretch; }
+.deck-bot { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(0, 1.25fr); gap: 14px; align-items: stretch; }
+
+.panel {
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--rim);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+}
+.panel-body { padding: 18px 20px; display: grid; gap: 14px; flex: 1; align-content: start; }
+.panel-foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface-0);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+.foot-msg { flex: 1 1 200px; min-width: 0; }
+.foot-ops { display: flex; align-items: center; gap: 6px; flex: none; }
+
+.card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.card-h h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.card-sub { margin: -4px 0 0; font-size: 12.5px; color: var(--text-3); line-height: 1.5; }
+.divider { height: 1px; background: var(--line-soft); margin: 2px 0; }
+.fields-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
+/* 状态胶囊 */
+.state-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.state-pill.ok { background: var(--ok-soft); border: 1px solid rgb(77 199 141 / 0.3); color: var(--ok-text); }
+.state-pill.accent { background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent); }
+.state-pill.warn { background: var(--warn-soft); border: 1px solid rgb(242 207 91 / 0.3); color: var(--warn); }
+.state-pill.muted { background: var(--surface-2); border: 1px solid var(--line); color: var(--text-3); }
+
+/* 片库分类胶囊 */
+.cat-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.cat-chip {
+  height: 35px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.cat-chip:hover:not(:disabled) { border-color: var(--accent); }
+.cat-chip.off {
+  border-color: var(--line-soft);
+  background: var(--surface-0);
+  color: var(--text-3);
+  font-weight: 400;
+  text-decoration: line-through;
+}
+.cat-chip:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* 时区实时钟表卡 */
+.clock-card {
+  padding: 13px 15px;
+  border-radius: var(--radius);
+  background: var(--surface-0);
+  border: 1px solid var(--line-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.clock-meta { display: grid; gap: 2px; font-size: 12px; color: var(--text-3); }
+.clock-time { font-size: 24px; font-weight: 700; color: var(--accent); letter-spacing: 0.02em; }
+
+/* 安全摘要行 */
+.sec-row {
+  padding: 13px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-0);
+  border: 1px solid var(--line-soft);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sec-row.ok-rim {
+  border-color: rgb(77 199 141 / 0.3);
+  background: linear-gradient(135deg, rgb(77 199 141 / 0.07), var(--surface-0) 56%);
+}
+.ico-box {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  color: var(--text-2);
+  display: grid;
+  place-items: center;
+}
+.ico-box.accent { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+.ico-box.ok { background: var(--ok-soft); border-color: rgb(77 199 141 / 0.3); color: var(--ok-text); }
+.sec-info { flex: 1 1 200px; min-width: 0; display: grid; gap: 3px; }
+.sec-info-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.sec-info-top b { font-size: 14px; font-weight: 600; }
+.sec-info small { font-size: 12px; color: var(--text-3); line-height: 1.45; }
+
+/* 免密码模式引导卡 */
+.guide-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+@media (max-width: 1020px) {
+  .deck-top,
+  .deck-bot { grid-template-columns: minmax(0, 1fr); }
+  .id-ribbon { flex-wrap: wrap; }
+  .id-who { border-right: 0; padding-right: 0; }
 }
 @media (max-width: 640px) {
-  h1 { font-size: 26px; }
+  h1 { font-size: 24px; }
+  .head { margin-bottom: 14px; gap: 10px; }
+  .id-ribbon { padding: 10px 12px; margin-bottom: 12px; gap: 10px; }
+  .avatar { width: 38px; height: 38px; font-size: 17px; }
+  .ribbon-cta { margin-left: auto; }
+  .ribbon-chips { order: 3; flex-basis: 100%; }
+  .panel-body { padding: 15px 14px; }
+  .panel-foot { padding: 11px 14px; }
+  .fields-2 { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
