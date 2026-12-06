@@ -14,10 +14,14 @@ const password = ref('');
 const error = ref('');
 const busy = ref(false);
 const recovery = ref(false);
+const registrationOpen = ref(false);
 /** 密码对了，等两步验证码 */
 const needCode = ref(false);
+
 onMounted(async () => {
-  recovery.value = (await loadMe().catch(() => null))?.recovery ?? false;
+  const info = await loadMe().catch(() => null);
+  recovery.value = info?.recovery ?? false;
+  registrationOpen.value = info?.registrationOpen ?? false;
 });
 
 /** 只接受站内路径，防止登录后跳到别的网站 */
@@ -38,7 +42,7 @@ async function submit() {
       password.value = '';
       return;
     }
-    location.assign(safeNext(route.query.next)); // 整页跳转，重新走一次登录检查
+    location.assign(safeNext(route.query.next));
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : '登录失败，请检查网络';
   } finally {
@@ -47,7 +51,6 @@ async function submit() {
 }
 
 function afterCode(r: TwoFactorLoginResult) {
-  // 恢复码快用完了：提醒去账号页重新生成
   if (r.usedRecovery) sessionStorage.setItem('vodhub:recoveryLeft', String(r.recoveryLeft));
   location.assign(r.usedRecovery ? '/account#two-factor' : safeNext(route.query.next));
 }
@@ -91,9 +94,9 @@ function afterCode(r: TwoFactorLoginResult) {
       </label>
       <p v-if="error" class="error-box" role="alert">{{ error }}</p>
       <button class="btn primary submit" type="submit" :disabled="busy || !password">{{ busy ? '登录中…' : '登录' }}</button>
-      <div class="auth-foot">
+      <div v-if="recovery || registrationOpen" class="auth-foot">
         <RouterLink v-if="recovery" to="/forgot" class="link small">忘记密码？</RouterLink>
-        <span class="faint small">收到了邀请码？<RouterLink to="/register" class="link">注册账号</RouterLink></span>
+        <span v-if="registrationOpen" class="faint small">还没有账号？<RouterLink to="/register" class="link">注册账号</RouterLink></span>
       </div>
     </form>
   </div>

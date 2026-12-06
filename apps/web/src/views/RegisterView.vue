@@ -1,19 +1,18 @@
 <script setup lang="ts">
-import type { InviteCheck } from '@vodhub/shared';
 import { computed, onMounted, reactive, ref } from 'vue';
-import { useRoute } from 'vue-router';
 import { api, ApiError } from '../api.ts';
+import { loadMe } from '../lib/session.ts';
 
-const route = useRoute();
 const form = reactive({
-  code: typeof route.query.code === 'string' ? route.query.code : '',
   username: '',
   displayName: '',
   password: '',
   password2: '',
 });
-const invite = ref<InviteCheck | null>(null);
-const checking = ref(false);
+
+const ready = ref(false);
+const authRequired = ref(true);
+const registrationOpen = ref(false);
 const error = ref('');
 const busy = ref(false);
 
@@ -21,25 +20,19 @@ const USERNAME_RE = /^[a-z0-9][a-z0-9_.-]{1,31}$/;
 const usernameOk = computed(() => !form.username || USERNAME_RE.test(form.username.trim().toLowerCase()));
 const mismatch = computed(() => !!form.password2 && form.password !== form.password2);
 const canSubmit = computed(
-  () => !!invite.value?.valid && USERNAME_RE.test(form.username.trim().toLowerCase()) && form.password.length >= 8 && form.password === form.password2,
+  () => registrationOpen.value && USERNAME_RE.test(form.username.trim().toLowerCase()) && form.password.length >= 8 && form.password === form.password2,
 );
 
-async function check() {
-  const code = form.code.trim();
-  if (!code) return;
-  checking.value = true;
-  error.value = '';
+onMounted(async () => {
   try {
-    invite.value = await api.inviteCheck(code);
+    const info = await loadMe();
+    authRequired.value = info.authRequired;
+    registrationOpen.value = info.registrationOpen;
   } catch (e) {
-    invite.value = null;
-    error.value = e instanceof ApiError ? e.message : '网络错误';
+    error.value = e instanceof ApiError ? e.message : '无法获取站点状态，请稍后再试';
   } finally {
-    checking.value = false;
+    ready.value = true;
   }
-}
-onMounted(() => {
-  if (form.code) void check();
 });
 
 async function submit() {
@@ -47,13 +40,13 @@ async function submit() {
   busy.value = true;
   error.value = '';
   try {
+    const clean = form.username.trim().toLowerCase();
     await api.register({
-      code: form.code.trim(),
-      username: form.username.trim().toLowerCase(),
+      username: clean,
       password: form.password,
       displayName: form.displayName.trim() || undefined,
     });
-    localStorage.setItem('vodhub:lastUser', form.username.trim().toLowerCase());
+    localStorage.setItem('vodhub:lastUser', clean);
     location.assign('/');
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : '注册失败，请检查网络';
@@ -65,40 +58,36 @@ async function submit() {
 
 <template>
   <div class="login">
-    <form class="panel card" @submit.prevent="invite?.valid ? submit() : check()">
+    <form class="panel card" @submit.prevent="submit">
       <div class="brand">
         <span class="mark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z" /></svg></span>
         <span class="brand-name title-serif">VodHub</span>
       </div>
-      <div class="intro">
-        <h1 class="title-serif">受邀注册</h1>
-        <p class="muted small">输入站长分享的邀请码创建你的观影账号。</p>
-      </div>
 
-      <label class="field">
-        邀请码
-        <span class="row">
-          <input
-            v-model="form.code"
-            class="input mono"
-            type="text"
-            autocomplete="off"
-            autocapitalize="characters"
-            spellcheck="false"
-            placeholder="ABCD-EFGH-JKLM"
-            :readonly="invite?.valid"
-            required
-            @change="invite = null"
-          />
-          <button v-if="!invite?.valid" class="btn primary" type="button" :disabled="!form.code.trim() || checking" @click="check">
-            {{ checking ? '检查中…' : '验证' }}
-          </button>
-        </span>
-      </label>
-      <p v-if="invite && !invite.valid" class="error-box" role="alert">{{ invite.reason }}</p>
+      <p v-if="!ready" class="faint small">加载站点状态中…</p>
 
-      <template v-if="invite?.valid">
-        <p class="ok small" role="status">邀请码有效{{ invite.role === 'admin' ? '（管理员账号）' : '' }}</p>
+      <template v-else-if="!authRequired">
+        <div class="intro">
+          <h1 class="title-serif">无需注册</h1>
+          <p class="muted small">当前站点处于免密码模式，直接进入放映室即可观影。</p>
+        </div>
+        <RouterLink to="/" class="btn primary submit">进入放映室</RouterLink>
+      </template>
+
+      <template v-else-if="!registrationOpen">
+        <div class="intro">
+          <h1 class="title-serif">暂未开放注册</h1>
+          <p class="muted small">站点当前已关闭新用户注册。如需加入，请联系站长在后台临时开启注册开关。</p>
+        </div>
+        <RouterLink to="/login" class="btn submit">返回登录</RouterLink>
+      </template>
+
+      <template v-else>
+        <div class="intro">
+          <h1 class="title-serif">创建观影账号</h1>
+          <p class="muted small">注册后可独立保存你的追剧、收藏、观看记录与推送设置。</p>
+        </div>
+
         <label class="field">
           用户名
           <input
@@ -112,7 +101,7 @@ async function submit() {
             :aria-invalid="!usernameOk"
             aria-describedby="u-hint"
           />
-          <span id="u-hint" class="faint small" :class="{ bad: !usernameOk }">2–32 位小写字母、数字或 _ . -，登录时用</span>
+          <span id="u-hint" class="faint small" :class="{ bad: !usernameOk }">2–32 位小写字母、数字或 _ . -，登录时使用</span>
         </label>
         <label class="field">
           显示名（可选）
@@ -128,13 +117,13 @@ async function submit() {
           <input v-model="form.password2" class="input" type="password" autocomplete="new-password" required :aria-invalid="mismatch" />
           <span v-if="mismatch" class="bad small">两次输入的密码不一样</span>
         </label>
-      </template>
 
-      <p v-if="error" class="error-box" role="alert">{{ error }}</p>
-      <button v-if="invite?.valid" class="btn primary submit" type="submit" :disabled="busy || !canSubmit">{{ busy ? '注册中…' : '注册并登录' }}</button>
-      <div class="auth-foot">
-        <span class="faint small">已经有账号？<RouterLink to="/login" class="link">返回登录</RouterLink></span>
-      </div>
+        <p v-if="error" class="error-box" role="alert">{{ error }}</p>
+        <button class="btn primary submit" type="submit" :disabled="busy || !canSubmit">{{ busy ? '注册中…' : '注册并登录' }}</button>
+        <div class="auth-foot">
+          <span class="faint small">已经有账号？<RouterLink to="/login" class="link">返回登录</RouterLink></span>
+        </div>
+      </template>
     </form>
   </div>
 </template>
@@ -170,10 +159,7 @@ async function submit() {
 .intro { display: grid; gap: 4px; }
 h1 { margin: 0; font-size: 26px; line-height: 1.25; color: var(--text); }
 p { margin: 0; }
-.row { display: flex; gap: 8px; flex-wrap: nowrap; }
-.row .input { flex: 1; min-width: 0; }
 .small { font-size: 13px; }
-.ok { color: var(--ok-text); }
 .bad { color: var(--bad-text); }
 .submit { min-height: 44px; border-radius: var(--radius); font-size: 15px; }
 .auth-foot { padding-top: 14px; border-top: 1px solid var(--line-soft); }
