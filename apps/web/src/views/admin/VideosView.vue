@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import type { AdminVideoDetail, AdminVideoRow, MergeCandidateItem, MergeCandidateList, MergeSide, Paged } from '@vodhub/shared';
+import type {
+  AdminVideoDetail,
+  AdminVideoRow,
+  MergeCandidateItem,
+  MergeCandidateList,
+  MergeFieldOrigin,
+  MergePreview,
+  MergeSide,
+  Paged,
+} from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../../api.ts';
@@ -20,7 +29,7 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 function flash(msg: string) {
   toast.value = msg;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toast.value = ''), 3500);
+  toastTimer = setTimeout(() => (toast.value = ''), 4000);
 }
 
 const page = () => Number(route.query.page ?? 1) || 1;
@@ -68,7 +77,7 @@ onBeforeUnmount(() => {
 const ago = (iso: string) =>
   new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-// ---------- 待确认合并 ----------
+// ---------- 待确认合并 & 批量智能融合 ----------
 const tab = computed(() => (route.query.tab === 'merge' ? 'merge' : 'all'));
 const setTab = (t: 'all' | 'merge') => router.replace({ query: t === 'merge' ? { tab: 'merge' } : { q: route.query.q || undefined } });
 const merges = ref<MergeCandidateList | null>(null);
@@ -78,14 +87,61 @@ const queue = computed(() => merges.value?.items.filter((i) => !skipped.value.ha
 const curMergeId = ref<number | null>(null);
 const curMerge = computed(() => queue.value.find((i) => i.id === curMergeId.value) ?? queue.value[0] ?? null);
 
+const selectedIds = ref<Set<number>>(new Set());
+const batchConfirm = ref<'merge' | 'reject' | null>(null);
+const batchBusy = ref(false);
+
+const safeItems = computed(() => queue.value.filter((i) => i.safe));
+const allSafeSelected = computed(
+  () => safeItems.value.length > 0 && safeItems.value.every((i) => selectedIds.value.has(i.id)),
+);
+const selectedList = computed(() => queue.value.filter((i) => selectedIds.value.has(i.id)));
+
+watch(queue, (items) => {
+  const valid = new Set(items.map((i) => i.id));
+  const next = new Set<number>();
+  for (const id of selectedIds.value) {
+    if (valid.has(id)) next.add(id);
+  }
+  if (next.size !== selectedIds.value.size) {
+    selectedIds.value = next;
+    if (next.size === 0) batchConfirm.value = null;
+  }
+});
+
+function toggleSelect(id: number) {
+  const next = new Set(selectedIds.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  selectedIds.value = next;
+  batchConfirm.value = null;
+}
+
+function toggleSelectAllSafe() {
+  if (allSafeSelected.value) {
+    selectedIds.value = new Set();
+  } else {
+    selectedIds.value = new Set(safeItems.value.map((i) => i.id));
+  }
+  batchConfirm.value = null;
+}
+
+function clearSelection() {
+  selectedIds.value = new Set();
+  batchConfirm.value = null;
+}
+
 function skip(i: MergeCandidateItem) {
   const idx = queue.value.findIndex((x) => x.id === i.id);
   skipped.value.add(i.id);
+  const nextSel = new Set(selectedIds.value);
+  nextSel.delete(i.id);
+  selectedIds.value = nextSel;
   curMergeId.value = queue.value[idx]?.id ?? queue.value[0]?.id ?? null;
 }
 
 function onMergeKey(e: KeyboardEvent) {
-  if (tab.value !== 'merge' || busy.value || selected.value || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (tab.value !== 'merge' || busy.value || batchBusy.value || batchConfirm.value || selected.value || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target as HTMLElement | null;
   if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
   const i = curMerge.value;
@@ -101,7 +157,7 @@ function onMergeKey(e: KeyboardEvent) {
 
 async function loadMerges() {
   try {
-    merges.value = await api.admin.merges();
+    merges.value = await api.admin.merges(200);
   } catch (e) {
     flash((e as Error).message);
   }
@@ -122,12 +178,14 @@ async function scan() {
 
 async function resolve(item: MergeCandidateItem, action: 'merge' | 'reject', keep: 'target' | 'video' = 'target') {
   busy.value = true;
+  batchConfirm.value = null;
   const idx = queue.value.findIndex((x) => x.id === item.id);
   try {
-    await api.admin.resolveMerge(item.id, action, keep);
+    await api.admin.resolveMerge(item.id, action, keep, 'smart');
     if (action === 'merge') {
-      const [kept, gone] = keep === 'target' ? [item.target, item.video] : [item.video, item.target];
-      flash(`已把「${gone.title}」并入 #${kept.id}「${kept.title}」`);
+      const keptId = keep === 'target' ? item.target.id : item.video.id;
+      const keptTitle = item.preview.title;
+      flash(`已智能互补融合至 #${keptId}「${keptTitle}」`);
     } else flash('已标记为不是同一部，后续不再提示');
     await Promise.all([loadMerges(), loadList(), refreshAdminStatus()]);
     curMergeId.value = queue.value[idx]?.id ?? queue.value[0]?.id ?? null;
@@ -138,23 +196,75 @@ async function resolve(item: MergeCandidateItem, action: 'merge' | 'reject', kee
   }
 }
 
-const FIELDS: { key: keyof MergeSide; label: string }[] = [
-  { key: 'title', label: '片名' },
-  { key: 'year', label: '年份' },
-  { key: 'category', label: '分类' },
-  { key: 'area', label: '地区' },
-  { key: 'director', label: '导演' },
-  { key: 'actors', label: '主演' },
-  { key: 'latestEp', label: '集数' },
-  { key: 'doubanId', label: '豆瓣 ID' },
+async function runBatch(action: 'merge' | 'reject') {
+  const ids = selectedList.value.map((i) => i.id);
+  if (!ids.length) return;
+  batchBusy.value = true;
+  batchConfirm.value = null;
+  try {
+    const res = await api.admin.batchMerges(ids, action, 'smart');
+    selectedIds.value = new Set();
+    const parts: string[] = [];
+    if (action === 'merge') parts.push(`已智能合并 ${res.merged} 条`);
+    else parts.push(`已标记 ${res.rejected} 条非同一部`);
+    if (res.skipped > 0) parts.push(`跳过 ${res.skipped} 条已连锁处理`);
+    if (res.failed.length > 0) parts.push(`失败 ${res.failed.length} 条`);
+    flash(parts.join('，'));
+    await Promise.all([loadMerges(), loadList(), refreshAdminStatus()]);
+    curMergeId.value = queue.value[0]?.id ?? null;
+  } catch (e) {
+    flash((e as Error).message);
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
+type PreviewFieldKey = keyof MergePreview['fields'];
+
+const FIELDS: { key: keyof MergeSide; label: string; previewKey?: PreviewFieldKey }[] = [
+  { key: 'title', label: '片名', previewKey: 'title' },
+  { key: 'year', label: '年份', previewKey: 'year' },
+  { key: 'category', label: '分类', previewKey: 'category' },
+  { key: 'area', label: '地区', previewKey: 'area' },
+  { key: 'director', label: '导演', previewKey: 'director' },
+  { key: 'actors', label: '主演', previewKey: 'actors' },
+  { key: 'latestEp', label: '集数', previewKey: 'latestEp' },
+  { key: 'doubanId', label: '豆瓣 ID', previewKey: 'doubanId' },
   { key: 'sources', label: '片源' },
 ];
+
+const PLACEHOLDER_CELL = /^(暂无|未知|内详|不详|其他|其它|无|佚名|群星|n\/a|none|unknown|null|-+|—+|\/+)$/i;
+
 function cell(side: MergeSide, key: keyof MergeSide) {
   if (key === 'latestEp') return side.latestEp ? `${side.latestEp}${side.totalEps && side.totalEps > side.latestEp ? ` / ${side.totalEps}` : ''}` : '—';
   const v = side[key];
   if (Array.isArray(v)) return v.join('、') || '—';
   return v == null || v === '' ? '—' : String(v);
 }
+
+function previewCell(item: MergeCandidateItem, key: keyof MergeSide): string {
+  if (key === 'sources') {
+    const merged = [...new Set([...item.target.sources, ...item.video.sources])];
+    return merged.join('、') || '—';
+  }
+  const p = item.preview;
+  if (key === 'latestEp') return p.latestEp ? `${p.latestEp}${p.totalEps && p.totalEps > p.latestEp ? ` / ${p.totalEps}` : ''}` : '—';
+  const v = p[key as keyof Omit<MergePreview, 'fields'>];
+  return v == null || v === '' ? '—' : String(v);
+}
+
+function previewTag(item: MergeCandidateItem, field: (typeof FIELDS)[number]): { label: string; tone: 'ok' | 'accent' } | null {
+  if (!field.previewKey) return null;
+  const origin: MergeFieldOrigin = item.preview.fields[field.previewKey];
+  if (origin === 'merged') return { label: '融合', tone: 'accent' };
+  if (origin === 'video') {
+    const rawTarget = item.target[field.key];
+    const targetEmpty = rawTarget == null || rawTarget === '' || (typeof rawTarget === 'string' && PLACEHOLDER_CELL.test(rawTarget.trim()));
+    return targetEmpty ? { label: '自动补全', tone: 'ok' } : { label: '择优', tone: 'accent' };
+  }
+  return null;
+}
+
 const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'sources' && cell(i.video, key) !== cell(i.target, key);
 </script>
 
@@ -233,7 +343,7 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
       />
     </section>
 
-    <!-- 模式二：待确认合并 -->
+    <!-- 模式二：待确认合并（支持批量智能融合 + 4 列融合预览） -->
     <template v-else>
       <div v-if="!queue.length" class="cinema-card card-b faint">
         {{ merges ? '当前没有待确认的疑似重复影片。' : '加载中…' }}
@@ -241,16 +351,75 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
       <div v-else class="merge-grid">
         <section class="cinema-card mq-card" aria-labelledby="mq-h">
           <div class="card-h">
-            <h2 id="mq-h">候选队列 <span class="cnt-pill">{{ queue.length }}</span></h2>
-            <span v-if="skipped.size" class="end hint">已跳过 {{ skipped.size }}</span>
+            <h2 id="mq-h">
+              候选队列 <span class="cnt-pill">{{ queue.length }}</span>
+            </h2>
+            <span v-if="merges && merges.pending > merges.items.length" class="end hint mono">共 {{ merges.pending }} 条</span>
+            <span v-else-if="skipped.size" class="end hint">已跳过 {{ skipped.size }}</span>
           </div>
+
+          <div class="mq-tools">
+            <button
+              type="button"
+              class="btn small ghost"
+              :disabled="!safeItems.length || batchBusy"
+              @click="toggleSelectAllSafe"
+            >
+              {{ allSafeSelected ? '取消全选' : `全选安全项 (${safeItems.length})` }}
+            </button>
+            <button v-if="selectedIds.size" type="button" class="btn small ghost" :disabled="batchBusy" @click="clearSelection">
+              清空
+            </button>
+          </div>
+
+          <div v-if="selectedIds.size" class="mq-batch" role="region" aria-label="批量操作">
+            <template v-if="batchConfirm === 'merge'">
+              <span class="batch-msg">将按智能互补规则合并 <b>{{ selectedIds.size }}</b> 条？</span>
+              <div class="batch-btns">
+                <button type="button" class="btn small primary" :disabled="batchBusy" @click="runBatch('merge')">
+                  {{ batchBusy ? '合并中…' : '确认合并' }}
+                </button>
+                <button type="button" class="btn small ghost" :disabled="batchBusy" @click="batchConfirm = null">取消</button>
+              </div>
+            </template>
+            <template v-else-if="batchConfirm === 'reject'">
+              <span class="batch-msg">将 <b>{{ selectedIds.size }}</b> 条标记为不是同一部？</span>
+              <div class="batch-btns">
+                <button type="button" class="btn small danger" :disabled="batchBusy" @click="runBatch('reject')">
+                  {{ batchBusy ? '处理中…' : '确认标记' }}
+                </button>
+                <button type="button" class="btn small ghost" :disabled="batchBusy" @click="batchConfirm = null">取消</button>
+              </div>
+            </template>
+            <template v-else>
+              <button type="button" class="btn small primary batch-main" :disabled="batchBusy" @click="batchConfirm = 'merge'">
+                批量智能合并 ({{ selectedIds.size }})
+              </button>
+              <button type="button" class="btn small ghost" :disabled="batchBusy" @click="batchConfirm = 'reject'">
+                批量非同一部
+              </button>
+            </template>
+          </div>
+
           <ul class="mq-list">
-            <li v-for="i in queue" :key="i.id">
-              <button type="button" class="mq-row" :class="{ on: curMerge?.id === i.id }" @click="curMergeId = i.id">
-                <span class="score mono" :class="{ high: i.score >= 0.85 }">{{ Math.round(i.score * 100) }}</span>
+            <li v-for="i in queue" :key="i.id" class="mq-item" :class="{ on: curMerge?.id === i.id }">
+              <label class="mq-chk-wrap" @click.stop>
+                <input
+                  type="checkbox"
+                  class="mq-chk"
+                  :checked="selectedIds.has(i.id)"
+                  :aria-label="`勾选 ${i.target.title} 与 ${i.video.title}`"
+                  @change="toggleSelect(i.id)"
+                />
+              </label>
+              <button type="button" class="mq-row" @click="curMergeId = i.id">
+                <span class="score mono" :class="{ high: i.safe }">{{ Math.round(i.score * 100) }}</span>
                 <span class="mq-grow">
                   <span class="mq-t">{{ i.target.title }} <span class="faint">↔</span> {{ i.video.title }}</span>
-                  <span class="mq-d">{{ i.reasons.join(' · ') || '片名相似' }}</span>
+                  <span class="mq-meta">
+                    <span class="safe-tag" :class="i.safe ? 'ok' : 'warn'">{{ i.safe ? '可批量' : '需核对' }}</span>
+                    <span class="mq-d">{{ i.reasons.join(' · ') || '片名相似' }}</span>
+                  </span>
                 </span>
               </button>
             </li>
@@ -260,12 +429,17 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
         <section v-if="curMerge" class="cinema-card" aria-labelledby="cmp-h">
           <div class="card-h">
             <h2 id="cmp-h">
-              相似度 <span class="score mono" :class="{ high: curMerge.score >= 0.85 }">{{ Math.round(curMerge.score * 100) }}%</span>
+              相似度 <span class="score mono" :class="{ high: curMerge.safe }">{{ Math.round(curMerge.score * 100) }}%</span>
             </h2>
-            <div class="end">
+            <div class="end reason-pills">
               <span v-for="r in curMerge.reasons" :key="r" class="badge line">{{ r }}</span>
             </div>
           </div>
+
+          <div v-if="!curMerge.safe && curMerge.cautionReasons.length" class="caution-strip">
+            需人工核对：{{ curMerge.cautionReasons.join(' · ') }}
+          </div>
+
           <div class="table-wrap">
             <table class="table cmp">
               <thead>
@@ -273,6 +447,7 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
                   <th scope="col"><span class="sr-only">字段</span></th>
                   <th scope="col">已有 <RouterLink :to="`/v/${curMerge.target.id}`" class="mono link">#{{ curMerge.target.id }}</RouterLink></th>
                   <th scope="col">新采集 <RouterLink :to="`/v/${curMerge.video.id}`" class="mono link">#{{ curMerge.video.id }}</RouterLink></th>
+                  <th scope="col" class="c-preview">智能合并后</th>
                 </tr>
               </thead>
               <tbody>
@@ -280,17 +455,25 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
                   <th scope="row">{{ f.label }}</th>
                   <td>{{ cell(curMerge.target, f.key) }}</td>
                   <td>{{ cell(curMerge.video, f.key) }}</td>
+                  <td class="preview-td">
+                    <span class="pv-val">{{ previewCell(curMerge, f.key) }}</span>
+                    <span v-if="previewTag(curMerge, f)" class="pv-tag" :class="previewTag(curMerge, f)!.tone">
+                      {{ previewTag(curMerge, f)!.label }}
+                    </span>
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <div class="cmp-foot">
-            <span class="faint diff-note"><i class="sw" aria-hidden="true"></i>琥珀高亮为两边不同字段</span>
+            <span class="faint diff-note"><i class="sw" aria-hidden="true"></i>琥珀高亮为两边不同字段，右侧为智能互补结果</span>
             <div class="c-acts">
               <button type="button" class="btn small ghost" @click="skip(curMerge)">跳过 <kbd>J</kbd></button>
-              <button type="button" class="btn small ghost" :disabled="busy" @click="resolve(curMerge, 'reject')">不是同一部 <kbd>N</kbd></button>
-              <button type="button" class="btn small" :disabled="busy" @click="resolve(curMerge, 'merge', 'video')">合并并保留新信息 <kbd>S</kbd></button>
-              <button type="button" class="btn small primary" :disabled="busy" @click="resolve(curMerge, 'merge')">合并到 #{{ curMerge.target.id }} <kbd>M</kbd></button>
+              <button type="button" class="btn small ghost" :disabled="busy || batchBusy" @click="resolve(curMerge, 'reject')">不是同一部 <kbd>N</kbd></button>
+              <button type="button" class="btn small" :disabled="busy || batchBusy" @click="resolve(curMerge, 'merge', 'video')">以新条目为主合并 <kbd>S</kbd></button>
+              <button type="button" class="btn small primary" :disabled="busy || batchBusy" @click="resolve(curMerge, 'merge')">
+                智能合并到 #{{ curMerge.target.id }} <kbd>M</kbd>
+              </button>
             </div>
           </div>
         </section>
@@ -322,40 +505,120 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
 
 .merge-grid {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: 356px minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
-@media (max-width: 960px) {
+@media (max-width: 1080px) {
   .merge-grid { grid-template-columns: 1fr; }
 }
-.mq-list { list-style: none; margin: 0; padding: 8px; display: grid; gap: 2px; max-height: 520px; overflow-y: auto; }
-.mq-row {
-  width: 100%;
+
+.mq-tools {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
-  border: 0;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.mq-batch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: rgb(242 166 59 / 0.08);
+  border-bottom: 1px solid var(--accent-border);
+}
+.batch-main { flex: 1; }
+.batch-msg { font-size: 12.5px; color: var(--text); }
+.batch-btns { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+
+.mq-list { list-style: none; margin: 0; padding: 8px; display: grid; gap: 2px; max-height: 540px; overflow-y: auto; }
+.mq-item {
+  display: flex;
+  align-items: center;
   border-radius: var(--r-sm);
+  transition: background-color var(--t-fast) var(--ease);
+}
+.mq-item:hover { background: var(--surface-2); }
+.mq-item.on { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+.mq-chk-wrap {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.mq-chk { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.mq-row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px 8px 2px;
+  border: 0;
   background: none;
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-.mq-row:hover { background: var(--surface-2); }
-.mq-row.on { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
-.mq-grow { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.mq-grow { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .mq-t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.mq-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .mq-d { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.safe-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.safe-tag.ok { background: var(--ok-soft); color: var(--ok-text); }
+.safe-tag.warn { background: var(--warn-soft); color: var(--warn); }
 
-.score { flex: none; min-width: 38px; padding: 1px 7px; border-radius: 6px; background: var(--tint-warn); text-align: center; font-weight: 700; font-size: 12.5px; color: var(--warn); }
+.score { flex: none; min-width: 36px; padding: 1px 6px; border-radius: 6px; background: var(--tint-warn); text-align: center; font-weight: 700; font-size: 12px; color: var(--warn); }
 .score.high { background: var(--tint-ok); color: var(--ok-text); }
 
-.cmp th[scope='row'] { width: 84px; font-weight: 400; color: var(--text-3); padding-left: 20px; }
-.cmp td { width: 44%; }
+.reason-pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.caution-strip {
+  padding: 9px 20px;
+  font-size: 12.5px;
+  color: var(--warn);
+  background: rgb(242 207 91 / 0.08);
+  border-bottom: 1px solid rgb(242 207 91 / 0.22);
+}
+
+.cmp th[scope='row'] { width: 78px; font-weight: 400; color: var(--text-3); padding-left: 20px; white-space: nowrap; }
+.cmp td { width: 29%; vertical-align: top; }
+.cmp th.c-preview, .cmp td.preview-td {
+  width: 33%;
+  background: rgb(242 166 59 / 0.035);
+  border-left: 1px solid var(--line-soft);
+  padding-right: 18px;
+}
 .cmp tr.diff td { color: var(--warn); background: rgb(242 207 91 / 0.045); }
+.cmp tr.diff td.preview-td { color: var(--text); background: rgb(242 166 59 / 0.08); }
+.pv-val { word-break: break-word; }
+.pv-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 18px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.pv-tag.ok { background: var(--ok-soft); color: var(--ok-text); }
+.pv-tag.accent { background: var(--accent-soft); color: var(--accent); }
+
 .cmp-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
 .diff-note { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .sw { width: 10px; height: 10px; border-radius: 2px; background: var(--warn); }

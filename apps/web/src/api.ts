@@ -27,7 +27,9 @@ import type {
   BackupFile,
   CalendarWeek,
   FingerprintStatus,
+  MergeBatchResult,
   MergeCandidateList,
+  MergeMode,
   SystemInfo,
   TmdbMatch,
   AdFilterSettings,
@@ -286,10 +288,12 @@ export const api = {
       request<{ ok: true }>('PATCH', '/api/admin/ads/fingerprints', { key, status }),
     deleteFingerprint: (key: string) => request<{ ok: true }>('DELETE', `/api/admin/ads/fingerprints${qs({ key })}`),
 
-    merges: () => request<MergeCandidateList>('GET', '/api/admin/merges'),
+    merges: (limit = 200) => request<MergeCandidateList>('GET', `/api/admin/merges${qs({ limit })}`),
     scanMerges: () => request<{ scanned: number; found: number }>('POST', '/api/admin/merges/scan'),
-    resolveMerge: (id: number, action: 'merge' | 'reject', keep: 'target' | 'video' = 'target') =>
-      request<{ ok: true; videoId: number | null }>('POST', `/api/admin/merges/${id}`, { action, keep }),
+    resolveMerge: (id: number, action: 'merge' | 'reject', keep: 'target' | 'video' = 'target', mode: MergeMode = 'smart') =>
+      request<{ ok: true; videoId: number | null }>('POST', `/api/admin/merges/${id}`, { action, keep, mode }),
+    batchMerges: (ids: number[], action: 'merge' | 'reject', mode: MergeMode = 'smart') =>
+      request<MergeBatchResult>('POST', '/api/admin/merges/batch', { ids, action, mode }),
 
     system: () => request<SystemInfo>('GET', '/api/admin/system'),
     saveSmtp: (p: { host: string; port: number; security: SmtpSecurity; user: string; pass?: string; from: string }) =>
