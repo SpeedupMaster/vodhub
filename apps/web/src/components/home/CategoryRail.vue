@@ -181,6 +181,12 @@ const updatedToday = (v: VideoCard) => Boolean(props.showTodayBadge && Date.pars
 @media (max-width: 760px) {
   .desktop-pager { display: none; }
   .rail-head h2 { font-size: 18px; }
+  .more-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 4px;
+  }
   .rail-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
 }
 </style>

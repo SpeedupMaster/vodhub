@@ -129,6 +129,42 @@ describe('buildUpNextView', () => {
     expect(vm.pct).toBe(72);
     expect(vm.playTo).toBe('/play/2?ep=n1');
   });
+
+  it('computes accurate progress for an unfollowed multi-episode show after finishing episode 1 of 20', () => {
+    const item: UpNextItem = {
+      video: makeVideo({
+        id: 3,
+        title: '漫长的季节',
+        year: 2023,
+        area: '中国大陆',
+        categoryId: 1,
+        isFinished: false,
+        latestEp: 20,
+        totalEps: 20,
+        rating: 9.4,
+      }),
+      backdrop: null,
+      overview: null,
+      following: false,
+      newEps: 0,
+      freshEps: 0,
+      history: {
+        videoId: 3,
+        epKey: 'n1',
+        epLabel: '第 1 集',
+        lineId: 1,
+        positionSec: 2650,
+        durationSec: 2700,
+        updatedAt: '2026-12-05T08:00:00Z',
+      },
+      cta: { label: '看 第 2 集', epKey: 'n2' },
+      at: '2026-12-05T08:00:00Z',
+    };
+    const vm = buildUpNextView(item, catNames);
+    expect(vm.inProgress).toBe(false);
+    expect(vm.progressLabel).toBe('第 1 集 已看完');
+    expect(vm.pct).toBe(5);
+  });
 });
 
 describe('sliceRailPage', () => {

@@ -23,6 +23,7 @@ const emit = defineEmits<{
 
 const brokenBackdrop = ref<Record<number, boolean>>({});
 const brokenPoster = ref<Record<number, boolean>>({});
+const pagerBtns = ref<HTMLButtonElement[]>([]);
 
 const pagerSlides = computed(() => props.slides.slice(0, 4));
 const activeSlide = computed(() => {
@@ -66,13 +67,13 @@ watch(
 function onPagerKeydown(e: KeyboardEvent, idx: number) {
   const total = pagerSlides.value.length;
   if (total <= 1) return;
-  if (e.key === 'ArrowRight') {
-    e.preventDefault();
-    emit('select', (idx + 1) % total);
-  } else if (e.key === 'ArrowLeft') {
-    e.preventDefault();
-    emit('select', (idx - 1 + total) % total);
-  }
+  let next: number | null = null;
+  if (e.key === 'ArrowRight') next = (idx + 1) % total;
+  else if (e.key === 'ArrowLeft') next = (idx - 1 + total) % total;
+  if (next === null) return;
+  e.preventDefault();
+  emit('select', next);
+  pagerBtns.value[next]?.focus();
 }
 </script>
 
@@ -158,6 +159,7 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
           <button
             v-for="(slide, idx) in pagerSlides"
             :key="slide.item.video.id"
+            :ref="(el) => { if (el) pagerBtns[idx] = el as HTMLButtonElement; }"
             type="button"
             role="tab"
             class="pager-dot"
@@ -413,9 +415,22 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
 .hero-copy-swap-leave-to { opacity: 0; }
 
 @media (max-width: 960px) {
-  .stage-poster-card { width: 168px; }
-  .hero-pager { max-width: 100%; }
-  .pager-name { max-width: 5em; }
+  .stage { max-height: none; }
+  .stage-inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+  }
+  .stage-side {
+    width: 100%;
+    align-items: flex-start;
+  }
+  .stage-poster-card { display: none; }
+  .hero-pager { flex-wrap: wrap; max-width: 100%; }
+  .pager-name { max-width: 6em; }
+}
+@media (min-width: 761px) and (max-width: 860px) {
+  .stage-inner { padding-top: 158px; }
 }
 
 @media (max-width: 760px) {

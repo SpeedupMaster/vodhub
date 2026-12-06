@@ -534,7 +534,14 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   .desktop-only { display: none; }
   .mobile-only { display: flex; }
   .rail-head h2 { font-size: 18px; }
+  .more-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 4px;
+  }
   .empty-strip { padding: 14px 16px; }
+  .empty-ops .btn { min-height: 40px; padding: 0 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .un-card, .still-img, .play-pill { transition: none; }

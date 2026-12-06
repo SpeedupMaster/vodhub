@@ -505,6 +505,20 @@ async function logout() {
   align-items: center;
   gap: 8px;
 }
+.mobile-home-actions :deep(.bell-btn) {
+  width: 40px;
+  height: 40px;
+  border-color: rgb(244 239 230 / 0.16);
+  background: rgb(12 11 10 / 0.56);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+}
+.mobile-home-actions :deep(.bell-btn:hover),
+.mobile-home-actions :deep(.bell-btn.open) {
+  border-color: var(--accent-border);
+  background: var(--surface-2);
+  color: var(--accent);
+}
 .mob-circle-btn {
   width: 40px;
   height: 40px;
@@ -579,20 +593,21 @@ async function logout() {
 
 .mob-search-drawer {
   margin: 0 14px 10px;
-  height: 42px;
-  padding: 0 6px 0 13px;
+  min-height: 46px;
+  padding: 3px 4px 3px 13px;
   border-radius: 999px;
   background: var(--surface);
   border: 1px solid var(--accent-border);
   box-shadow: var(--shadow-md);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   color: var(--text-2);
 }
 .mob-search-drawer input {
   flex: 1;
   min-width: 0;
+  min-height: 40px;
   border: 0;
   background: none;
   outline: none;
@@ -601,15 +616,20 @@ async function logout() {
 }
 .mob-search-drawer input::placeholder { color: var(--text-3); }
 .mob-search-drawer input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.mob-search-drawer .clear-btn {
+  width: 40px;
+  height: 40px;
+  background: transparent;
+}
 .mob-search-go {
   flex: none;
-  height: 30px;
-  padding: 0 13px;
+  min-height: 40px;
+  padding: 0 15px;
   border-radius: 999px;
   border: 0;
   background: var(--accent);
   color: var(--accent-ink);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
 }

@@ -60,6 +60,14 @@ export function formatRemainingLabel(positionSec: number, durationSec: number): 
   return `剩 ${mins} 分钟`;
 }
 
+function parseEpNum(epKey: string | null | undefined): number | null {
+  if (!epKey) return null;
+  const m = /^n(\d+)$/i.exec(epKey.trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 export function buildUpNextView(item: UpNextItem, catName: Map<number, string>): UpNextViewModel {
   const going = isUpNextInProgress(item);
   const h = item.history;
@@ -98,7 +106,8 @@ export function buildUpNextView(item: UpNextItem, catName: Map<number, string>):
     pctRatio = seen / latest;
   } else {
     progressLabel = h ? `${h.epLabel} 已看完` : '';
-    pctRatio = h && latest ? Math.min(1, (latest - 1) / latest) : 0;
+    const watchedEp = parseEpNum(h?.epKey) ?? (parseEpNum(item.cta.epKey) != null ? parseEpNum(item.cta.epKey)! - 1 : null);
+    pctRatio = watchedEp != null && latest > 0 ? Math.min(1, watchedEp / latest) : 0;
   }
 
   const pct = Math.max(0, Math.min(100, Math.round(pctRatio * 100)));

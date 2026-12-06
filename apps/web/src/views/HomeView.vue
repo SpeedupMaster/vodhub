@@ -102,7 +102,7 @@ const dayStart = (() => {
         </RouterLink>
       </nav>
 
-      <div class="container home-body">
+      <div class="container home-body" :class="{ 'no-hero': !upNext.length && !fallback }">
         <UpNextRail v-if="upNext.length || blocks.length" :items="upNext" :browse-slug="blocks[0]?.category.slug" />
 
         <!-- Desktop/Tablet quick category filter strip (zero redundant helper text) -->
@@ -165,7 +165,7 @@ const dayStart = (() => {
     <!-- Full-bleed loading skeleton matching new layout -->
     <div v-else class="home-skel" aria-label="加载中">
       <div class="skel hero-skel" />
-      <div class="container home-body">
+      <div class="container home-body" :class="{ 'no-hero': !upNext.length && !fallback }">
         <div class="skel-upnext">
           <div v-for="n in 4" :key="n" class="skel un-skel" />
         </div>
@@ -182,8 +182,15 @@ const dayStart = (() => {
   min-height: 100%;
   padding-bottom: 72px;
 }
-.home-error-wrap {
+.home-error-wrap,
+.home-body.no-hero {
   padding-top: 86px;
+}
+@media (min-width: 761px) and (max-width: 860px) {
+  .home-error-wrap,
+  .home-body.no-hero {
+    padding-top: 158px;
+  }
 }
 .home-body {
   padding-top: 12px;
@@ -235,13 +242,13 @@ const dayStart = (() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 32px;
-  padding: 0 12px;
+  min-height: 40px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 1px solid var(--line-soft);
   background: var(--surface);
   color: var(--text-2);
-  font-size: 13px;
+  font-size: 13.5px;
   white-space: nowrap;
 }
 .mob-pill.on {
