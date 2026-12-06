@@ -1,17 +1,30 @@
+import { createHash } from 'node:crypto';
 import {
+  normalizeTitle,
   seasonOf,
   titleSimilarity,
   type MergeBatchResult,
   type MergeCandidateItem,
   type MergeCandidateList,
   type MergeMode,
+  type MergeScanResult,
   type MergeSide,
 } from '@vodhub/shared';
 import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { categories, mergeCandidates, sources, videoSources, videos } from '../db/schema.ts';
 import type { SettingsService } from './settings.ts';
-import { classifyMergeSafety, cleanDoubanId, extractPeopleSet, planMergedMetadata } from './video-merge-plan.ts';
+import {
+  classifyMergeSafety,
+  cleanDoubanId,
+  cleanMetaValue,
+  extractPeopleSet,
+  hasMatchingHighEpisodes,
+  planMergedMetadata,
+  splitTrailingYear,
+  stripMediumSuffixNorm,
+  stripSeasonOneNorm,
+} from './video-merge-plan.ts';
 import { VideoAdminError, type VideosAdminService } from './videos-admin.ts';
 
 /** 综合分达到这个值才进入待确认队列 */
@@ -22,14 +35,36 @@ const SCAN_MAX_PER_RUN = 2000;
 type VideoRow = Pick<
   typeof videos.$inferSelect,
   'id' | 'title' | 'titleNorm' | 'titlePinyin' | 'year' | 'categoryId' | 'director' | 'actors' | 'doubanId'
->;
+> &
+  Partial<Pick<typeof videos.$inferSelect, 'latestEp' | 'tmdbStatus' | 'tmdbId'>>;
 
 const people = (s: string | null) => extractPeopleSet(s);
 
 const validDouban = (s: string | null) => cleanDoubanId(s);
 
+const isTmdbMatched = (v: Pick<VideoRow, 'tmdbStatus' | 'tmdbId'>) =>
+  (v.tmdbStatus === 'matched' || v.tmdbStatus === 'manual') && v.tmdbId != null;
+
+function buildPosterUrl(v: Pick<typeof videos.$inferSelect, 'id' | 'poster' | 'tmdbPoster'>): string | null {
+  if (!v.poster && !v.tmdbPoster) return null;
+  const hash = createHash('md5')
+    .update(`${v.poster ?? ''}|${v.tmdbPoster ?? ''}`)
+    .digest('hex')
+    .slice(0, 8);
+  return `/api/img/poster/${v.id}?v=${hash}`;
+}
+
+function cleanDescription(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const plain = raw
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleanMetaValue(plain);
+}
+
 /**
- * 计算两部影片是同一部的可能性。返回 null 表示肯定不是（不同季、不同豆瓣 ID）。
+ * 计算两部影片是同一部的可能性。返回 null 表示肯定不是（不同季、不同豆瓣 ID、不同 TMDB ID）。
  * a 是新出现的影片，b 是已有影片。
  */
 export function scorePair(a: VideoRow, b: VideoRow): { score: number; title: number; reasons: string[] } | null {
@@ -41,28 +76,68 @@ export function scorePair(a: VideoRow, b: VideoRow): { score: number; title: num
     return { score: 1, title: 1, reasons: ['豆瓣 ID 相同'] };
   }
 
+  if (isTmdbMatched(a) && isTmdbMatched(b) && a.tmdbId !== b.tmdbId) return null;
+
   const sa = seasonOf(a.titleNorm);
   const sb = seasonOf(b.titleNorm);
   if (sa != null && sb != null && sa !== sb) return null;
 
   let title = titleSimilarity(a.title, b.title);
-  if (a.titleNorm === b.titleNorm) reasons.push('片名去后缀后一致');
-  else if (a.titlePinyin && a.titlePinyin === b.titlePinyin) {
+  const aSplit = splitTrailingYear(a.title);
+  const bSplit = splitTrailingYear(b.title);
+  const aYearBase = normalizeTitle(aSplit.base);
+  const bYearBase = normalizeTitle(bSplit.base);
+  const trailingYearMatch =
+    (aSplit.year != null || bSplit.year != null) &&
+    !(aSplit.year != null && bSplit.year != null && aSplit.year !== bSplit.year) &&
+    aYearBase.length > 0 &&
+    aYearBase === bYearBase &&
+    [...aYearBase].length >= 2;
+
+  const seasonOneMatch =
+    ((sa === 1 && sb == null) || (sb === 1 && sa == null)) &&
+    stripSeasonOneNorm(a.titleNorm) === stripSeasonOneNorm(b.titleNorm);
+
+  const aMed = stripMediumSuffixNorm(a.titleNorm);
+  const bMed = stripMediumSuffixNorm(b.titleNorm);
+  const mediumSuffixMatch = (aMed !== a.titleNorm || bMed !== b.titleNorm) && aMed === bMed;
+
+  if (a.titleNorm === b.titleNorm) {
+    title = 1;
+    reasons.push('片名去后缀后一致');
+  } else if (trailingYearMatch) {
+    title = Math.max(title, 0.96);
+    reasons.push('片名去末尾年份后一致');
+  } else if (seasonOneMatch) {
+    title = Math.max(title, 0.95);
+    reasons.push('片名去第一季后一致');
+  } else if (mediumSuffixMatch) {
+    title = Math.max(title, 0.92);
+    reasons.push('片名去形态后缀后一致');
+  } else if (a.titlePinyin && a.titlePinyin === b.titlePinyin) {
     title = Math.max(title, 0.9);
     reasons.push('片名拼音相同（繁简或同音字）');
   } else {
     const [short, long] = a.titleNorm.length <= b.titleNorm.length ? [a.titleNorm, b.titleNorm] : [b.titleNorm, a.titleNorm];
-    if ([...short].length >= 2 && long.includes(short)) {
-      title = Math.max(title, 0.6);
+    const sLen = [...short].length;
+    const lLen = [...long].length;
+    const ratio = lLen > 0 ? sLen / lLen : 0;
+    const isTightPartial =
+      long.includes(short) && ((sLen >= 3 && ratio >= 0.6) || (sLen >= 2 && lLen - sLen <= 2 && ratio >= 0.5));
+    if (isTightPartial) {
+      title = Math.max(title, Math.min(0.75, Math.max(0.55, ratio)));
       reasons.push('片名部分匹配');
-    } else reasons.push(`片名相似 ${title.toFixed(2)}`);
+    } else {
+      reasons.push(`片名相似 ${title.toFixed(2)}`);
+    }
   }
 
   let year = 0.6;
+  let yearDiff: number | null = null;
   if (a.year != null && b.year != null) {
-    const diff = Math.abs(a.year - b.year);
-    year = diff === 0 ? 1 : diff === 1 ? 0.8 : diff === 2 ? 0.4 : 0;
-    reasons.push(diff === 0 ? '年份一致' : `年份相差 ${diff} 年`);
+    yearDiff = Math.abs(a.year - b.year);
+    year = yearDiff === 0 ? 1 : yearDiff === 1 ? 0.8 : yearDiff === 2 ? 0.4 : 0;
+    reasons.push(yearDiff === 0 ? '年份一致' : `年份相差 ${yearDiff} 年`);
   } else reasons.push('缺少年份');
 
   const pa = new Set([...people(a.director), ...people(a.actors)]);
@@ -73,6 +148,17 @@ export function scorePair(a: VideoRow, b: VideoRow): { score: number; title: num
     crew = common.length ? 1 : 0;
     reasons.push(common.length ? `导演或主演有交集（${common.slice(0, 2).join('、')}）` : '导演和主演都没有交集');
   } else reasons.push('缺少导演主演信息');
+
+  const sameCategory = a.categoryId != null && b.categoryId != null && a.categoryId === b.categoryId;
+  const highEpMatch = sameCategory && title >= 0.9 && hasMatchingHighEpisodes(a.latestEp, b.latestEp);
+  if (highEpMatch) {
+    reasons.push(a.latestEp === b.latestEp ? `同为 ${a.latestEp} 集` : `集数相近（${a.latestEp} / ${b.latestEp} 集）`);
+  }
+
+  // 长篇连载（动漫/综艺/剧集）常见“首播年 vs 更新年”偏差：在同分类+片名等价+演职员或高集数佐证时缓和年份惩罚
+  if (yearDiff != null && yearDiff >= 2 && yearDiff <= 5 && sameCategory && title >= 0.9 && (crew === 1 || highEpMatch)) {
+    year = Math.max(year, 0.7);
+  }
 
   let score = 0.6 * title + 0.2 * year + 0.2 * crew;
   if ((sa == null) !== (sb == null) && (sa ?? sb)! >= 2) {
@@ -107,10 +193,69 @@ export class MergeService {
     director: videos.director,
     actors: videos.actors,
     doubanId: videos.doubanId,
+    latestEp: videos.latestEp,
+    tmdbStatus: videos.tmdbStatus,
+    tmdbId: videos.tmdbId,
   };
 
-  /** 扫描上次之后新增的影片，和更早的影片比对；返回新加入队列的条数 */
-  async scan(): Promise<{ scanned: number; found: number }> {
+  /** 清理已因规则升级、同源重合或硬冲突而失效的待确认记录 */
+  async pruneStalePending(): Promise<number> {
+    const rows = await this.db
+      .select({ id: mergeCandidates.id, videoId: mergeCandidates.videoId, targetId: mergeCandidates.targetId })
+      .from(mergeCandidates)
+      .where(eq(mergeCandidates.status, 'pending'));
+    if (rows.length === 0) return 0;
+
+    const ids = [...new Set(rows.flatMap((r) => [r.videoId, r.targetId]))];
+    const [vs, srcs] = await Promise.all([
+      this.db.select(this.cols).from(videos).where(inArray(videos.id, ids)),
+      this.db
+        .select({ videoId: videoSources.videoId, sourceId: videoSources.sourceId })
+        .from(videoSources)
+        .where(inArray(videoSources.videoId, ids)),
+    ]);
+
+    const videoMap = new Map(vs.map((v) => [v.id, v]));
+    const sourceSets = new Map<number, Set<number>>();
+    for (const s of srcs) {
+      let set = sourceSets.get(s.videoId);
+      if (!set) {
+        set = new Set<number>();
+        sourceSets.set(s.videoId, set);
+      }
+      set.add(s.sourceId);
+    }
+
+    const toDelete: number[] = [];
+    for (const r of rows) {
+      const v = videoMap.get(r.videoId);
+      const t = videoMap.get(r.targetId);
+      if (!v || !t) {
+        toDelete.push(r.id);
+        continue;
+      }
+      const vSrcs = sourceSets.get(r.videoId);
+      const tSrcs = sourceSets.get(r.targetId);
+      const sharedSource = Boolean(vSrcs && tSrcs && [...vSrcs].some((sid) => tSrcs.has(sid)));
+      if (sharedSource) {
+        toDelete.push(r.id);
+        continue;
+      }
+      const live = scorePair(v, t);
+      if (!live || live.score < MERGE_SUGGEST_SCORE || live.title < 0.5) {
+        toDelete.push(r.id);
+      }
+    }
+
+    if (toDelete.length > 0) {
+      await this.db.delete(mergeCandidates).where(inArray(mergeCandidates.id, toDelete));
+    }
+    return toDelete.length;
+  }
+
+  /** 先清理失效待确认项，再扫描上次之后新增的影片和更早影片比对 */
+  async scan(): Promise<MergeScanResult> {
+    const cleaned = await this.pruneStalePending();
     let cursor = await this.settings.mergeScanCursor();
     let scanned = 0;
     let found = 0;
@@ -122,7 +267,7 @@ export class MergeService {
       cursor = batch.at(-1)!.id;
       await this.settings.setMergeScanCursor(cursor);
     }
-    return { scanned, found };
+    return { scanned, found, cleaned };
   }
 
   /** 为一部影片找疑似重复的更早影片 */
@@ -196,6 +341,7 @@ export class MergeService {
     const videoRows = new Map<number, typeof videos.$inferSelect>();
     const sides = new Map<number, MergeSide>();
     const weights = new Map<number, number>();
+    const sourceIdsByVideo = new Map<number, Set<number>>();
     const slugById = new Map<number, string>();
     const nameById = new Map<number, string>();
 
@@ -204,7 +350,13 @@ export class MergeService {
         this.db.select({ id: categories.id, slug: categories.slug, name: categories.name }).from(categories),
         this.db.select().from(videos).where(inArray(videos.id, ids)),
         this.db
-          .select({ videoId: videoSources.videoId, name: sources.name, remoteTitle: videoSources.remoteTitle, weight: sources.weight })
+          .select({
+            videoId: videoSources.videoId,
+            sourceId: videoSources.sourceId,
+            name: sources.name,
+            remoteTitle: videoSources.remoteTitle,
+            weight: sources.weight,
+          })
           .from(videoSources)
           .innerJoin(sources, eq(sources.id, videoSources.sourceId))
           .where(inArray(videoSources.videoId, ids)),
@@ -215,6 +367,12 @@ export class MergeService {
       }
       for (const s of srcs) {
         weights.set(s.videoId, Math.max(weights.get(s.videoId) ?? 0, s.weight));
+        let set = sourceIdsByVideo.get(s.videoId);
+        if (!set) {
+          set = new Set<number>();
+          sourceIdsByVideo.set(s.videoId, set);
+        }
+        set.add(s.sourceId);
       }
       for (const v of vs) {
         videoRows.set(v.id, v);
@@ -230,6 +388,15 @@ export class MergeService {
           totalEps: v.totalEps,
           doubanId: v.doubanId,
           sources: srcs.filter((s) => s.videoId === v.id).map((s) => (s.remoteTitle === v.title ? s.name : `${s.name}（${s.remoteTitle}）`)),
+          poster: buildPosterUrl(v),
+          description: cleanDescription(v.tmdbOverview) ?? cleanDescription(v.description),
+          remarks: cleanMetaValue(v.remarks),
+          isFinished: v.isFinished,
+          rating: v.rating,
+          tmdb:
+            isTmdbMatched(v) && v.tmdbId != null
+              ? { id: v.tmdbId, type: v.tmdbType, title: v.tmdbTitle }
+              : null,
         });
       }
     }
@@ -239,32 +406,58 @@ export class MergeService {
       .map((r) => {
         const videoRow = videoRows.get(r.videoId)!;
         const targetRow = videoRows.get(r.targetId)!;
+        const vSrcs = sourceIdsByVideo.get(r.videoId);
+        const tSrcs = sourceIdsByVideo.get(r.targetId);
+        const sharedSource = Boolean(vSrcs && tSrcs && [...vSrcs].some((sid) => tSrcs.has(sid)));
         const live = scorePair(videoRow, targetRow);
         const liveScore = live ? live.score : 0;
-        const liveReasons = live ? live.reasons : ['豆瓣 ID 或季数已产生冲突'];
-        const safety = classifyMergeSafety({
+        const liveReasons = live ? live.reasons : ['豆瓣 ID、TMDB 或季数已产生冲突'];
+        const stale = sharedSource || !live || live.score < MERGE_SUGGEST_SCORE || live.title < 0.5;
+        const rawSafety = classifyMergeSafety({
           score: live ? live.score : null,
           reasons: liveReasons,
           target: targetRow,
           video: videoRow,
         });
-        const plan = planMergedMetadata(targetRow, videoRow, {
+        const cautionReasons = sharedSource
+          ? ['两条目已包含同一采集源，疑似误报', ...rawSafety.cautionReasons]
+          : rawSafety.cautionReasons;
+        const safe = !stale && rawSafety.safe;
+
+        const targetWeight = weights.get(targetRow.id) ?? 0;
+        const fromWeight = weights.get(videoRow.id) ?? 0;
+        const planKeepTarget = planMergedMetadata(targetRow, videoRow, {
           slugById,
           nameById,
-          targetWeight: weights.get(targetRow.id) ?? 0,
-          fromWeight: weights.get(videoRow.id) ?? 0,
+          targetWeight,
+          fromWeight,
         });
+        const planKeepVideo = planMergedMetadata(videoRow, targetRow, {
+          slugById,
+          nameById,
+          targetWeight: fromWeight,
+          fromWeight: targetWeight,
+        });
+
         return {
           id: r.id,
           score: liveScore,
           reasons: liveReasons,
-          safe: safety.safe,
-          cautionReasons: safety.cautionReasons,
-          preview: plan.preview,
+          safe,
+          cautionReasons,
+          stale,
+          preview: planKeepTarget.preview,
+          previewKeepVideo: planKeepVideo.preview,
           createdAt: r.createdAt.toISOString(),
           video: sides.get(r.videoId)!,
           target: sides.get(r.targetId)!,
         };
+      })
+      .sort((a, b) => {
+        if (Boolean(a.stale) !== Boolean(b.stale)) return a.stale ? 1 : -1;
+        if (a.safe !== b.safe) return a.safe ? -1 : 1;
+        if (b.score !== a.score) return b.score - a.score;
+        return b.id - a.id;
       });
     return { items, pending: await this.pendingCount() };
   }

@@ -30,6 +30,7 @@ import type {
   MergeBatchResult,
   MergeCandidateList,
   MergeMode,
+  MergeScanResult,
   SystemInfo,
   TmdbMatch,
   AdFilterSettings,
@@ -289,7 +290,7 @@ export const api = {
     deleteFingerprint: (key: string) => request<{ ok: true }>('DELETE', `/api/admin/ads/fingerprints${qs({ key })}`),
 
     merges: (limit = 200) => request<MergeCandidateList>('GET', `/api/admin/merges${qs({ limit })}`),
-    scanMerges: () => request<{ scanned: number; found: number }>('POST', '/api/admin/merges/scan'),
+    scanMerges: () => request<MergeScanResult>('POST', '/api/admin/merges/scan'),
     resolveMerge: (id: number, action: 'merge' | 'reject', keep: 'target' | 'video' = 'target', mode: MergeMode = 'smart') =>
       request<{ ok: true; videoId: number | null }>('POST', `/api/admin/merges/${id}`, { action, keep, mode }),
     batchMerges: (ids: number[], action: 'merge' | 'reject', mode: MergeMode = 'smart') =>

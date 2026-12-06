@@ -1,4 +1,5 @@
-import type { MergeBatchResult, MergeCandidateList } from '@vodhub/shared';
+import type { MergeBatchResult, MergeCandidateList, MergeScanResult } from '@vodhub/shared';
+import { normalizeTitle } from '@vodhub/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -8,6 +9,7 @@ import { Collector, type Logger } from '../src/collector/collector.ts';
 import { openDb, type DbHandle } from '../src/db/client.ts';
 import { categories, mergeCandidates, sources, videoSources, videos } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
+import { MERGE_SUGGEST_SCORE, scorePair } from '../src/services/merges.ts';
 import {
   classifyMergeSafety,
   cleanDoubanId,
@@ -806,6 +808,226 @@ describe('Review fixes — symmetric isFinished, collector aggregate protection,
     // #3 must NOT have been merged into #1 because #1 acquired doubanId=11111 & year=2010 from #2
     const remaining = await handle.db.select().from(videos).where(eq(videos.id, v3!.id));
     expect(remaining).toHaveLength(1);
+
+    await app.close();
+    await handle.close();
+  });
+});
+
+describe('Refined merge scoring, safety classification & stale pruning', () => {
+  const quiet: Logger = { info() {}, warn() {}, error() {} };
+
+  const pairRow = (overrides: {
+    id: number;
+    title: string;
+    year?: number | null;
+    categoryId?: number | null;
+    director?: string | null;
+    actors?: string | null;
+    doubanId?: string | null;
+    latestEp?: number | null;
+    tmdbStatus?: 'manual' | 'matched' | 'none' | null;
+    tmdbId?: number | null;
+  }) => ({
+    id: overrides.id,
+    title: overrides.title,
+    titleNorm: normalizeTitle(overrides.title),
+    titlePinyin: '',
+    year: overrides.year ?? null,
+    categoryId: overrides.categoryId ?? 1,
+    director: overrides.director ?? null,
+    actors: overrides.actors ?? null,
+    doubanId: overrides.doubanId ?? null,
+    latestEp: overrides.latestEp ?? null,
+    tmdbStatus: overrides.tmdbStatus ?? null,
+    tmdbId: overrides.tmdbId ?? null,
+  });
+
+  it('splits space-separated CJK actor lists while keeping English multi-word names intact', () => {
+    expect([...extractPeopleSet('林思意 李宜娟 仁龙 胡轩齐')]).toEqual(['林思意', '李宜娟', '仁龙', '胡轩齐']);
+    expect([...extractPeopleSet('TXT  崔然竣  姜太显')]).toEqual(['TXT', '崔然竣', '姜太显']);
+    expect([...extractPeopleSet('Jo Hyo-jin, Im Hyung-taek')]).toEqual(['Jo Hyo-jin', 'Im Hyung-taek']);
+  });
+
+  it('scores trailing-year, Season-1, and medium-suffix duplicates high and marks them safe', () => {
+    // 1. 恶念2026 vs 恶念 (same year, cross category, space-separated actors overlap)
+    const a1 = pairRow({ id: 1, title: '恶念2026', year: 2026, categoryId: 1, director: '范江流', actors: '林思意 李宜娟 仁龙', latestEp: 1 });
+    const b1 = pairRow({ id: 2, title: '恶念', year: 2026, categoryId: 2, director: '范江流', actors: '林思意,李宜娟,胡轩齐', latestEp: 1 });
+    const s1 = scorePair(b1, a1)!;
+    expect(s1.score).toBeGreaterThanOrEqual(0.85);
+    expect(classifyMergeSafety({ score: s1.score, reasons: s1.reasons, target: makeVideo(a1), video: makeVideo(b1) }).safe).toBe(true);
+
+    // 2. 秘密日记2026 vs 秘密日记 (same year, same category, no crew on one side)
+    const a2 = pairRow({ id: 3, title: '秘密日记2026', year: 2026, categoryId: 1, latestEp: 20 });
+    const b2 = pairRow({ id: 4, title: '秘密日记', year: 2026, categoryId: 1, actors: '谭盐盐,陈名豪', latestEp: 20 });
+    const s2 = scorePair(b2, a2)!;
+    expect(s2.score).toBeGreaterThanOrEqual(0.85);
+    expect(classifyMergeSafety({ score: s2.score, reasons: s2.reasons, target: makeVideo(a2), video: makeVideo(b2) }).safe).toBe(true);
+
+    // 3. 四海潮味 vs 四海潮味第1季 (Season 1 implicit equivalence)
+    const a3 = pairRow({ id: 5, title: '四海潮味', year: 2026, categoryId: 2, latestEp: 9 });
+    const b3 = pairRow({ id: 6, title: '四海潮味第1季', year: 2026, categoryId: 2, latestEp: 9 });
+    const s3 = scorePair(b3, a3)!;
+    expect(s3.score).toBeGreaterThanOrEqual(0.85);
+    expect(classifyMergeSafety({ score: s3.score, reasons: s3.reasons, target: makeVideo(a3), video: makeVideo(b3) }).safe).toBe(true);
+
+    // 4. 鲲吞天下 vs 鲲吞天下动态漫 (same category anime, same year, 170 eps)
+    const a4 = pairRow({ id: 7, title: '鲲吞天下', year: 2024, categoryId: 4, latestEp: 170 });
+    const b4 = pairRow({ id: 8, title: '鲲吞天下动态漫', year: 2024, categoryId: 4, latestEp: 170 });
+    const s4 = scorePair(b4, a4)!;
+    expect(s4.score).toBeGreaterThanOrEqual(0.82);
+    expect(classifyMergeSafety({ score: s4.score, reasons: s4.reasons, target: makeVideo(a4), video: makeVideo(b4) }).safe).toBe(true);
+
+    // 5. Different trailing years (请回答1988 vs 请回答1994) must NOT be treated as trailing-year equivalent
+    const a5 = pairRow({ id: 9, title: '请回答1988', year: 2015, categoryId: 1 });
+    const b5 = pairRow({ id: 10, title: '请回答1994', year: 2013, categoryId: 1 });
+    const s5 = scorePair(b5, a5)!;
+    expect(s5.reasons).not.toContain('片名去末尾年份后一致');
+  });
+
+  it('allows safe batch merge for long-running shows with year drift <= 5 when corroborated by matching high episodes or crew overlap', () => {
+    // 开局一座山 动态漫: 2025 vs 2022, same anime category, both 54 eps
+    const a1 = pairRow({ id: 11, title: '开局一座山 动态漫', year: 2025, categoryId: 4, latestEp: 54 });
+    const b1 = pairRow({ id: 12, title: '开局一座山 动态漫', year: 2022, categoryId: 4, director: '王巍', latestEp: 54 });
+    const s1 = scorePair(b1, a1)!;
+    expect(s1.score).toBeGreaterThanOrEqual(0.8);
+    expect(classifyMergeSafety({ score: s1.score, reasons: s1.reasons, target: makeVideo(a1), video: makeVideo(b1) }).safe).toBe(true);
+
+    // 超人回来了 (2013) vs 超人回来了2015 (2015): same variety category + crew overlap
+    const a2 = pairRow({ id: 13, title: '超人回来了', year: 2013, categoryId: 3, actors: '秋成勋,张铉诚', latestEp: 135 });
+    const b2 = pairRow({ id: 14, title: '超人回来了2015', year: 2015, categoryId: 3, actors: '宋一国,张铉诚', latestEp: 45 });
+    const s2 = scorePair(b2, a2)!;
+    expect(s2.score).toBeGreaterThanOrEqual(0.8);
+    expect(classifyMergeSafety({ score: s2.score, reasons: s2.reasons, target: makeVideo(a2), video: makeVideo(b2) }).safe).toBe(true);
+
+    // 机器女友 (2025 vs 2015, ep=1, diff category) must stay unsafe
+    const a3 = pairRow({ id: 15, title: '机器女友', year: 2025, categoryId: 1, latestEp: 1 });
+    const b3 = pairRow({ id: 16, title: '机器女友', year: 2015, categoryId: 2, latestEp: 1 });
+    const s3 = scorePair(b3, a3)!;
+    expect(classifyMergeSafety({ score: s3.score, reasons: s3.reasons, target: makeVideo(a3), video: makeVideo(b3) }).safe).toBe(false);
+  });
+
+  it('rejects short-title substring noise like 夫人/替身/重返青春 against unrelated long drama titles', () => {
+    const cases: [string, string][] = [
+      ['夫人', '夫人一身反骨，大叔乖乖屈服'],
+      ['替身', '替身扛我跑路了'],
+      ['掌心', '掌心小仙妃：凶兽他又在撒娇了'],
+      ['重返青春', '人到中年，系统让我重返青春'],
+    ];
+    for (const [shortT, longT] of cases) {
+      const a = pairRow({ id: 20, title: shortT, year: 2025, categoryId: 1 });
+      const b = pairRow({ id: 21, title: longT, year: 2026, categoryId: 1 });
+      const s = scorePair(b, a)!;
+      expect(s.score, `${shortT} vs ${longT}`).toBeLessThan(MERGE_SUGGEST_SCORE);
+    }
+  });
+
+  it('exposes visual metadata & dual-direction previews in list() and prunes stale/noise pending rows on scan()', async () => {
+    const handle = await openDb('memory:');
+    await handle.migrate();
+    await seed(handle.db);
+    const collector = new Collector(handle.db, quiet);
+    const app = await buildApp({
+      db: handle.db,
+      collector,
+      sitePassword: '',
+      cookieSecret: 'x'.repeat(32),
+      cookieSecure: false,
+    });
+    await app.ready();
+
+    const cats = await handle.db.select().from(categories);
+    const animeCat = cats.find((c) => c.slug === 'anime')!.id;
+    const tvCat = cats.find((c) => c.slug === 'tv')!.id;
+    const [src1, src2] = await handle.db
+      .insert(sources)
+      .values([
+        { name: '源甲', apiUrl: 'http://s1.test/api', format: 'json', enabled: true, weight: 50 },
+        { name: '源乙', apiUrl: 'http://s2.test/api', format: 'json', enabled: true, weight: 50 },
+      ])
+      .returning();
+
+    const [vKeep, vFrom, vShort, vLong, vSameA, vSameB] = await handle.db
+      .insert(videos)
+      .values([
+        {
+          title: '开局一座山 动态漫',
+          titleNorm: normalizeTitle('开局一座山 动态漫'),
+          year: 2025,
+          categoryId: animeCat,
+          latestEp: 54,
+          poster: 'https://img.test/a.jpg',
+          description: '<p>开局一座山简介A</p>',
+          remarks: '更新至54集',
+          isFinished: false,
+        },
+        {
+          title: '开局一座山 动态漫',
+          titleNorm: normalizeTitle('开局一座山 动态漫'),
+          year: 2022,
+          categoryId: animeCat,
+          latestEp: 54,
+          director: '王巍',
+          doubanId: '35791920',
+          poster: 'https://img.test/b.jpg',
+          description: '开局一座山完整简介B',
+          remarks: '全54集',
+          isFinished: true,
+        },
+        { title: '夫人', titleNorm: '夫人', year: 2025, categoryId: tvCat, latestEp: 24 },
+        { title: '夫人一身反骨，大叔乖乖屈服', titleNorm: '夫人一身反骨大叔乖乖屈服', year: 2026, categoryId: tvCat, latestEp: 60 },
+        { title: '同源重合剧A', titleNorm: '同源重合剧a', year: 2025, categoryId: tvCat },
+        { title: '同源重合剧A', titleNorm: '同源重合剧a', year: 2025, categoryId: tvCat },
+      ])
+      .returning();
+
+    await handle.db.insert(videoSources).values([
+      { videoId: vKeep!.id, sourceId: src1!.id, remoteVodId: 'k1', remoteTitle: '开局一座山 动态漫' },
+      { videoId: vFrom!.id, sourceId: src2!.id, remoteVodId: 'k2', remoteTitle: '开局一座山 动态漫' },
+      { videoId: vShort!.id, sourceId: src1!.id, remoteVodId: 'n1', remoteTitle: '夫人' },
+      { videoId: vLong!.id, sourceId: src2!.id, remoteVodId: 'n2', remoteTitle: '夫人一身反骨，大叔乖乖屈服' },
+      // Both vSameA and vSameB share src1!
+      { videoId: vSameA!.id, sourceId: src1!.id, remoteVodId: 'sa1', remoteTitle: '同源重合剧A' },
+      { videoId: vSameB!.id, sourceId: src1!.id, remoteVodId: 'sa2', remoteTitle: '同源重合剧A' },
+    ]);
+
+    const [candGood, candNoise, candSameSrc] = await handle.db
+      .insert(mergeCandidates)
+      .values([
+        { videoId: vFrom!.id, targetId: vKeep!.id, score: 0.7, reasons: ['片名去后缀后一致'] },
+        { videoId: vLong!.id, targetId: vShort!.id, score: 0.62, reasons: ['片名部分匹配'] },
+        { videoId: vSameB!.id, targetId: vSameA!.id, score: 0.9, reasons: ['片名去后缀后一致'] },
+      ])
+      .returning();
+
+    const listRes = await app.inject({ method: 'GET', url: '/api/admin/merges?limit=200' });
+    const listBody = listRes.json<MergeCandidateList>();
+    const good = listBody.items.find((i) => i.id === candGood!.id)!;
+    const noise = listBody.items.find((i) => i.id === candNoise!.id)!;
+    const sameSrc = listBody.items.find((i) => i.id === candSameSrc!.id)!;
+
+    // Safe item sorted first, has poster/description/remarks and both preview directions
+    expect(listBody.items[0]!.id).toBe(candGood!.id);
+    expect(good.safe).toBe(true);
+    expect(good.stale).toBe(false);
+    expect(good.target.poster).toMatch(/^\/api\/img\/poster\/\d+\?v=/);
+    expect(good.target.description).toBe('开局一座山简介A');
+    expect(good.video.remarks).toBe('全54集');
+    expect(good.preview.year).toBe(2025);
+    expect(good.previewKeepVideo.year).toBe(2022);
+    expect(noise.stale).toBe(true);
+    expect(sameSrc.stale).toBe(true);
+
+    // Calling scan() prunes the 2 stale candidates and reports cleaned >= 2
+    const scanRes = await app.inject({ method: 'POST', url: '/api/admin/merges/scan' });
+    expect(scanRes.statusCode).toBe(200);
+    const scanBody = scanRes.json<MergeScanResult>();
+    expect(scanBody.cleaned).toBeGreaterThanOrEqual(2);
+
+    const afterList = (await app.inject({ method: 'GET', url: '/api/admin/merges?limit=200' })).json<MergeCandidateList>();
+    expect(afterList.items.map((i) => i.id)).toContain(candGood!.id);
+    expect(afterList.items.map((i) => i.id)).not.toContain(candNoise!.id);
+    expect(afterList.items.map((i) => i.id)).not.toContain(candSameSrc!.id);
 
     await app.close();
     await handle.close();

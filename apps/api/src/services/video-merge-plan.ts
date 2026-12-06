@@ -51,11 +51,28 @@ export interface MergePlanResult {
 
 const PLACEHOLDER_RE = /^(暂无|未知|内详|不详|其他|其它|无|佚名|群星|n\/a|none|unknown|null|-+|—+|\/+)$/i;
 const DELIM_RE = /[,，/／、|｜;；]+/;
+const SPACE_PEOPLE_SPLIT_RE = /\s{2,}|(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu;
 const MOVIE_REMARK_RE = /(?:^|[\s/·\-])(hd|bd|4k|1080p|720p|2160p|tc|ts|正片|超清|高清|蓝光|抢先|枪版|国语中字|中字|未删减)(?:$|[\s/·\-])/i;
 const SERIES_REMARK_RE = /(第\s*\d+\s*[集话期]|全\s*\d+\s*[集话期]|更新至\s*\d+)/i;
+const SEASON_ONE_NORM_RE = /(?:第1[季部]|season1)$/i;
+const MEDIUM_SUFFIX_NORM_RE = /(?:动态漫画|动态漫|动画版|动漫版)$/;
 
 const isTmdbMatched = (v: Pick<MergeableVideo, 'tmdbStatus' | 'tmdbId'>) =>
   (v.tmdbStatus === 'matched' || v.tmdbStatus === 'manual') && v.tmdbId != null;
+
+function splitMetaTokens(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  for (const chunk of raw.split(DELIM_RE)) {
+    const trimmed = chunk.trim();
+    if (!trimmed) continue;
+    for (const part of trimmed.split(SPACE_PEOPLE_SPLIT_RE)) {
+      const cleaned = cleanMetaValue(part);
+      if (cleaned) out.push(cleaned);
+    }
+  }
+  return out;
+}
 
 /** 清洗元数据字符串：剔除空白与常见占位词 */
 export function cleanMetaValue(raw: string | null | undefined): string | null {
@@ -75,27 +92,50 @@ export function cleanDoubanId(raw: string | null | undefined): string | null {
 /** 从导演/主演字符串中提取有效去重人名集合（供评分与跨分类冲突检测共用） */
 export function extractPeopleSet(raw: string | null | undefined): Set<string> {
   const out = new Set<string>();
-  if (!raw) return out;
-  for (const part of raw.split(DELIM_RE)) {
-    const cleaned = cleanMetaValue(part);
-    if (!cleaned || [...cleaned].length <= 1) continue;
+  for (const cleaned of splitMetaTokens(raw)) {
+    if ([...cleaned].length <= 1) continue;
     out.add(cleaned);
   }
   return out;
 }
 
-/** 仅用于片名清洁度比对：剥离版本后缀以及紧贴末尾（非破折号/冒号连接）的 4 位年份尾巴 */
-function stripTitleClutter(raw: string): string {
+/** 拆离片名末尾紧贴的 4 位年份尾巴（保留破折号/冒号连接的合法年份如 "苗寨秘事—1935" 与纯年份 "2012"） */
+export function splitTrailingYear(raw: string): { base: string; year: number | null } {
   const noVer = stripVersionSuffix(raw).trim();
-  // 例如 "Running Man2022" / "狂飙 2023" → 去掉末尾年份；保留 "苗寨秘事—1935" / "2012"
   const m = /^(.+?)\s*((?:19|20)\d{2})$/.exec(noVer);
-  if (m && m[1]) {
+  if (m && m[1] && m[2]) {
     const prefix = m[1].trim();
     if ([...prefix].length >= 2 && !/[—\-:：·•]$/.test(prefix)) {
-      return prefix;
+      return { base: prefix, year: Number(m[2]) };
     }
   }
-  return noVer;
+  return { base: noVer, year: null };
+}
+
+/** 仅用于片名清洁度比对：剥离版本后缀以及紧贴末尾（非破折号/冒号连接）的 4 位年份尾巴 */
+function stripTitleClutter(raw: string): string {
+  return splitTrailingYear(raw).base;
+}
+
+/** 去掉规范化片名末尾隐式第 1 季标记（不影响第 2 季及以上） */
+export function stripSeasonOneNorm(norm: string): string {
+  const stripped = norm.replace(SEASON_ONE_NORM_RE, '');
+  return [...stripped].length >= 2 ? stripped : norm;
+}
+
+/** 去掉规范化片名末尾动漫形态后缀（如 动态漫 / 动画版） */
+export function stripMediumSuffixNorm(norm: string): string {
+  const stripped = norm.replace(MEDIUM_SUFFIX_NORM_RE, '');
+  return [...stripped].length >= 2 ? stripped : norm;
+}
+
+/** 两部作品是否同为长篇且集数高度一致（如 54 vs 54、384 vs 384，容忍 5% 或 2 集以内偏差） */
+export function hasMatchingHighEpisodes(epA: number | null | undefined, epB: number | null | undefined): boolean {
+  if (epA == null || epB == null) return false;
+  const minEp = Math.min(epA, epB);
+  const maxEp = Math.max(epA, epB);
+  if (minEp < 20) return false;
+  return maxEp - minEp <= Math.max(2, Math.round(maxEp * 0.05));
 }
 
 export function pickBestTitle(
@@ -181,10 +221,7 @@ export function mergeDelimitedList(
   const parse = (raw: string | null | undefined) => {
     const items: string[] = [];
     const seen = new Set<string>();
-    if (!raw) return items;
-    for (const part of raw.split(DELIM_RE)) {
-      const clean = cleanMetaValue(part);
-      if (!clean) continue;
+    for (const clean of splitMetaTokens(raw)) {
       const key = clean.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -396,14 +433,14 @@ export function planMergedMetadata(target: MergeableVideo, from: MergeableVideo,
 export function classifyMergeSafety(input: {
   score: number | null;
   reasons: string[];
-  target: Pick<MergeableVideo, 'year' | 'tmdbStatus' | 'tmdbId' | 'doubanId'>;
-  video: Pick<MergeableVideo, 'year' | 'tmdbStatus' | 'tmdbId' | 'doubanId'>;
+  target: Pick<MergeableVideo, 'year' | 'tmdbStatus' | 'tmdbId' | 'doubanId'> & Partial<Pick<MergeableVideo, 'categoryId' | 'latestEp'>>;
+  video: Pick<MergeableVideo, 'year' | 'tmdbStatus' | 'tmdbId' | 'doubanId'> & Partial<Pick<MergeableVideo, 'categoryId' | 'latestEp'>>;
 }): { safe: boolean; cautionReasons: string[] } {
   const { score, reasons, target, video } = input;
   const cautionReasons: string[] = [];
 
   if (score == null) {
-    cautionReasons.push('豆瓣 ID 或季数已产生冲突');
+    cautionReasons.push('豆瓣 ID、TMDB 或季数已产生冲突');
     return { safe: false, cautionReasons };
   }
 
@@ -416,18 +453,52 @@ export function classifyMergeSafety(input: {
   }
   if (reasons.some((r) => r.includes('疑似不同季'))) cautionReasons.push('疑似不同季');
   if (reasons.some((r) => r.includes('导演和主演都没有交集'))) cautionReasons.push('演职员无交集');
-  if (target.year != null && video.year != null && Math.abs(target.year - video.year) >= 2) {
-    cautionReasons.push(`年份相差 ${Math.abs(target.year - video.year)} 年`);
+
+  const sameCategory = target.categoryId != null && video.categoryId != null && target.categoryId === video.categoryId;
+  const crewOverlap = reasons.some((r) => r.startsWith('导演或主演有交集'));
+  const highEpMatch = hasMatchingHighEpisodes(target.latestEp, video.latestEp);
+  const mediumEpMatch =
+    target.latestEp != null &&
+    video.latestEp != null &&
+    Math.min(target.latestEp, video.latestEp) >= 2 &&
+    Math.abs(target.latestEp - video.latestEp) <= Math.max(2, Math.round(Math.max(target.latestEp, video.latestEp) * 0.05));
+
+  const exactTitle = reasons.some(
+    (r) =>
+      r.includes('片名去后缀后一致') ||
+      r.includes('片名去末尾年份后一致') ||
+      r.includes('片名去第一季后一致') ||
+      r.includes('片名拼音相同'),
+  );
+  const mediumVariantTitle = reasons.some((r) => r.includes('片名去形态后缀后一致'));
+  const yearDiff = target.year != null && video.year != null ? Math.abs(target.year - video.year) : null;
+  const yearDriftCorroborated =
+    yearDiff != null &&
+    yearDiff >= 2 &&
+    yearDiff <= 5 &&
+    sameCategory &&
+    (exactTitle || mediumVariantTitle) &&
+    (crewOverlap || highEpMatch);
+
+  if (yearDiff != null && yearDiff >= 2 && !yearDriftCorroborated) {
+    cautionReasons.push(`年份相差 ${yearDiff} 年`);
   }
 
   if (cautionReasons.length > 0) return { safe: false, cautionReasons };
 
   const sameDouban = score >= 1 || reasons.includes('豆瓣 ID 相同');
-  const exactTitle = reasons.some((r) => r.includes('片名去后缀后一致') || r.includes('片名拼音相同'));
-  const yearCompatible = target.year == null || video.year == null || target.year === video.year;
-  const crewOverlap = reasons.some((r) => r.startsWith('导演或主演有交集'));
+  const yearCompatible =
+    target.year == null ||
+    video.year == null ||
+    target.year === video.year ||
+    (sameCategory && yearDiff === 1);
 
-  if (sameDouban || (exactTitle && yearCompatible) || (score >= 0.8 && crewOverlap)) {
+  if (
+    sameDouban ||
+    (exactTitle && (yearCompatible || yearDriftCorroborated)) ||
+    (mediumVariantTitle && sameCategory && (yearCompatible || yearDriftCorroborated) && (crewOverlap || mediumEpMatch)) ||
+    (score >= 0.8 && crewOverlap)
+  ) {
     return { safe: true, cautionReasons: [] };
   }
 

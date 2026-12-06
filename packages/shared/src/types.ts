@@ -371,12 +371,22 @@ export interface MergeCandidateItem {
   safe: boolean;
   /** 不建议自动批量合并的冲突/风险提示 */
   cautionReasons: string[];
-  /** 智能互补合并后的字段预览 */
+  /** 是否已因规则升级/硬冲突/同源重合而失效，可通过扫描清理 */
+  stale?: boolean;
+  /** 以已有条目（target）为主的智能互补融合预览 */
   preview: MergePreview;
+  /** 以新采集条目（video）为主的智能互补融合预览 */
+  previewKeepVideo: MergePreview;
   createdAt: string;
   /** 新出现的影片（合并时被并入 target） */
   video: MergeSide;
   target: MergeSide;
+}
+
+export interface MergeScanResult {
+  scanned: number;
+  found: number;
+  cleaned: number;
 }
 
 export interface MergeBatchResult {
@@ -400,6 +410,12 @@ export interface MergeSide {
   totalEps: number | null;
   doubanId: string | null;
   sources: string[];
+  poster: string | null;
+  description: string | null;
+  remarks: string | null;
+  isFinished: boolean;
+  rating: number | null;
+  tmdb: { id: number; type: 'tv' | 'movie' | null; title: string | null } | null;
 }
 
 export interface MergeCandidateList {
