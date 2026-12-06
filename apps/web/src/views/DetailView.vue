@@ -6,6 +6,7 @@ import { api } from '../api.ts';
 import EpisodeGrid from '../components/EpisodeGrid.vue';
 import PosterCard from '../components/PosterCard.vue';
 import { fitRows } from '../lib/gridRows.ts';
+import { withImgWidth } from '../lib/homeHelpers.ts';
 
 const route = useRoute();
 const detail = ref<VideoDetail | null>(null);
@@ -126,7 +127,7 @@ const playTo = computed(() => {
   <div class="detail-wrap">
     <div v-if="detail && (detail.video.backdrop || (detail.video.poster && !brokenPoster))" class="backdrop" :class="{ ambient: !detail.video.backdrop }" aria-hidden="true">
       <img
-        :src="detail.video.backdrop || detail.video.poster!"
+        :src="withImgWidth(detail.video.backdrop, 1920) || withImgWidth(detail.video.poster, 600)!"
         alt=""
         referrerpolicy="no-referrer"
         @error="detail.video.backdrop ? (detail.video.backdrop = null) : (brokenPoster = true)"
@@ -137,7 +138,7 @@ const playTo = computed(() => {
     <template v-else-if="detail">
       <section class="hero">
         <div class="poster">
-          <img v-if="detail.video.poster && !brokenPoster" :src="`${detail.video.poster}&w=600`" :alt="detail.video.title" @error="brokenPoster = true" />
+          <img v-if="detail.video.poster && !brokenPoster" :src="withImgWidth(detail.video.poster, 600)!" :alt="detail.video.title" @error="brokenPoster = true" />
           <div v-else class="ph title-serif" aria-hidden="true">{{ detail.video.title.slice(0, 2) }}</div>
         </div>
         <div class="info">

@@ -7,6 +7,7 @@ import {
   formatRemainingLabel,
   sliceRailPage,
   sumTodayCount,
+  withImgWidth,
 } from '../src/lib/homeHelpers.ts';
 
 function makeVideo(overrides: Partial<VideoCard> = {}): VideoCard {
@@ -201,5 +202,15 @@ describe('filterLatestBlocks & sumTodayCount', () => {
     expect(filterLatestBlocks(blocks, 4).map((b) => b.category.id)).toEqual([4]);
     expect(filterLatestBlocks(blocks, 999).map((b) => b.category.id)).toEqual([1, 4]);
     expect(sumTodayCount(blocks)).toBe(23);
+  });
+});
+
+describe('withImgWidth', () => {
+  it('appends or replaces width parameter on local /api/img/ URLs while leaving external/null URLs untouched', () => {
+    expect(withImgWidth('/api/img/backdrop/42?v=abcd1234', 1920)).toBe('/api/img/backdrop/42?v=abcd1234&w=1920');
+    expect(withImgWidth('/api/img/poster/42', 600)).toBe('/api/img/poster/42?w=600');
+    expect(withImgWidth('/api/img/poster/42?v=abc&w=300', 600)).toBe('/api/img/poster/42?v=abc&w=600');
+    expect(withImgWidth('https://cdn.example.com/p.jpg', 600)).toBe('https://cdn.example.com/p.jpg');
+    expect(withImgWidth(null, 600)).toBeNull();
   });
 });

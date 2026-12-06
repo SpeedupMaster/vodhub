@@ -315,10 +315,17 @@ describe('TMDB 与图片代理', () => {
     // w=300 是另一个尺寸，只多拉一次
     expect(imgHits.length).toBe(n + 1);
 
-    // 原图失效 → 用 TMDB 海报
-    const fallback = await addVideo({ title: '回退测试', poster: 'http://img.test/missing.jpg', tmdbPoster: '/p.jpg' });
+    // 原图失效 → 用 TMDB 海报（默认宽度 600 拉取高清 w780，w=300 拉取 w500）
+    const fallback = await addVideo({ title: '回退测试', poster: 'http://img.test/missing.jpg', tmdbPoster: '/p.jpg', backdrop: '/bd-hd.jpg' });
     expect((await app.inject({ method: 'GET', url: `/api/img/poster/${fallback}` })).statusCode).toBe(200);
+    expect(imgHits.at(-1)).toBe('https://image.tmdb.org/t/p/w780/p.jpg');
+    expect((await app.inject({ method: 'GET', url: `/api/img/poster/${fallback}?w=300` })).statusCode).toBe(200);
     expect(imgHits.at(-1)).toBe('https://image.tmdb.org/t/p/w500/p.jpg');
+    // 横幅默认高分拉取 TMDB original（避免 1280 拉伸发糊），小宽 w=780 仍用 w1280
+    expect((await app.inject({ method: 'GET', url: `/api/img/backdrop/${fallback}` })).statusCode).toBe(200);
+    expect(imgHits.at(-1)).toBe('https://image.tmdb.org/t/p/original/bd-hd.jpg');
+    expect((await app.inject({ method: 'GET', url: `/api/img/backdrop/${fallback}?w=780` })).statusCode).toBe(200);
+    expect(imgHits.at(-1)).toBe('https://image.tmdb.org/t/p/w1280/bd-hd.jpg');
 
     // 重定向到内网、返回的不是图片 → 404
     const inner = await addVideo({ title: '内网测试', poster: 'http://img.test/redirect.png' });

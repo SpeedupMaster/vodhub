@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { VideoCard } from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
-import type { UpNextViewModel } from '../../lib/homeHelpers.ts';
+import { withImgWidth, type UpNextViewModel } from '../../lib/homeHelpers.ts';
 
 export interface HeroFallback {
   video: VideoCard;
@@ -37,12 +37,12 @@ const rawBackdrop = computed(() => activeSlide.value?.item.backdrop ?? props.fal
 const heroBackdrop = computed(() => {
   const id = heroVideo.value?.id;
   if (!rawBackdrop.value || (id != null && brokenBackdrop.value[id])) return null;
-  return rawBackdrop.value;
+  return withImgWidth(rawBackdrop.value, 1920);
 });
 const heroPoster = computed(() => {
   const v = heroVideo.value;
   if (!v?.poster || brokenPoster.value[v.id]) return null;
-  return v.poster;
+  return withImgWidth(v.poster, 600);
 });
 const mobileBg = computed(() => heroPoster.value ?? heroBackdrop.value);
 
@@ -181,10 +181,11 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
 .stage {
   position: relative;
   width: 100%;
-  min-height: 510px;
-  max-height: 560px;
+  height: clamp(560px, 64vh, 720px);
+  min-height: 560px;
+  max-height: 720px;
   overflow: hidden;
-  background: #090807;
+  background: var(--bg);
   display: flex;
   align-items: flex-end;
 }
@@ -194,7 +195,7 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 24%;
+  object-position: center 20%;
 }
 .stage-ambient {
   position: absolute;
@@ -342,7 +343,7 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   flex: none;
 }
 .stage-poster-card {
-  width: 204px;
+  width: clamp(228px, 18vw, 272px);
   aspect-ratio: 2 / 3;
   border-radius: var(--r-md);
   overflow: hidden;
@@ -415,7 +416,7 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
 .hero-copy-swap-leave-to { opacity: 0; }
 
 @media (max-width: 960px) {
-  .stage { max-height: none; }
+  .stage { height: auto; max-height: none; }
   .stage-inner {
     flex-direction: column;
     align-items: flex-start;
@@ -442,7 +443,8 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   .stage-ambient.mobile-only { display: block; }
 
   .stage {
-    min-height: 408px;
+    height: auto;
+    min-height: 440px;
     max-height: none;
   }
   .stage-bg.mobile-only {

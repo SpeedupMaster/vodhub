@@ -15,8 +15,8 @@ export { isPrivateAddress, type LookupFn };
 
 export type ImageKind = 'poster' | 'backdrop';
 
-const WIDTHS: Record<ImageKind, number[]> = { poster: [200, 300, 400, 600], backdrop: [780, 1280] };
-const DEFAULT_WIDTH: Record<ImageKind, number> = { poster: 400, backdrop: 1280 };
+const WIDTHS: Record<ImageKind, number[]> = { poster: [200, 300, 400, 600, 800], backdrop: [780, 1280, 1920, 2560] };
+const DEFAULT_WIDTH: Record<ImageKind, number> = { poster: 600, backdrop: 1920 };
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const FAIL_TTL_MS = 3600_000;
@@ -101,19 +101,20 @@ export class ImageService {
   }
 
   /** 这部影片这种图的候选原图地址（按优先级） */
-  async candidates(kind: ImageKind, videoId: number): Promise<{ urls: string[]; headers: Record<string, string> } | null> {
+  async candidates(kind: ImageKind, videoId: number, width?: number): Promise<{ urls: string[]; headers: Record<string, string> } | null> {
     const [v] = await this.db
       .select({ poster: videos.poster, tmdbPoster: videos.tmdbPoster, backdrop: videos.backdrop })
       .from(videos)
       .where(eq(videos.id, videoId));
     if (!v) return null;
+    const w = ImageService.snapWidth(kind, width);
     const urls: string[] = [];
     if (kind === 'poster') {
       if (v.poster && /^https?:\/\//i.test(v.poster)) urls.push(v.poster);
-      const t = await this.tmdb.imageUrl(v.tmdbPoster, 'w500');
+      const t = await this.tmdb.imageUrl(v.tmdbPoster, w > 500 ? 'w780' : 'w500');
       if (t) urls.push(t);
     } else {
-      const t = await this.tmdb.imageUrl(v.backdrop, 'w1280');
+      const t = await this.tmdb.imageUrl(v.backdrop, w > 1280 ? 'original' : 'w1280');
       if (t) urls.push(t);
     }
     const [src] = await this.db
@@ -128,9 +129,9 @@ export class ImageService {
 
   /** 返回缓存文件；拿不到时返回 null。关闭代理时用 redirect() */
   async get(kind: ImageKind, videoId: number, width?: number): Promise<ImageResult | null> {
-    const c = await this.candidates(kind, videoId);
-    if (!c || c.urls.length === 0) return null;
     const w = ImageService.snapWidth(kind, width);
+    const c = await this.candidates(kind, videoId, w);
+    if (!c || c.urls.length === 0) return null;
     for (const url of c.urls) {
       const key = createHash('sha256').update(url).digest('hex').slice(0, 32) + '-' + w;
       const hit = await this.cached(key);
@@ -138,7 +139,7 @@ export class ImageService {
       if (this.failed.has(url)) continue;
       let p = this.inflight.get(key);
       if (!p) {
-        p = this.download(url, key, w, url.startsWith('https://image.tmdb.org') ? {} : c.headers).finally(() => this.inflight.delete(key));
+        p = this.download(kind, url, key, w, url.startsWith('https://image.tmdb.org') ? {} : c.headers).finally(() => this.inflight.delete(key));
         this.inflight.set(key, p);
       }
       const r = await p;
@@ -165,7 +166,7 @@ export class ImageService {
     return null;
   }
 
-  private async download(url: string, key: string, w: number, headers: Record<string, string>): Promise<ImageResult | null> {
+  private async download(kind: ImageKind, url: string, key: string, w: number, headers: Record<string, string>): Promise<ImageResult | null> {
     try {
       const { body, type } = await this.fetchImage(url, headers);
       let out = body;
@@ -173,7 +174,8 @@ export class ImageService {
       const sharp = await loadSharp();
       if (sharp && type !== 'image/gif') {
         try {
-          out = await sharp(body).resize({ width: w, withoutEnlargement: true }).webp({ quality: 78 }).toBuffer();
+          const quality = kind === 'backdrop' ? 88 : 85;
+          out = await sharp(body).resize({ width: w, withoutEnlargement: true }).webp({ quality }).toBuffer();
           outType = 'image/webp';
         } catch (err) {
           this.log?.debug?.({ err, url }, '图片转码失败，按原图缓存');

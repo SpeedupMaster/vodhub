@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { VideoCard } from '@vodhub/shared';
 import { computed, ref } from 'vue';
-import { formatRating } from '../lib/homeHelpers.ts';
+import { formatRating, withImgWidth } from '../lib/homeHelpers.ts';
 
 const props = defineProps<{ video: VideoCard; progress?: number; sub?: string; to?: string; badge?: string }>();
 const broken = ref(false);
+const posterSrc = computed(() => withImgWidth(props.video.poster, 600));
 const ratingLabel = computed(() => formatRating(props.video.rating));
 const status = computed(() => {
   const v = props.video;
@@ -19,8 +20,8 @@ const status = computed(() => {
   <RouterLink :to="to ?? `/v/${video.id}`" class="poster-card">
     <div class="cover">
       <img
-        v-if="video.poster && !broken"
-        :src="video.poster"
+        v-if="posterSrc && !broken"
+        :src="posterSrc"
         :alt="video.title"
         loading="lazy"
         referrerpolicy="no-referrer"

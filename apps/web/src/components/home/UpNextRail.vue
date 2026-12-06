@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { sliceRailPage, type UpNextViewModel } from '../../lib/homeHelpers.ts';
+import { sliceRailPage, withImgWidth, type UpNextViewModel } from '../../lib/homeHelpers.ts';
 
 const props = defineProps<{
   items: UpNextViewModel[];
@@ -85,7 +85,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
           <template v-if="useBackdrop(vm)">
             <img
               class="still-img"
-              :src="vm.item.backdrop!"
+              :src="withImgWidth(vm.item.backdrop, 780)!"
               alt=""
               loading="lazy"
               referrerpolicy="no-referrer"
@@ -98,7 +98,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
             <div class="comp-poster">
               <img
                 v-if="usePoster(vm)"
-                :src="vm.item.video.poster!"
+                :src="withImgWidth(vm.item.video.poster, 400)!"
                 alt=""
                 loading="lazy"
                 referrerpolicy="no-referrer"
@@ -147,7 +147,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
         <div class="mob-cover">
           <img
             v-if="usePoster(vm)"
-            :src="vm.item.video.poster!"
+            :src="withImgWidth(vm.item.video.poster, 400)!"
             :alt="vm.item.video.title"
             loading="lazy"
             referrerpolicy="no-referrer"
@@ -304,7 +304,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
+  padding: 8px 10px;
   background: linear-gradient(135deg, var(--surface-2) 0%, var(--surface-0) 100%);
 }
 .comp-poster {

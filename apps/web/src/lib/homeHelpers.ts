@@ -181,3 +181,12 @@ export function filterLatestBlocks<T extends { category: { id: number }; items: 
 export function sumTodayCount(blocks: readonly { todayCount: number }[]): number {
   return blocks.reduce((acc, b) => acc + Math.max(0, b.todayCount), 0);
 }
+
+/** 为本站图片代理地址指定输出宽度（仅作用于 /api/img/ 路径，自动覆盖旧 w 参数） */
+export function withImgWidth(url: string | null | undefined, width: number): string | null {
+  if (!url) return null;
+  if (!url.startsWith('/api/img/')) return url;
+  const w = Math.max(1, Math.round(width));
+  if (/([?&])w=\d+/.test(url)) return url.replace(/([?&])w=\d+/, `$1w=${w}`);
+  return `${url}${url.includes('?') ? '&' : '?'}w=${w}`;
+}
