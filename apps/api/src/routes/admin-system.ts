@@ -10,8 +10,12 @@ import { idParam, userKeyParam } from './schemas.ts';
 export function registerAdminSystemRoutes(app: FastifyInstance, ctx: AppContext) {
   const { users, dashboard, tasks, backups, offsite, images, imageEnabled, systemInfo } = ctx;
 
-  // ---------- 用户与邀请码 ----------
+  // ---------- 用户与注册开关 ----------
   app.get('/api/admin/users', () => users.overview());
+  app.put('/api/admin/users/registration', (req) => {
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    return users.setRegistrationOpen(enabled);
+  });
   app.patch('/api/admin/users/:key', (req) => {
     const { key } = userKeyParam.parse(req.params);
     const body = z

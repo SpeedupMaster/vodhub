@@ -107,7 +107,7 @@ export class DashboardService {
     if (pendingMerges > 0)
       todos.push({ kind: 'merge', text: `${pendingMerges} 条影片待确认合并`, sub: '片名相似但没有自动合并，需要人工确认', href: '/admin/videos?tab=merge' });
     for (const t of this.tasks.list()) {
-      if (t.lastError) todos.push({ kind: 'task', text: `${t.label}失败`, sub: t.lastError.slice(0, 80), href: '/admin/system', task: t.name });
+      if (t.lastError) todos.push({ kind: 'task', text: `${t.label}失败`, sub: t.lastError.slice(0, 80), href: '/admin', task: t.name });
     }
     if (this.extra.backups) {
       const age = await this.extra.backups.ageHours();

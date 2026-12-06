@@ -96,6 +96,17 @@ export class SettingsService {
   async setMergeScanCursor(lastId: number) {
     await this.set('mergeScan', { lastId });
   }
+
+  /** 站点开放注册开关（默认关闭） */
+  registration() {
+    return this.get<{ enabled: boolean }>('registration', { enabled: false });
+  }
+
+  async setRegistration(enabled: boolean) {
+    const next = { enabled };
+    await this.set('registration', next);
+    return next;
+  }
 }
 
 export interface TmdbSettings {

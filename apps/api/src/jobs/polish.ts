@@ -81,9 +81,9 @@ export function wireTaskAlerts(runner: TaskRunner, notify: NotifyService) {
               kind: 'system',
               title: `后台任务失败：${e.label}`,
               body: (e.error ?? '未知错误').slice(0, 200),
-              href: '/admin/system',
+              href: '/admin',
             }
-          : { userKey, kind: 'system', title: `后台任务恢复：${e.label}`, body: '最近一次运行成功', href: '/admin/system' },
+          : { userKey, kind: 'system', title: `后台任务恢复：${e.label}`, body: '最近一次运行成功', href: '/admin' },
       );
     }
   });

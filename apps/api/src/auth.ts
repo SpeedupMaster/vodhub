@@ -84,6 +84,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
   const publicHost = parsePublicHost(deps.publicUrl);
 
   const ipFails = new TtlLruCache<string, number>({ maxSize: FAILS_MAX_ENTRIES, ttlMs: LOCK_MS, now: nowFn });
+  const ipRegistrations = new TtlLruCache<string, number>({ maxSize: FAILS_MAX_ENTRIES, ttlMs: LOCK_MS, now: nowFn });
   const accountFails = new TtlLruCache<string, number>({ maxSize: FAILS_MAX_ENTRIES, ttlMs: LOCK_MS, now: nowFn });
   const pendingFails = new TtlLruCache<string, number>({ maxSize: FAILS_MAX_ENTRIES, ttlMs: PENDING_MS, now: nowFn });
 
@@ -233,11 +234,13 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
 
   app.get('/api/auth/me', async (req, reply): Promise<AuthMe> => {
     const user = (await readSession(req, reply))?.user ?? null;
+    const authRequired = await users.authRequired();
     return {
       authenticated: user !== null,
-      authRequired: await users.authRequired(),
+      authRequired,
       user: user ? await users.session(user.key) : null,
       recovery: await recovery.available(),
+      registrationOpen: authRequired && (await users.registrationOpen()),
     };
   });
 
@@ -320,19 +323,33 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
     if (limited(req, reply)) return reply;
     const body = z
       .object({
-        code: z.string().min(1).max(40),
+        code: z.string().trim().max(40).optional(),
         username: z.string().min(1).max(64),
         password: z.string().max(200),
         displayName: z.string().max(40).optional(),
       })
       .parse(req.body);
     try {
-      const user = await users.register(body);
+      const code = body.code?.trim();
+      if (!code) {
+        if ((ipRegistrations.get(req.ip) ?? 0) >= MAX_FAILS) {
+          return reply.code(429).send({ error: '注册过于频繁，请 15 分钟后再试' });
+        }
+        const user = await users.registerOpen({
+          username: body.username,
+          password: body.password,
+          displayName: body.displayName,
+        });
+        ipRegistrations.set(req.ip, (ipRegistrations.get(req.ip) ?? 0) + 1);
+        await issue(req, reply, user.key, user.sessionVersion);
+        return reply.code(201).send({ ok: true });
+      }
+      const user = await users.register({ ...body, code });
       await issue(req, reply, user.key, user.sessionVersion);
       return reply.code(201).send({ ok: true });
     } catch (err) {
-      // 邀请码不对算一次失败，防止枚举
-      if (err instanceof UserError && /邀请码/.test(err.message)) failed(req);
+      // 邀请码不对或未开放注册算一次失败，防止枚举/刷接口
+      if (err instanceof UserError && (/邀请码/.test(err.message) || err.status === 403)) failed(req);
       throw err;
     }
   });

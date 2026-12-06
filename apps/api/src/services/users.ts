@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { and, count, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { AppError } from '../errors.ts';
+import type { SettingsService } from './settings.ts';
 import {
   categories,
   emailCodes,
@@ -96,6 +97,7 @@ export interface UsersOptions {
   sitePassword: string;
   /** 启动时清掉站长在数据库里的密码，恢复用 SITE_PASSWORD 登录（忘记密码时用） */
   resetOwnerPassword?: boolean;
+  settings?: SettingsService;
   now?: () => number;
 }
 
@@ -186,6 +188,21 @@ export class UsersService {
 
   get sitePasswordSet() {
     return this.opts.sitePassword.length > 0;
+  }
+
+  /** 是否开启开放注册（仅持久化开关值；真正生效还需 authRequired === true） */
+  async registrationOpen(): Promise<boolean> {
+    if (!this.opts.settings) return false;
+    return (await this.opts.settings.registration()).enabled;
+  }
+
+  /** 管理员切换站点用户注册开关；免密码模式下禁止开启 */
+  async setRegistrationOpen(enabled: boolean): Promise<{ enabled: boolean }> {
+    if (enabled && !(await this.authRequired())) {
+      throw new UserError('免密码模式下不能开启注册：请先给站长设置密码');
+    }
+    if (!this.opts.settings) return { enabled: false };
+    return this.opts.settings.setRegistration(enabled);
   }
 
   /** 生效的时区 */
@@ -383,6 +400,41 @@ export class UsersService {
     }
   }
 
+  /** 开放注册（免邀请码）：仅在登录模式且管理员开启注册开关时可用，固定创建普通成员 */
+  async registerOpen(input: { username: string; password: string; displayName?: string }): Promise<UserRow> {
+    if (!(await this.authRequired())) throw new UserError('站点处于免密码模式，不需要注册');
+    if (!(await this.registrationOpen())) throw new UserError('站点当前未开放注册', 403);
+    const username = normUsername(input.username);
+    validPassword(input.password);
+    const displayName = (input.displayName ?? '').trim();
+    if (displayName.length > 20) throw new UserError('显示名最多 20 个字');
+    if (await this.byUsername(username)) throw new UserError('这个用户名已经有人用了');
+    const hash = await hashPassword(input.password);
+    try {
+      const [row] = await this.db
+        .insert(users)
+        .values({
+          key: `u_${randomBytes(6).toString('hex')}`,
+          username,
+          displayName,
+          passwordHash: hash,
+          role: 'user',
+          inviteId: null,
+          invitedBy: null,
+          lastLoginAt: new Date(this.now()),
+          createdAt: new Date(this.now()),
+        })
+        .returning();
+      this.invalidate();
+      return row!;
+    } catch (err) {
+      if (String((err as Error).message).includes('unique') || (err as { code?: string }).code === '23505') {
+        throw new UserError('这个用户名已经有人用了');
+      }
+      throw err;
+    }
+  }
+
   // ---------------------------------------------------------------- 管理
 
   async overview(): Promise<UsersOverview> {
@@ -446,6 +498,7 @@ export class UsersService {
     return {
       authRequired: await this.authRequired(),
       sitePassword: this.sitePasswordSet,
+      registrationOpen: await this.registrationOpen(),
       users: list,
       invites: inviteRows.map((i) => ({
         id: i.id,

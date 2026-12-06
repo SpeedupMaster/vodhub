@@ -128,7 +128,12 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
     log: app.log,
   });
   const settings = new SettingsService(deps.db);
-  const users = new UsersService(deps.db, { sitePassword: deps.sitePassword, resetOwnerPassword: deps.resetOwnerPassword, now: deps.now });
+  const users = new UsersService(deps.db, {
+    sitePassword: deps.sitePassword,
+    resetOwnerPassword: deps.resetOwnerPassword,
+    settings,
+    now: deps.now,
+  });
   await users.init(app.log);
   const sessions = new SessionsService(deps.db, deps.now);
   const notify = new NotifyService(deps.db, settings, {

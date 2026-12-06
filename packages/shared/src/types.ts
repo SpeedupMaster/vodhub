@@ -735,6 +735,8 @@ export interface AuthMe {
   user: SessionUser | null;
   /** 可以用邮箱验证码找回密码（登录模式且配置了 SMTP，M8） */
   recovery: boolean;
+  /** 站点是否开放新用户自主注册（登录模式且管理员开启注册开关） */
+  registrationOpen: boolean;
 }
 
 export interface InviteCheck {
@@ -788,6 +790,8 @@ export interface UsersOverview {
   authRequired: boolean;
   /** SITE_PASSWORD 是否设置（站长没设密码时用它登录） */
   sitePassword: boolean;
+  /** 站点是否开放新用户注册（持久化开关当前值） */
+  registrationOpen: boolean;
   users: UserAdminItem[];
   invites: InviteItem[];
 }
