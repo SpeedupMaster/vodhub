@@ -1,0 +1,295 @@
+<doc>
+  <h1 id="BaCkX5AH">VodHub 影片智能互补融合、批量合并与采集自动合并设计方案</h1>
+  <p id="6sNEHR3Y">面向后台「影片 → 待确认合并」队列与采集入库流程的全面升级：引入字段级智能互补与择优融合引擎，新增带安全护栏的批量合并交互，并同步放宽采集时的跨分类高置信自动合并规则，从源头减少待确认队列积压。</p>
+  <h2 id="TGAkpPQS">一、现状痛点与重构动机</h2>
+  <ol id="d44lvO2U">
+    <li><b>合并时丢弃互补元数据</b>：现有 <code>VideosAdminService.merge()</code> 仅转移片源、合并观看记录/追剧/收藏并把旧片名写入 <code>aliases</code>，<b>未融合任何元数据字段</b>。合并 <code>Running Man2022</code>（导演「暂无」、豆瓣 ID 空）与 <code>Running Man</code>（导演完整、豆瓣 ID <code>10509888</code>）时，选任一边都会丢失另一边的有效信息。</li>
+    <li><b>占位词阻止采集补全</b>：<code>Collector.refreshAggregate()</code> 使用 <code>cur.director ?? vod.director</code>，当已有条目存有「暂无」「未知」「内详」等非空占位字符串时，后续采集源即使提供真实信息也无法覆盖补全。</li>
+    <li><b>跨分类同名影片大量堆进待确认队列</b>：<code>Collector.findSameVideo()</code> 强绑定 <code>eq(videos.categoryId, categoryId)</code>。当不同采集源把同一部影片分别归入「电影」与「电视剧」（如《苗寨秘事—1935》，2026 年、同名同地区同单集）时，系统拒绝自动合并，导致上百条 <code>81%</code> 重复条目堆积在队列中。</li>
+    <li><b>队列缺乏批量操作与合并预览</b>：<code>/admin/videos?tab=merge</code> 目前仅支持逐条点 <code>M</code> 合并，且看不出合并后最终保留哪些字段，处理 200+ 条积压耗时极高。</li>
+  </ol>
+  <h2 id="v2J8cYKq">二、目标、非目标与约束</h2>
+  <h3 id="m4k6Jyac">目标</h3>
+  <ul id="YdzbVmvy">
+    <li><b>字段级智能融合</b>：单条合并、批量合并与采集入库共用同一套纯函数融合规则——自动过滤无效占位词、互补缺失字段、识别更干净片名与更准确分类、整组保留已匹配的 TMDB 数据。</li>
+    <li><b>可控的批量合并</b>：后台待确认队列支持多选、一键全选「安全高置信项」、批量智能合并与批量标记非同一部；自动跳过因连锁合并已失效的关联候选，并给出精确汇总反馈。</li>
+    <li><b>采集源头减负</b>：放宽 <code>Collector.findSameVideo()</code> 的跨分类自动合并条件（严格限定同名 + 同年份 + 无季数/演职员/豆瓣冲突 + 不同采集源），以后采集直接自动融合，不再堆积到待确认队列。</li>
+    <li><b>透明预览</b>：单条对比卡片增加「智能合并后」预览列，直接标出自动补全/择优后的最终字段值。</li>
+  </ul>
+  <h3 id="a57YGukj">非目标与安全底线</h3>
+  <ul id="M6sNleoQ">
+    <li>不做不可控的盲目全自动合并（如年份差 <code>≥ 2</code>、疑似不同季、演职员明确无交集、不同豆瓣 ID 或不同 TMDB ID 的条目绝不自动合并，也不纳入「全选安全项」）。</li>
+    <li>不做数据库 Schema 迁移：所有字段均已存在于 <code>videos</code> 表。</li>
+    <li>不破坏现有单条合并 API 契约：<code>POST /api/admin/merges/:id</code> 与 <code>POST /api/admin/videos/:id/merge</code> 保持向后兼容，新增可选参数均带安全默认值。</li>
+    <li>后台 UI 严格遵循既有暖黑影院后台样式（<code>admin.css</code>）与全站无原生 <code>confirm()</code> 约束（批量执行采用内联二次确认）。</li>
+  </ul>
+  <h2 id="ygZPH8v8">三、核心引擎一：字段级智能互补与择优融合</h2>
+  <p id="7BdoW-1t">在 <code>apps/api/src/services/video-merge-plan.ts</code> 中实现纯函数 <code>planMergedMetadata(target, from, ctx)</code> 及原子辅助函数（<code>cleanMetaValue</code>、<code>cleanDoubanId</code>、<code>pickBestCategory</code>、<code>classifyMergeSafety</code>），分别供 <code>VideosAdminService.merge()</code> 全字段融合、<code>MergeService.list()</code> 实时评分/预览，以及 <code>Collector.refreshAggregate()</code> 的轻量占位清洗与跨分类择优复用。</p>
+  <mermaid id="Uzimy6vn">flowchart LR
+    T[已有影片 target] --&gt; PLAN[video-merge-plan&lt;br/&gt;占位过滤 · 互补补全 · 择优判定]
+    F[新采集影片 from] --&gt; PLAN
+    C[上下文 ctx&lt;br/&gt;分类映射 · 源权重 · 合并后最大集数] --&gt; PLAN
+    PLAN --&gt;|planMergedMetadata| MERGE[VideosAdminService.merge&lt;br/&gt;事务落库]
+    PLAN --&gt;|live scorePair + preview + safety| PREVIEW[MergeService.list&lt;br/&gt;返回实时预览与安全标记]
+    PLAN --&gt;|cleanMetaValue + pickBestCategory| COL[Collector.refreshAggregate&lt;br/&gt;占位补全与跨分类择优]</mermaid>
+  <h3 id="rj_2h53G">3.1 无效占位值清洗</h3>
+  <p id="pO15wPw3">工具函数 <code>cleanMetaValue(raw)</code> 去除首尾空白后，若为空或命中占位词集合（不区分大小写：<code>暂无</code>、<code>未知</code>、<code>内详</code>、<code>不详</code>、<code>其他</code>、<code>其它</code>、<code>无</code>、<code>佚名</code>、<code>群星</code>、<code>n/a</code>、<code>none</code>、<code>unknown</code>、<code>null</code>、<code>-</code>、<code>—</code>、<code>/</code>），统一视为 <code>null</code>。豆瓣 ID 经 <code>cleanDoubanId(raw)</code> 校验，仅接受 <code>/^\d{5,}$/</code>。</p>
+  <h3 id="T3s-dHXE">3.2 各字段融合规则</h3>
+  <table id="Sa1rBc9B">
+    <tr>
+      <th>
+        <p>字段</p>
+      </th>
+      <th>
+        <p>融合策略</p>
+      </th>
+      <th>
+        <p>示例</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>片名 <code>title</code></b></p>
+      </td>
+      <td>
+        <p>
+        1. 若仅一方已匹配 TMDB（<code>tmdbStatus</code> 为 <code>matched</code> 或 <code>manual</code>），优先该方片名；<br />
+        2. 否则比较去尾缀清洁度：对片名去除常见版本/画质后缀（<code>stripVersionSuffix</code>）及紧贴末尾的 4 位年份尾巴（如 <code>2022</code>，注意不误伤以破折号/冒号连接的剧名如 <code>苗寨秘事—1935</code>）。若一方带尾缀、另一方为更干净的基础片名且两者基础名一致，选更干净的一方；<br />
+        3. 其余情况保持 <code>target.title</code>。被替换的旧片名与对方片名统一写入 <code>aliases</code>（去重），若最终 <code>title</code> 变化同步重算 <code>titleNorm</code> / <code>titlePinyin</code> / <code>titleInitials</code>。
+      </p>
+      </td>
+      <td>
+        <p><code>Running Man2022</code> + <code>Running Man</code> → <b><code>Running Man</code></b>（<code>Running Man2022</code> 入别名）</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>分类 <code>categoryId</code></b></p>
+      </td>
+      <td>
+        <p>
+        1. 任一方为空取非空方；<br />
+        2. 两方不同且仅一方匹配 TMDB：<code>tmdbType === &apos;movie&apos;</code> 选电影分类，<code>tmdbType === &apos;tv&apos;</code> 选非电影一侧；<br />
+        3. 看合并后的集数与备注：若 <code>maxLatestEp &gt; 1</code> 且其中一方为 <code>movie</code>，排除 <code>movie</code> 选另一方；若 <code>maxLatestEp &lt;= 1</code> 且任一方为 <code>movie</code>，且备注/标题含电影特征词（<code>HD/BD/4K/1080P/720P/TC/TS/正片/超清/高清/蓝光/抢先/国语中字</code>）且不含剧集特征词（<code>第N集/全N集/更新至</code>），选 <code>movie</code>；<br />
+        4. 仍持平时，比较两边关联采集源的最高 <code>sources.weight</code>，取高权重源的分类；权重相同时保持 <code>target.categoryId</code>。
+      </p>
+      </td>
+      <td>
+        <p><code>电影</code>（魔都源，1集）+ <code>电视剧</code>（ikun源，1集）→ 按 TMDB / 单集特征 / 源权重择优为 <b><code>电影</code></b></p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>导演 / 主演 / 类型</b></p>
+      </td>
+      <td>
+        <p>按 <code>[,，/／、|｜;；]+</code> 拆分并剔除占位词与单字噪点，按大小写无关去重。一边空另一边有值则直接补全；两边均有值时保留主侧顺序并追加另一侧不重复项（上限：导演 <code>6</code> 人、主演 <code>24</code> 人、类型 <code>8</code> 个）。</p>
+      </td>
+      <td>
+        <p>导演 <code>暂无</code> + <code>Jo Hyo-jin,...</code> → <b><code>Jo Hyo-jin,Im Hyung-taek,Kim Ju-hyung</code></b></p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>豆瓣 ID</b></p>
+      </td>
+      <td>
+        <p>任一方有效（<code>^\d{5,}$</code>）即补全；两边均有效时保留 <code>target</code>。</p>
+      </td>
+      <td>
+        <p><code>—</code> + <code>10509888</code> → <b><code>10509888</code></b></p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>年份 / 地区 / 语言 / 海报</b></p>
+      </td>
+      <td>
+        <p>清洗占位词后，一边空自动补另一边；年份两边均有效时优先 TMDB 匹配方 → 高权重源方 → <code>target</code>；地区两边均有效时取有效地区项更全的一侧（其余保留 <code>target</code>）。</p>
+      </td>
+      <td>
+        <p>空缺字段自动互补</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>简介 <code>description</code></b></p>
+      </td>
+      <td>
+        <p>清洗占位词后，比较去除 HTML 标签后的纯文本长度，择优保留信息更完整的一侧。</p>
+      </td>
+      <td>
+        <p>短占位简介被完整剧情简介替换</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>集数 / 完结状态 / 备注</b></p>
+      </td>
+      <td>
+        <p><code>latestEp</code> 合并片源后仍由 <code>recomputeLatest()</code> 按真实剧集重算；<code>totalEps</code> 取两边非空较大值；<code>remarks</code> 优先取 <code>latestEp</code> 更高一侧的非空备注；<code>isFinished</code> 若 <code>latestEp</code> 更高一侧为未完结则以未完结为准，否则 <code>target.isFinished || from.isFinished</code>。</p>
+      </td>
+      <td>
+        <p>240 集 + 143 集 → 线路全转入，<code>latestEp = 240</code></p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>TMDB 整组字段</b></p>
+      </td>
+      <td>
+        <p><code>tmdbStatus / tmdbId / tmdbType / tmdbSeason / tmdbTitle / tmdbSyncedAt / rating / tmdbPoster / backdrop / tmdbOverview / tmdbCast / airDates</code> 作为原子整组处理：若 <code>target</code> 已 <code>matched/manual</code> 则整组保留 <code>target</code>；否则若 <code>from</code> 已 <code>matched/manual</code> 则整组迁入 <code>target</code>；严禁拆散混拼两组 TMDB 字段。</p>
+      </td>
+      <td>
+        <p>保护已匹配的 TMDB 剧照、评分与排期</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="j51BLeUR">四、核心引擎二：批量合并、安全判定与接口设计</h2>
+  <h3 id="scAKNUqi">4.1 实时复算评分与安全可批量判定（<code>classifyMergeSafety</code>）</h3>
+  <p id="STR_AZZe">更新 <code>scorePair()</code> 的人员过滤规则复用 <code>cleanMetaValue()</code>（彻底过滤「暂无」等占位词）。此外，为避免存量 227 条队列中遗留旧版 <code>reasons</code>（例如把「暂无」误判为「导演和主演都没有交集」）或后续采集新入库的豆瓣 ID/演职员冲突被漏判，<code>MergeService.list()</code> 在返回最多 200 条候选时，在内存中基于当前最新的 <code>videos</code> 行<b>实时调用 <code>scorePair()</code> 复算 <code>score</code> 与 <code>reasons</code></b>，再输入 <code>classifyMergeSafety()</code> 计算 <code>safe: boolean</code> 与 <code>cautionReasons: string[]</code>（若实时 <code>scorePair()</code> 返回 <code>null</code> 表示已出现豆瓣 ID 或季数硬冲突，强制 <code>safe = false</code> 并写入冲突提示）：</p>
+  <ul id="zXKKz40U">
+    <li>
+      <b>一票否决（<code>safe = false</code>）</b>：命中以下任一条件即标为「需核对」，绝不纳入一键全选：
+      <ol>
+        <li>存在季数差异风险（<code>reasons</code> 含 <code>疑似不同季</code>）；</li>
+        <li>明确演职员冲突（<code>reasons</code> 含 <code>导演和主演都没有交集</code>）；</li>
+        <li>两边均有年份且 <code>|yearA - yearB| &gt;= 2</code>；</li>
+        <li>两边均有已匹配的 <code>tmdbId</code> 且 <code>target.tmdbId !== video.tmdbId</code>。</li>
+      </ol>
+    </li>
+    <li>
+      <b>安全高置信（<code>safe = true</code>）</b>：未触发一票否决，且满足以下任一条件：
+      <ol>
+        <li>豆瓣 ID 相同（<code>score === 1</code>）；</li>
+        <li>片名规范化一致（<code>片名去后缀后一致</code> 或 <code>片名拼音相同</code>）且年份一致或仅一方缺年份（涵盖截图 2 中大批 <code>81%</code> 跨分类同名同年份条目）；</li>
+        <li>综合分 <code>score &gt;= 0.8</code> 且存在演职员交集（涵盖截图 1 中 <code>83%</code> 的 <code>Running Man2022 ↔ Running Man</code>）。</li>
+      </ol>
+    </li>
+  </ul>
+  <h3 id="qQ8bRaGB">4.2 API 变更与共享类型</h3>
+  <table id="ed1zvkYi">
+    <tr>
+      <th>
+        <p>接口</p>
+      </th>
+      <th>
+        <p>请求 / 响应变更</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><code>GET /api/admin/merges</code></p>
+      </td>
+      <td>
+        <p>
+        支持可选 <code>?limit=100</code>（默认 <code>100</code>，上限 <code>300</code>）。<br />
+        每项 <code>MergeCandidateItem</code> 新增：<br />
+        • <code>safe: boolean</code>；<br />
+        • <code>cautionReasons: string[]</code>；<br />
+        • <code>preview: MergePreview</code>（包含融合后的 <code>title</code>、<code>year</code>、<code>category</code>、<code>area</code>、<code>director</code>、<code>actors</code>、<code>latestEp</code>、<code>totalEps</code>、<code>doubanId</code>，以及每个字段的来源标注 <code>from: &apos;target&apos; | &apos;video&apos; | &apos;merged&apos; | &apos;same&apos;</code>）。
+      </p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>POST /api/admin/merges/:id</code></p>
+      </td>
+      <td>
+        <p>
+        请求体：<code>{ action: &apos;merge&apos; | &apos;reject&apos;, keep?: &apos;target&apos; | &apos;video&apos;, mode?: &apos;smart&apos; | &apos;keep-target&apos; }</code>（<code>keep</code> 默认 <code>&apos;target&apos;</code>，<code>mode</code> 默认 <code>&apos;smart&apos;</code>）。<br />
+        <code>mode === &apos;smart&apos;</code> 时调用字段级智能融合；<code>keep === &apos;video&apos;</code> 时保留新采集条目 ID 同样按智能融合补全互补字段（以 <code>video</code> 为主侧）。
+      </p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>POST /api/admin/merges/batch</code>（新增）</p>
+      </td>
+      <td>
+        <p>
+        请求体：<code>{ ids: number[] (1..200), action: &apos;merge&apos; | &apos;reject&apos;, mode?: &apos;smart&apos; | &apos;keep-target&apos; }</code>。<br />
+        服务端按 <code>ids</code> 顺序逐条执行，每条独立事务；若某条候选因前序合并已被连锁清理（记录不存在或已非 <code>pending</code>），计入 <code>skipped</code> 而不中断整批。<br />
+        返回：<code>{ ok: true, merged: number, rejected: number, skipped: number, failed: { id: number; error: string }[], pending: number }</code>。
+      </p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>POST /api/admin/videos/:id/merge</code></p>
+      </td>
+      <td>
+        <p>
+        复用 <code>VideosAdminService.merge(targetId, fromId, { mode: &apos;smart&apos; })</code>，从影片详情抽屉手动合并时也自动享受互补融合，不丢失有效字段。
+      </p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="-FFtuqFp">五、核心引擎三：放宽采集时自动合并规则</h2>
+  <p id="PagrzvvU">在 <code>apps/api/src/collector/collector.ts</code> 中升级 <code>findSameVideo()</code> 与 <code>refreshAggregate()</code>：</p>
+  <ol id="PuODaZGI">
+    <li>
+      <b><code>findSameVideo(db, vod, categoryId, sourceId)</code> 三级匹配</b>：
+      <ul>
+        <li><b>规则 1（已有）</b>：有效 <code>doubanId</code> 相同 → 直接自动合并。</li>
+        <li><b>规则 2（已有）</b>：同分类 + （<code>titleNorm</code> 相同或命中 <code>aliases</code>）+ 年份相同 / 相差 ≤ 1 年 / 一方缺年份 → 直接自动合并。</li>
+        <li>
+          <b>规则 3（新增 · 跨分类安全自动合并）</b>：若前两条未命中，跨全部分类查询 <code>videos.titleNorm === norm</code> 的已有影片，必须同时满足以下全部守卫才自动合并：
+          <ul>
+            <li><b>年份严格一致</b>：<code>vod.year != null &amp;&amp; row.year != null &amp;&amp; row.year === vod.year</code>；</li>
+            <li><b>季数不冲突</b>：两边 <code>seasonOf</code> 不冲突（均无季数或季数相同）；</li>
+            <li><b>无不同豆瓣 ID</b>：若两边均有有效 <code>doubanId</code>，必须相等；</li>
+            <li><b>无演职员冲突</b>：若两边均有清洗后的导演/主演名单，至少有 <code>1</code> 位共同人物（任一方或双方缺演职员信息则放行，覆盖截图 2 场景）；</li>
+            <li><b>非同一采集源</b>：该已有影片尚未挂有当前 <code>sourceId</code> 的 <code>video_sources</code> 记录（避免同一资源站内两条不同远程 ID 被误合并）。</li>
+          </ul>
+        </li>
+      </ul>
+    </li>
+    <li>
+      <b><code>refreshAggregate()</code> 轻量占位补全与跨分类择优（避免热路径开销）</b>：
+      <ul>
+        <li><b>所有采集更新（含同源刷新与新源挂载）</b>：沿用既有 <code>remarks</code> / <code>isFinished</code> / <code>totalEps</code> / <code>latestEp</code> 刷新语义，同时对 <code>director</code> / <code>actors</code> / <code>area</code> / <code>lang</code> / <code>genres</code> / <code>description</code> / <code>poster</code> / <code>doubanId</code> 使用 <code>cleanMetaValue()</code> 与 <code>cleanDoubanId()</code>——仅当已有值为空或无效占位词（如「暂无」「未知」「内详」）时，由新采集到的有效值自动补全；不改动已有 <code>title</code> 与已有有效 <code>year</code>，保持增量采集热路径零额外查询且片名稳定。</li>
+        <li><b>仅当新片源挂载且分类不同（含规则 1 豆瓣命中与规则 3 跨分类命中）且目标未匹配 TMDB 时</b>：查询该影片既有源最高权重并调用 <code>pickBestCategory()</code>，按合并后集数、备注与源权重择优修正 <code>categoryId</code>（例如单集特征收敛为「电影」，或多集源入库时自动从「电影」纠偏为「电视剧」）。</li>
+      </ul>
+    </li>
+  </ol>
+  <h2 id="6xbR7zl_">六、后台管理界面升级（<code>VideosView.vue</code>）</h2>
+  <ul id="fl1_qxVW">
+    <li><b>顶部控制栏（待确认合并 Tab）</b>：保留「立即扫描」，当队列存在更多待确认条目（<code>pending &gt; items.length</code>）时自动提示加载上限（默认拉取 <code>200</code> 条，减少分批刷新次数）。</li>
+    <li>
+      <b>左侧候选队列</b>：
+      <ul>
+        <li>头部新增批量选择工具行：一键 <b>「全选安全项 (N)」</b>、<b>「清空」</b>，勾选任意条目后顶部展开紧凑批量操作条。</li>
+        <li>每行展示复选框 + 相似度分值 + 片名对比 + 精简状态标签（<code>可批量</code> 绿/琥珀细徽章 或 <code>需核对</code> 提醒徽章），点击行主体仍切换右侧详情对比，点击复选框仅切换勾选状态。</li>
+        <li>批量操作条内置两步内联确认（遵循全站零 <code>confirm()</code> 规范）：点击 <b>「批量智能合并 (N)」</b> 切换为「确认智能合并 N 条 / 取消」；支持 <b>「批量非同一部 (N)」</b>。</li>
+      </ul>
+    </li>
+    <li>
+      <b>右侧单条对比卡片</b>：
+      <ul>
+        <li>表格升级为 4 列：<code>字段 | 已有 #id | 新采集 #id | 智能合并后</code>（窄屏 <code>≤ 760px</code> 自动横向滚动）。</li>
+        <li>「智能合并后」列直接显示最终写入数据库的融合结果，并通过细角标注明 <code>自动补全</code> / <code>择优</code> / <code>融合</code>（与原主侧一致的字段安静展示，不制造视觉噪音）。</li>
+        <li>底部按钮文案更直白：<code>跳过 [J]</code> · <code>不是同一部 [N]</code> · <code>以新条目为主合并 [S]</code> · <b><code>智能合并到 #id [M]</code></b>（琥珀主按钮）。</li>
+      </ul>
+    </li>
+  </ul>
+  <h2 id="Kz9tBiz2">七、实现拆分与默认裁定</h2>
+  <h3 id="yS9QrgiV">涉及文件清单</h3>
+  <ul id="mazri6oC">
+    <li><code>packages/shared/src/types.ts</code> — 扩展 <code>MergeCandidateItem</code>（新增 <code>safe</code>、<code>cautionReasons</code>、<code>preview</code>）、新增 <code>MergeBatchResult</code> 与 <code>MergeMode</code> 类型。</li>
+    <li><code>apps/api/src/services/video-merge-plan.ts</code>（新建） — 纯函数模块：<code>cleanMetaValue</code>、<code>cleanDoubanId</code>、<code>pickBestTitle</code>、<code>pickBestCategory</code>、<code>mergePeopleList</code>、<code>planMergedMetadata</code>、<code>classifyMergeSafety</code>。</li>
+    <li><code>apps/api/src/services/videos-admin.ts</code> — <code>merge()</code> 接入 <code>planMergedMetadata()</code>，落库融合后的元数据、别名、拼音/首字母与 TMDB 整组字段。</li>
+    <li><code>apps/api/src/services/merges.ts</code> — <code>list()</code> 计算并返回 <code>safe</code> / <code>cautionReasons</code> / <code>preview</code>；<code>resolve()</code> 支持 <code>mode</code>；新增 <code>resolveBatch()</code>。</li>
+    <li><code>apps/api/src/routes/admin-content.ts</code> — 扩展 <code>GET /api/admin/merges</code>（<code>limit</code>）、<code>POST /api/admin/merges/:id</code>（<code>mode</code>），新增 <code>POST /api/admin/merges/batch</code>。</li>
+    <li><code>apps/api/src/collector/collector.ts</code> — <code>findSameVideo()</code> 新增规则 3 跨分类严格同名同年份安全自动合并；<code>refreshAggregate()</code> 接入占位词清洗、互补补全与跨分类分类择优。</li>
+    <li><code>apps/web/src/api.ts</code> &amp; <code>apps/web/src/views/admin/VideosView.vue</code> — 接入批量接口，实现多选队列、一键全选安全项、内联二次确认批量合并与 4 列智能融合预览表。</li>
+    <li>测试：新建 <code>apps/api/test/smart-merge.test.ts</code>（覆盖纯函数每条字段规则、<code>Running Man2022</code> 与 <code>苗寨秘事—1935</code> 真实案例、事务落库互补融合、批量合并连锁跳过、以及采集跨分类自动合并与冲突防误合并）。</li>
+  </ul>
+  <h3 id="KLrqY_Ss">默认裁定（我的决定，可供复核）</h3>
+  <ul id="hxIJG4ZU">
+    <li><b>保留 ID 策略</b>：批量智能合并默认保留 <code>target</code>（已有更早入库的影片 ID），最大程度保护既有链接、追剧订阅与观看记录；同时把 <code>from</code> 的有效元数据与 TMDB 整组无缝融合进 <code>target</code>。</li>
+    <li><b>跨分类采集自动合并年份要求</b>：同分类合并维持既有「相差 ≤ 1 年或一方缺年份」，但<b>跨分类</b>自动合并强制要求「双方年份均存在且严格相等」，避免无年份短片名跨类误合并。</li>
+    <li><b>批量单次上限</b>：<code>POST /api/admin/merges/batch</code> 单次上限 <code>200</code> 条，队列默认加载 <code>200</code> 条（当前 227 条点 2 次即可清空），避免单请求耗时过长导致网关超时。</li>
+  </ul>
+</doc>
+
