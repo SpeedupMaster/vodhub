@@ -1,0 +1,300 @@
+<doc>
+  <h1 id="lgfu3ZHk">VodHub 首页重构设计方案</h1>
+  <p id="tjgIx-hF">面向私人家庭影音库 VodHub 的首页（<code>/</code>）全面视觉与交互重构。本次设计承袭全站既定的「暖黑放映室」视觉体系，参考 Apple TV+、Infuse 与主流影院流媒体的信息编排范式，让用户打开首页的第一秒即可一步续播在追剧集，并一滑到底流畅浏览全站片库更新。</p>
+  <alert id="MecPUMJB" type="important">
+    <p>本设计文档已整合画板 <ref artboard="home-page-redesign" /> 第一轮全部定稿结论，以及你对「为你推荐」模块删去标题描述与卡片推荐理由的最终调整。审批通过后将直接作为唯一规格交给实现阶段执行。</p>
+  </alert>
+  <h2 id="ffNtNTew">一、重构动机与现状问题</h2>
+  <p id="KeH0Vx41">当前首页（<code>apps/web/src/views/HomeView.vue</code>）沿用早期圆角卡片拼接方案，存在五个核心体验痛点：</p>
+  <ol id="k9pdzcwb">
+    <li><b>主视觉局促</b>：顶部横幅被包裹在 <code>.container</code> 与 <code>20px</code> 圆角盒子内，又被右侧 <code>324px</code> 固定侧栏挤压，缺乏影院级沉浸感，且顶栏下方存在明显视觉断层。</li>
+    <li><b>糊图裁切顽疾</b>：无 TMDB 横幅图的国产剧与长番，在横幅回退为 <code>blur(34px)</code> 糊底；更严重的是右侧「接着看」列表强行把 <code>2:3</code> 竖海报裁进 <code>100×56</code>（<code>16:9</code>）缩略框，导致人脸与标题大面积被切。</li>
+    <li><b>续播路径绕路</b>：点击「接着看」列表项仅切换左侧横幅预览，用户必须把鼠标移回左侧再点「接着看」按钮才能进播放页，高频场景多出一步无谓点击。</li>
+    <li><b>片库分类被藏匿</b>：后端 <code>/api/home</code> 已一次性拉取全部可见分类各 12 部最新影片，旧首页却用单组 Tab 一次只露一个分类，其余分类全部折叠在点击之后，逛片效率低。</li>
+    <li><b>移动端顶栏过重</b>：手机竖屏下 <code>AppHeader</code> 折成三排（Logo 工具栏 + 整行搜索框 + 分类导航），吃掉首屏上方 <code>150px+</code> 空间，把核心内容与播放按钮压到屏幕中下部。</li>
+  </ol>
+  <h2 id="BjTm8zAw">二、目标、非目标与约束</h2>
+  <h3 id="lZ7U7p3v">目标</h3>
+  <ul id="qo4BCYM4">
+    <li><b>一触直达播放</b>：「接着看」区域每张卡片点击直接进入播放页续播，详情与选集退为卡片次级图标按钮。</li>
+    <li><b>全站零糊图裁切</b>：有宽幅剧照时展示清晰 <code>16:9</code> 剧照，无剧照时自动切换「清晰 <code>2:3</code> 竖海报舞台 / 合成横卡」，严禁将竖海报拉伸或裁切进宽画幅框。</li>
+    <li><b>全分类流畅浏览</b>：以独立影院横轨展开「为你推荐」及各可见分类最新片单，配合顶部快捷分类胶囊实现一滑到底或单类聚焦。</li>
+    <li><b>桌面与移动端同源高水准</b>：桌面端采用全宽影院舞台 + 透明叠压渐入顶栏；移动端采用全出血 <code>3:4</code> 竖海报首屏 + 单行透明精简顶栏（搜索收进图标点击展开），触控热区均 <code>≥ 40px</code>（主按钮 <code>44px</code>）。</li>
+    <li><b>极简「为你推荐」</b>：彻底移除「为你推荐」标题旁的说明文字及卡片下方的推荐理由文字，与片库最新海报卡保持一致的「片名 + 年份 · 地区」干净排版。</li>
+  </ul>
+  <h3 id="BJP_hqGc">非目标与反目标</h3>
+  <ul id="lBfe8MCS">
+    <li>不新增第三方 UI 组件库、不引入外部图床 CDN（所有图片继续走本站代理 <code>/api/img/poster/:id</code> 与 <code>/api/img/backdrop/:id</code>）。</li>
+    <li>不做自动轮播跑马灯或强视觉动画干扰：主视觉仅在用户手动点切换器时切换（符合克制放映室原则，不制造无意义循环动画）。</li>
+    <li>不改动其他页面路由与非首页的 <code>AppHeader</code> 布局表现；<code>AppHeader</code> 的透明叠压态与移动精简态仅在首页（<code>route.name === &apos;home&apos;</code>）生效。</li>
+    <li>不编造任何不存在的数据（无评分或无简介的影片自然隐藏对应元素，不显示占位符或虚构星级）。</li>
+  </ul>
+  <h3 id="ybCZlHCJ">技术与系统约束</h3>
+  <ul id="3R_2vGUA">
+    <li>前端技术栈：Vue 3（<code>&lt;script setup lang=&quot;ts&quot;&gt;</code>）、Vue Router、Vite、原生 scoped CSS，复用 <code>apps/web/src/styles.css</code> 中的全站 CSS 变量。</li>
+    <li>后端与共享类型：Fastify + Drizzle ORM（PostgreSQL），类型定义在 <code>packages/shared/src/types.ts</code>；所有 API 字段变更必须保持向后兼容（仅新增可选字段，不删除已有字段）。</li>
+    <li>尊重用户个人设置：自动过滤 <code>user.hiddenCategories</code>；未登录/鉴权关闭/新用户空队列/空片库等边界态均须优雅可用；完整支持 <code>prefers-reduced-motion</code> 与键盘焦点（含 <code>/</code> 快捷搜索）。</li>
+  </ul>
+  <h2 id="nQqh4g4k">三、既定视觉方向与设计体系</h2>
+  <p id="fxIrwdk5">本页面 100% 沿用 VodHub 全站「暖黑放映室」设计语言（与已重构的播放页、追剧页、我的、管理页保持同一套 Token）：</p>
+  <table id="KOARaB6r">
+    <tr>
+      <th>
+        <p>设计维度</p>
+      </th>
+      <th>
+        <p>决策定义</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>Product（产品场景）</b></p>
+      </td>
+      <td>
+        <p>私人家庭影音库主入口：高频服务「打开即续播」与「快速发现今晚想看的新片」两个核心动作。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>Character（气质）</b></p>
+      </td>
+      <td>
+        <p>沉浸、克制、一触即放——无广告、无弹幕噪音、无后台表格感，画面与海报是唯一主角。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>World（视觉语境）</b></p>
+      </td>
+      <td>
+        <p>暖黑放映室基底（<code>--bg: #0c0b0a</code>、<code>--surface: #161412</code>、<code>--surface-2: #201d1a</code>）、暖象牙三级文字（<code>--text: #f4efe6</code> / <code>--text-2: #b9b0a4</code> / <code>--text-3: #8c8378</code>）、放映机琥珀金强调色（<code>--accent: #f2a63b</code>）、衬线片名（<code>--serif: Noto Serif SC</code>）与等宽集数/时间码（<code>--mono: JetBrains Mono</code>）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>Moments（视觉高光）</b></p>
+      </td>
+      <td>
+        <p>① 首屏全宽影院舞台（无框融合进页面暖黑底色）；② 「接着看」直放横轨（琥珀金底边进度条 + 悬停高光播放钮）。其余片库区域保持克制统一的 <code>2:3</code> 竖海报网格节奏。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>Signature（标志细节）</b></p>
+      </td>
+      <td>
+        <p>琥珀金细进度轨 + 等宽时间码/集数印记，以及首页顶栏由透明叠压随滚动平滑过渡至暖黑磨砂的影院入场体验。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="R8mE_3L8">四、已定稿视觉方案与交互规格</h2>
+  <h3 id="-rIlZxk1">4.1 桌面首屏骨架：全宽影院舞台 + 下方「接着看」直放横轨</h3>
+  <p id="d5NGKoib"><ref artboard="home-page-redesign" to="j43rv63MlalGWKof5qlml" board="hero-a-appletv" /></p>
+  <ol id="qAz4YF6p">
+    <li><b>顶栏透明叠压与滚动渐入</b>：<code>App.vue</code> 向 <code>AppHeader</code> 传入 <code>:home-route=&quot;route.name === &apos;home&apos;&quot;</code>。桌面端首页初始位于页面顶部（<code>scrollY &lt;= 36</code>）时，<code>AppHeader</code> 采用 <code>position: fixed</code>（覆盖在全宽 Hero 顶部，顶部柔和暗角渐变托底、搜索框半透明毛玻璃、无底部硬分割线）；向下滚动超过 <code>36px</code> 后平滑过渡为常规暖黑磨砂吸顶栏（<code>rgb(12 11 10 / 0.88)</code> + <code>backdrop-filter: blur(16px)</code> + <code>--line-soft</code> 底边）。</li>
+    <li>
+      <b>全宽影院主视觉（Hero Stage）</b>：
+      <ul>
+        <li>突破 <code>.container</code> 居中限制，铺满视口宽度（桌面最小高度 <code>500px</code>，宽屏上限 <code>560px</code>），底部与左侧多层暗角渐变自然融入 <code>--bg (#0c0b0a)</code>，彻底消除圆角外框感。</li>
+        <li><b>有宽幅剧照（<code>backdrop != null</code>）</b>：全幅平铺清晰剧照（<code>object-fit: cover; object-position: center 25%</code>），左侧安全区展示内容。</li>
+        <li><b>无宽幅剧照（<code>backdrop == null</code>）</b>：禁止使用高模糊拉伸图冒充宽幅背景；改用克制的深暖暗纹底色（可取海报极低不透明度环境色光晕），在右侧安全区独立陈列清晰 <code>2:3</code> 竖海报（<code>200px</code> 宽、<code>12px</code> 圆角、细高光边与深阴影），左右双栏自然构图、绝不遮挡文字。</li>
+        <li><b>主视觉信息层级</b>：顶部状态胶囊（有新集用琥珀金实心 <code>追剧更新 · 新出 N 集</code>，未看完用半透明暗胶囊） → 衬线大标题（<code>clamp(32px, 3.6vw, 48px)</code>） → 元数据行（年份 · 地区 · 分类 · 可选 <code>★ 8.9</code> 琥珀金评分 · 完结/更新状态） → 可选两行剧情简介（<code>-webkit-line-clamp: 2</code>，无简介时不占空位） → 播放/追剧进度文本与 <code>4px</code> 琥珀金进度条 → 主按钮「<code>▶ 继续播放 / 看第 N 集</code>」（<code>44px</code> 胶囊琥珀金实心） + 次按钮「详情与选集」（<code>44px</code> 毛玻璃）。</li>
+        <li><b>右下角极简切换器</b>：当 <code>upNext.length &gt; 1</code> 时，在主视觉右下角展示毛玻璃胶囊切换器，列出前 <code>4</code> 部待看剧集（圆点 + 精简片名，超长截断至 <code>7em</code>），点击原地切换主视觉展示的剧集，不自动轮播。</li>
+      </ul>
+    </li>
+    <li>
+      <b>「接着看」直放横轨</b>：
+      <ul>
+        <li>紧贴 Hero 下方，居中于 <code>.container</code>，标题栏含 <code>接着看</code>、数量角标与右侧 <code>全部在追 →</code> 链接。</li>
+        <li>桌面端采用 <code>4</code> 列网格展示前 <code>4</code> 部；当 <code>upNext.length &gt; 4</code>（最多 <code>8</code> 部）时，标题栏右侧提供 <code>1 / 2</code> 页码与 <code>&lt;</code> <code>&gt;</code> 原地翻页按钮（平板 <code>761–1080px</code> 展示 <code>2</code> 列或横滑）。</li>
+        <li><b>清晰双态封面规则（清零糊图）</b>：卡片上半部分统一 <code>16:9</code> 比例——若该剧有 <code>backdrop</code>，铺满清晰宽幅剧照；若无 <code>backdrop</code>，自动切换为「左清晰 <code>2:3</code> 小竖海报 + 右暗色信息面（展示状态胶囊与当前集/时间码）」合成横卡，底部边缘通栏 <code>3px</code> 琥珀金进度条。</li>
+        <li><b>直达交互</b>：整张卡片主区域为 <code>&lt;RouterLink&gt;</code> 直达 <code>/play/:id?ep=...</code>（一步续播，右下角浮动播放圆钮在悬停时点亮琥珀金）；桌面与平板端底部信息栏右侧保留独立的 <code>28×28</code> 信息图标按钮，单独跳转 <code>/v/:id</code> 详情与选集页，避免事件冒泡冲突（移动端 <code>112px</code> 竖卡省略该按钮，见 4.3）。</li>
+      </ul>
+    </li>
+  </ol>
+  <h3 id="iiqUkwPz">4.2 片库发现流：「为你推荐」与分类影院横轨</h3>
+  <p id="4zDkpv6c"><ref artboard="home-page-redesign" to="j43rv63MlalGWKof5qlml" board="browse-a-rails" /></p>
+  <ol id="7LoSft8g">
+    <li><b>顶部快捷分类筛选胶囊条</b>：位于「接着看」下方、片库区域顶部，以紧凑单行胶囊条展示 <code>全部分类 +总今日更新数</code> 及各可见分类（如 <code>电视剧 +14</code>、<code>电影 +6</code>、<code>动漫 +9</code>、<code>综艺 +3</code>，<code>todayCount === 0</code> 时不显示数字），<b>不放右侧操作说明文字</b>保持干净利落。点击「全部分类」展开全部横轨；点击单个分类时，仅保留「为你推荐」（若存在）与该分类横轨，快速聚焦而无需离开首页。</li>
+    <li>
+      <b>「为你推荐」横轨（已按要求精简）</b>：
+      <ul>
+        <li>仅在 <code>picks.length &gt;= 4</code> 时展示（保持现有异步加载策略，不拖慢首屏）。</li>
+        <li><b>严格按最终要求删去描述与理由</b>：标题栏只保留 <code>&lt;h2&gt;为你推荐&lt;/h2&gt;</code>（以及超过 6 部时的翻页控件），<b>不显示</b>任何副标题描述文字；每张海报卡<b>不传</b> <code>:sub=&quot;p.reason&quot;</code>，统一由 <code>PosterCard</code> 展示干净的「片名 + 年份 · 地区」，与下方分类片库卡片保持完全一致的视觉秩序。</li>
+        <li>桌面端每页展示 <code>6</code> 部（单行满格），当推荐数大于 <code>6</code>（如 <code>12</code> 部）时，通过右侧 <code>1 / 2</code> 与 <code>&lt;</code> <code>&gt;</code> 按钮原地翻看下一批。</li>
+      </ul>
+    </li>
+    <li>
+      <b>各可见分类独立影院横轨</b>：
+      <ul>
+        <li>遍历 <code>data.latest</code> 中所有非空分类（已按用户 <code>hiddenCategories</code> 过滤），每个分类独立渲染一条横轨：<code>{分类名} · 最新</code> + <code>今日更新 N</code> 细胶囊（<code>todayCount &gt; 0</code> 时显示） + 右侧页码与 <code>&lt;</code> <code>&gt;</code> 翻页按钮（每页 6 部，共 12 部即 2 页） + <code>全部{分类名} →</code> 链接直达 <code>/browse/:slug</code>。</li>
+        <li>每张 <code>PosterCard</code> 保持清晰 <code>2:3</code> 竖海报；有评分（<code>video.rating &gt; 0</code>）时右上角展示 <code>9.4</code> 等宽琥珀金细角标；今日更新（<code>updatedAt &gt;= dayStart</code>）左上角展示「今日更新」角标；右下角展示集数/完结状态（如 <code>更新至36集</code> / <code>全12集</code>）。</li>
+        <li><b>平板断点适配（<code>761–1024px</code>）</b>：横轨自动切换为 <code>4</code> 列（12 部拆为 3 页），保证每行永远满格、无残缺尾卡。</li>
+      </ul>
+    </li>
+  </ol>
+  <h3 id="KQJzaVpp">4.3 移动端竖屏体验（<code>≤ 760px</code>）</h3>
+  <p id="uRJWBfe3"><ref artboard="home-page-redesign" to="j43rv63MlalGWKof5qlml" board="mob-a-cinema" /></p>
+  <ol id="8VRc8ptN">
+    <li><b>单行透明精简顶栏与我的菜单</b>：当路由为首页且视口 <code>≤ 760px</code> 时，隐藏旧版三排折行顶栏，改为叠压在主视觉顶部的 <code>48px</code> 单行透明顶栏：左侧 <code>VodHub</code> 标志，右侧三个 <code>36×36</code>（触控热区 <code>≥ 40×40</code>）磨砂圆钮——搜索按钮、通知铃铛（复用 <code>NotificationBell</code>）、我的菜单按钮。点击搜索圆钮在顶栏下方原地展开聚焦搜索框并自动 <code>focus</code>，提交后跳转 <code>/search?q=...</code>；点击我的菜单按钮拉起轻量暖黑弹出菜单（含 <code>我的追剧</code>、<code>观看记录</code>，管理员显示 <code>管理</code>，开启鉴权登录态显示 <code>账号</code> 与 <code>退出</code>，支持点击外部 / Esc / 路由切换关闭），保证首页移动端不丢失任何全站入口；向下滚动离开主视觉后顶栏转为暖黑磨砂吸顶。</li>
+    <li><b>全出血竖海报影院首屏</b>：手机端 Hero 高度约 <code>400px</code>，<b>优先使用清晰 <code>2:3</code> 竖海报</b>（无海报时回退 <code>backdrop</code>），天然契合竖屏画幅、零裁切；底部多层渐隐承托状态胶囊、衬线片名、单行元数据、<code>3px</code> 进度条、<code>44px</code> 满宽琥珀金主按钮「<code>▶ 继续播放</code>」及 <code>44px</code>「详情」按钮。</li>
+    <li><b>分类导航胶囊与直放横滑轨</b>：Hero 下方紧接单行可横滑分类胶囊条（<code>首页</code> 高亮 + 各可见分类 <code>电视剧</code> / <code>电影</code> / <code>动漫</code> / <code>综艺</code> 附带今日更新数），直接作为 <code>&lt;RouterLink to=&quot;/browse/:slug&quot;&gt;</code> 替代被收起的移动顶栏导航，并在 <code>≤ 760px</code> 隐藏桌面端「接着看」下方的原地筛选条以避免重复；紧接着「接着看」改用 <code>112px</code> 宽清晰 <code>2:3</code> 竖海报横滑直放轨（每张卡带底部 <code>3px</code> 进度条与新集角标，点击直接进播放页续播，省略卡片内信息图标以保持宽裕片名空间）；下方「为你推荐」与各分类最新以 <code>3</code> 列精致海报墙展示，零横向页面溢出。</li>
+  </ol>
+  <h2 id="R_XA26Ty">五、后端与共享类型微调（向后兼容）</h2>
+  <p id="DFGPuzrk">以下变更全部为纯增量可选字段，无需数据库迁移（字段已在 <code>videos</code> 表中存在）：</p>
+  <mermaid id="rknZI5XI">flowchart LR
+    DB[(videos 表&lt;br/&gt;rating / backdrop /&lt;br/&gt;tmdb_overview / description)] --&gt; SVC[CatalogService.home]
+    SVC --&gt;|cardColumns 新增 rating| CARD[VideoCard.rating]
+    SVC --&gt;|upNext 补充 overview| UPNEXT[UpNextItem.overview]
+    SVC --&gt;|空 upNext 时补充首图详情| FALLBACK[HomeData.featuredFallback]
+    CARD --&gt; WEB[HomeView / PosterCard]
+    UPNEXT --&gt; WEB
+    FALLBACK --&gt; WEB</mermaid>
+  <table id="HG7iaoDy">
+    <tr>
+      <th>
+        <p>文件</p>
+      </th>
+      <th>
+        <p>变更内容</p>
+      </th>
+      <th>
+        <p>兼容性说明</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><code>packages/shared/src/types.ts</code></p>
+      </td>
+      <td>
+        <p>
+        1. <code>VideoCard</code> 新增可选 <code>rating?: number | null</code>；<br />
+        2. <code>UpNextItem</code> 新增可选 <code>overview?: string | null</code>；<br />
+        3. <code>HomeData</code> 新增可选 <code>featuredFallback?: { video: VideoCard; backdrop: string | null; overview: string | null } | null</code>。
+      </p>
+      </td>
+      <td>
+        <p>全部为可选字段，现有消费者与测试零破坏。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/api/src/services/catalog.ts</code></p>
+      </td>
+      <td>
+        <p>
+        1. <code>cardColumns</code> 增加 <code>rating: videos.rating</code>；<br />
+        2. <code>upNext()</code> 批量查 <code>backdrop</code> 时顺带查 <code>overview</code>（<code>coalesce(nullif(trim(tmdb_overview), &apos;&apos;), nullif(trim(description), &apos;&apos;))</code>，并在服务端剥离 CMS 简介可能夹带的 HTML 标签与多余空白）；<br />
+        3. 当 <code>upNext.length === 0</code> 且 <code>latest</code> 非空时，查取第一部最新影片的 <code>backdrop</code> 与 <code>overview</code> 填充 <code>featuredFallback</code>。
+      </p>
+      </td>
+      <td>
+        <p>仅复用已有批量查询，无额外 N+1 SQL 开销。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="Ox5oUYQf">六、关键边界态与空状态规格</h2>
+  <table id="X3iayrLX">
+    <tr>
+      <th>
+        <p>状态</p>
+      </th>
+      <th>
+        <p>展示行为</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>新用户 / <code>upNext</code> 为空</b></p>
+      </td>
+      <td>
+        <p>Hero 自动展示 <code>featuredFallback</code>（或前端降级取 <code>latest[0].items[0]</code>），主按钮为「开始看」，右下角隐藏切换器；原「接着看」区域收束为一条单行紧凑引导条（说明「看到一半或追剧更新会排在这里」+「按分类找剧」「搜索片名」两个轻量按钮），不再出现占半屏的虚线空盒子。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b><code>upNext</code> 仅有 1–3 部</b></p>
+      </td>
+      <td>
+        <p>Hero 仅在 <code>&gt; 1</code> 部时显示右下角切换器；「接着看」仍按 4 列固定网格尺寸左对齐渲染，不拉伸单张卡片变形。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>无剧照（<code>backdrop === null</code>）</b></p>
+      </td>
+      <td>
+        <p>桌面 Hero 切换至「深暖底色 + 右侧清晰 <code>2:3</code> 竖海报舞台」；「接着看」卡片自动切为「左 <code>2:3</code> 小竖海报 + 右暗色信息面」合成横卡；手机 Hero 本身优先用 <code>2:3</code> 竖海报，不受影响。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b><code>picks.length &lt; 4</code></b></p>
+      </td>
+      <td>
+        <p>隐藏「为你推荐」整块，维持现有逻辑；异步加载失败时静默忽略。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>片库完全为空（<code>!blocks.length</code>）</b></p>
+      </td>
+      <td>
+        <p>不渲染空 Hero 与空分类条，居中展示空片库引导与「去添加采集源」主按钮（非管理员则隐藏管理按钮）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>加载中（Skeleton）</b></p>
+      </td>
+      <td>
+        <p>全宽 <code>500px</code> 暖黑 Hero 骨架 + 居中 4 列「接着看」横卡骨架 + 6 列海报骨架，避免加载完成后的剧烈布局抖动（CLS）。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="XCrepm1c">七、实现拆分与默认技术裁定</h2>
+  <h3 id="FmqOlKVm">涉及文件清单</h3>
+  <ul id="noSlVDDc">
+    <li><code>packages/shared/src/types.ts</code> — 增补可选类型字段（<code>VideoCard.rating</code>、<code>UpNextItem.overview</code>、<code>HomeData.featuredFallback</code>）。</li>
+    <li><code>apps/api/src/services/catalog.ts</code> — 扩展 <code>cardColumns</code>、<code>upNext()</code> 与 <code>home()</code> 的 <code>featuredFallback</code> 及简介纯文本清洗工具函数。</li>
+    <li><code>apps/web/src/App.vue</code> &amp; <code>apps/web/src/components/AppHeader.vue</code> — 新增 <code>homeRoute</code> prop，实现首页桌面端透明叠压→滚动磨砂渐入，以及移动端单行透明精简顶栏与展开搜索条。</li>
+    <li><code>apps/web/src/components/PosterCard.vue</code> — 展示可选 <code>video.rating</code> 琥珀金角标（<code>rating &gt; 0</code> 时显示 <code>toFixed(1)</code>），与全站海报卡片保持视觉统一。</li>
+    <li>
+      <code>apps/web/src/components/home/</code>（新建模块拆分，避免单文件臃肿）：
+      <ul>
+        <li><code>HomeHero.vue</code> — 全宽桌面影院舞台（含双态有/无剧照渲染、右下角手动切换器）与手机全出血 <code>3:4</code> 竖海报首屏。</li>
+        <li><code>UpNextRail.vue</code> — 「接着看」4 列直放横轨（含 16:9 剧照卡 / 竖海报合成横卡自动适配、翻页与空状态紧凑引导条）及手机 <code>2:3</code> 横滑直放轨。</li>
+        <li><code>CategoryRail.vue</code> — 通用 6 列（平板 4 列、手机 3 列）影院海报横轨组件（支持原地翻页与「全部 →」跳转），复用于「为你推荐」与各分类最新。</li>
+      </ul>
+    </li>
+    <li><code>apps/web/src/views/HomeView.vue</code> — 组合 <code>HomeHero</code>、<code>UpNextRail</code>、分类胶囊筛选条与 <code>CategoryRail</code>，移除旧版「为你推荐」副标题与卡片 <code>:sub=&quot;p.reason&quot;</code>。</li>
+    <li>单元测试：<code>apps/api/test/</code> 覆盖 <code>home()</code> 新增字段与 HTML 简介清洗；<code>apps/web/src/lib/</code> 抽取纯函数（如横轨分页切片、简介清洗/进度格式化）并补全 Vitest 测试。</li>
+  </ul>
+  <h3 id="ogJzuII6">默认裁定（我的决定，可供复核）</h3>
+  <ul id="_MtUi9Zt">
+    <li><b>简介 HTML 清洗</b>：资源站 <code>description</code> 字段偶有 <code>&lt;p&gt;</code>、<code>&lt;br&gt;</code> 或 HTML 实体，后端统一剥离标签并折叠空白，前端再用 <code>-webkit-line-clamp: 2</code> 截断，确保纯文本干净可读。</li>
+    <li><b>主视觉不自动轮播</b>：避免阅读简介或准备点击续播时画面突然跳走；右下角切换器最多展示前 4 部 <code>upNext</code>，并支持键盘方向键切换。</li>
+    <li><b>分类筛选条行为</b>：桌面与平板端点击单个分类胶囊（如「电视剧」）在原地过滤下方片库横轨（同时保留「为你推荐」），不跳转离开首页；移动端（<code>≤ 760px</code>）隐藏桌面原地筛选条，改由 Hero 下方的分类横滑胶囊直达 <code>/browse/:slug</code>，兼顾替代顶栏导航与避免重复胶囊条。</li>
+    <li><b>移动端顶栏「我的」菜单与「接着看」竖卡</b>：移动端顶栏右侧「我的」按钮采用轻量弹出菜单（收敛我的追剧、观看记录、管理、账号与退出），不丢失管理员/退出入口；移动端 <code>112px</code>「接着看」竖卡保持纯点击直放，省略卡片内信息图标按钮（对齐 <code>mob-a-cinema</code> 原型，避免挤压片名）。</li>
+    <li><b>移动端「为你推荐」与分类横轨</b>：移动端「为你推荐」采用 3 列网格（展示前 6 部，两行满格），各分类最新采用 3 列网格（默认展示 6 部 + 右上「全部 →」），兼顾手机纵滑手感与零残缺尾卡。</li>
+  </ul>
+  <h3 id="hrskRmMh">留给实现者自行把握的细节</h3>
+  <ul id="EARmQdDN">
+    <li>桌面端透明顶栏切换滚动阈值（建议 <code>36px</code>）、<code>IntersectionObserver</code> 或被动 <code>scroll</code> 监听的具体实现方式。</li>
+    <li><code>PosterCard</code> 评分角标与「今日更新」角标在极窄屏幕（<code>&lt;= 360px</code>）下的字号微调，确保不重叠。</li>
+    <li><code>CategoryRail</code> 翻页时的轻量淡入过渡效果（遵守 <code>prefers-reduced-motion</code>）。</li>
+  </ul>
+  <h2 id="F11-xIJr">八、关联制品与验收计划</h2>
+  <ul id="Tii8I4DI">
+    <li><b>视觉方案画板</b>：<ref artboard="home-page-redesign" to="j43rv63MlalGWKof5qlml" />（本地路径 <code>.artideck/artifacts/artboard/home-page-redesign/canvas.json</code>）——已定稿 <code>hero-a-appletv</code>（全宽影院舞台 + 下方直放横轨）、<code>browse-a-rails</code>（分类影院横轨流，已删推荐描述与理由）、<code>mob-a-cinema</code>（移动端全出血竖海报首屏 + 透明精简顶栏）。</li>
+    <li>
+      <b>实现后验收标准</b>：
+      <ol>
+        <li><code>pnpm typecheck</code>、<code>pnpm test</code>、<code>pnpm build</code> 全部通过；</li>
+        <li>本地启动服务并用真机视口截图核验桌面端（<code>1440×900</code>）与移动端（<code>390×844</code>）实测效果，覆盖「有剧照 + 无剧照」双态、顶栏滚动渐入、手机搜索展开、「为你推荐」零描述零理由以及分类横轨翻页；</li>
+        <li>确认无横向溢出、无文字截断/遮挡、无控制台报错。</li>
+      </ol>
+    </li>
+  </ul>
+</doc>
+
