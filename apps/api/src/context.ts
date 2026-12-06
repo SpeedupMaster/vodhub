@@ -190,7 +190,7 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
     collectIntervalMin: deps.collectIntervalMin ?? 20,
     afterCollect: async () => {
       await follow.check();
-      await merges.scan();
+      await merges.scan({ autoMerge: true });
     },
     async extraCleanup() {
       const fp = await fingerprints.cleanup();

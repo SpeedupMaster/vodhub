@@ -1032,4 +1032,97 @@ describe('Refined merge scoring, safety classification & stale pruning', () => {
     await app.close();
     await handle.close();
   });
+
+  it('auto-merges safe candidates when autoMergeSafe is enabled while keeping manual-review homonyms untouched', async () => {
+    const handle = await openDb('memory:');
+    await handle.migrate();
+    await seed(handle.db);
+    const collector = new Collector(handle.db, quiet);
+    const app = await buildApp({
+      db: handle.db,
+      collector,
+      sitePassword: '',
+      cookieSecret: 'x'.repeat(32),
+      cookieSecure: false,
+    });
+    await app.ready();
+
+    const cats = await handle.db.select().from(categories);
+    const tvCat = cats.find((c) => c.slug === 'tv')!.id;
+    const movieCat = cats.find((c) => c.slug === 'movie')!.id;
+    const animeCat = cats.find((c) => c.slug === 'anime')!.id;
+    const [src1, src2] = await handle.db
+      .insert(sources)
+      .values([
+        { name: '源一', apiUrl: 'http://a1.test/api', format: 'json', enabled: true, weight: 50 },
+        { name: '源二', apiUrl: 'http://a2.test/api', format: 'json', enabled: true, weight: 50 },
+      ])
+      .returning();
+
+    const [en1, en2, kt1, kt2, jq1, jq2] = await handle.db
+      .insert(videos)
+      .values([
+        { title: '恶念2026', titleNorm: normalizeTitle('恶念2026'), year: 2026, categoryId: tvCat, director: '范江流', actors: '林思意 李宜娟', remarks: '正片', latestEp: 1 },
+        { title: '恶念', titleNorm: normalizeTitle('恶念'), year: 2026, categoryId: movieCat, director: '范江流', actors: '林思意,李宜娟', remarks: '正片', latestEp: 1 },
+        { title: '鲲吞天下', titleNorm: normalizeTitle('鲲吞天下'), year: 2024, categoryId: animeCat, latestEp: 170 },
+        { title: '鲲吞天下动态漫', titleNorm: normalizeTitle('鲲吞天下动态漫'), year: 2024, categoryId: animeCat, director: '十只羊', latestEp: 170 },
+        { title: '机器女友', titleNorm: normalizeTitle('机器女友'), year: 2025, categoryId: tvCat, latestEp: 1 },
+        { title: '机器女友', titleNorm: normalizeTitle('机器女友'), year: 2015, categoryId: movieCat, latestEp: 1 },
+      ])
+      .returning();
+
+    await handle.db.insert(videoSources).values([
+      { videoId: en1!.id, sourceId: src1!.id, remoteVodId: 'e1', remoteTitle: '恶念2026' },
+      { videoId: en2!.id, sourceId: src2!.id, remoteVodId: 'e2', remoteTitle: '恶念' },
+      { videoId: kt1!.id, sourceId: src1!.id, remoteVodId: 'k1', remoteTitle: '鲲吞天下' },
+      { videoId: kt2!.id, sourceId: src2!.id, remoteVodId: 'k2', remoteTitle: '鲲吞天下动态漫' },
+      { videoId: jq1!.id, sourceId: src1!.id, remoteVodId: 'j1', remoteTitle: '机器女友' },
+      { videoId: jq2!.id, sourceId: src2!.id, remoteVodId: 'j2', remoteTitle: '机器女友' },
+    ]);
+
+    await handle.db.insert(mergeCandidates).values([
+      { videoId: en2!.id, targetId: en1!.id, score: 0.88, reasons: ['片名去末尾年份后一致'] },
+      { videoId: kt2!.id, targetId: kt1!.id, score: 0.85, reasons: ['片名去形态后缀后一致'] },
+      { videoId: jq2!.id, targetId: jq1!.id, score: 0.63, reasons: ['片名去后缀后一致'] },
+    ]);
+
+    // Default setting should be enabled (true)
+    const initial = (await app.inject({ method: 'GET', url: '/api/admin/merges?limit=200' })).json<MergeCandidateList>();
+    expect(initial.autoMergeSafe).toBe(true);
+    expect(initial.items).toHaveLength(3);
+
+    // Disable autoMergeSafe -> scan({ autoMerge: true }) must NOT auto-merge
+    const offRes = await app.inject({ method: 'PUT', url: '/api/admin/merges/settings', payload: { autoMergeSafe: false } });
+    expect(offRes.statusCode).toBe(200);
+    expect(offRes.json<{ autoMergeSafe: boolean }>().autoMergeSafe).toBe(false);
+
+    const scanOff = (
+      await app.inject({ method: 'POST', url: '/api/admin/merges/scan', payload: { autoMerge: true } })
+    ).json<MergeScanResult>();
+    expect(scanOff.autoMerged).toBe(0);
+
+    // Re-enable autoMergeSafe -> scan({ autoMerge: true }) auto-merges the 2 safe items and leaves 机器女友 pending
+    const onRes = await app.inject({ method: 'PUT', url: '/api/admin/merges/settings', payload: { autoMergeSafe: true } });
+    expect(onRes.statusCode).toBe(200);
+    expect(onRes.json<{ autoMergeSafe: boolean }>().autoMergeSafe).toBe(true);
+
+    const scanOn = (
+      await app.inject({ method: 'POST', url: '/api/admin/merges/scan', payload: { autoMerge: true } })
+    ).json<MergeScanResult>();
+    expect(scanOn.autoMerged).toBe(2);
+
+    const after = (await app.inject({ method: 'GET', url: '/api/admin/merges?limit=200' })).json<MergeCandidateList>();
+    expect(after.items).toHaveLength(1);
+    expect(after.items[0]!.target.title).toBe('机器女友');
+
+    // Verify smart fusion applied to 恶念2026 + 恶念 -> 恶念 (电影) and 鲲吞天下 got director 十只羊
+    const [fusedEn] = await handle.db.select().from(videos).where(eq(videos.id, en1!.id));
+    expect(fusedEn?.title).toBe('恶念');
+    expect(fusedEn?.categoryId).toBe(movieCat);
+    const [fusedKt] = await handle.db.select().from(videos).where(eq(videos.id, kt1!.id));
+    expect(fusedKt?.director).toBe('十只羊');
+
+    await app.close();
+    await handle.close();
+  });
 });

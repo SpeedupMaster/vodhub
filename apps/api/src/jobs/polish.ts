@@ -33,8 +33,12 @@ export function registerPolishTasks(runner: TaskRunner, d: PolishTaskDeps) {
     intervalMin: 60,
     firstDelayMs: 4 * 60_000,
     async run() {
-      const r = await d.merges.scan();
-      return r.scanned ? `检查 ${r.scanned} 部新影片，新增 ${r.found} 条待确认合并` : '没有新影片';
+      const r = await d.merges.scan({ autoMerge: true });
+      const parts: string[] = [];
+      if (r.cleaned) parts.push(`清理失效 ${r.cleaned} 条`);
+      if (r.scanned) parts.push(`检查 ${r.scanned} 部新影片，新增 ${r.found} 条`);
+      if (r.autoMerged) parts.push(`自动合并 ${r.autoMerged} 条安全项`);
+      return parts.length ? parts.join('，') : '没有新影片或可自动合并项';
     },
   });
 

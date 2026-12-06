@@ -83,7 +83,14 @@ export function registerAdminContentRoutes(app: FastifyInstance, ctx: AppContext
     const q = z.object({ limit: z.coerce.number().int().min(1).max(300).default(200) }).parse(req.query);
     return merges.list(q.limit);
   });
-  app.post('/api/admin/merges/scan', () => merges.scan());
+  app.put('/api/admin/merges/settings', (req) => {
+    const body = z.object({ autoMergeSafe: z.boolean() }).parse(req.body);
+    return merges.updateSettings(body);
+  });
+  app.post('/api/admin/merges/scan', (req) => {
+    const body = z.object({ autoMerge: z.boolean().optional() }).optional().parse(req.body);
+    return merges.scan({ autoMerge: body?.autoMerge ?? false });
+  });
   app.post('/api/admin/merges/batch', (req) => {
     const body = z
       .object({

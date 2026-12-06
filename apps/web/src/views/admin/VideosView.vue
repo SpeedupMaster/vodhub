@@ -84,6 +84,8 @@ const setTab = (t: 'all' | 'merge') => router.replace({ query: t === 'merge' ? {
 const merges = ref<MergeCandidateList | null>(null);
 const skipped = ref(new Set<number>());
 const scanning = ref(false);
+const savingMergeOpt = ref(false);
+const autoMergeSafe = computed(() => merges.value?.autoMergeSafe ?? true);
 
 const mergeFilter = ref<'all' | 'safe' | 'review'>('all');
 const mergeSearch = ref('');
@@ -277,15 +279,31 @@ async function loadMerges() {
   }
 }
 
+async function toggleAutoMergeSafe() {
+  if (savingMergeOpt.value) return;
+  const next = !autoMergeSafe.value;
+  savingMergeOpt.value = true;
+  try {
+    const res = await api.admin.setMergeSettings({ autoMergeSafe: next });
+    if (merges.value) merges.value = { ...merges.value, autoMergeSafe: res.autoMergeSafe };
+    flash(res.autoMergeSafe ? '已开启：定时扫描与采集后将自动合并安全项' : '已关闭：安全项将留在队列中等待人工确认');
+  } catch (e) {
+    flash((e as Error).message);
+  } finally {
+    savingMergeOpt.value = false;
+  }
+}
+
 async function scan() {
   scanning.value = true;
   try {
-    const r = await api.admin.scanMerges();
+    const r = await api.admin.scanMerges(autoMergeSafe.value);
     const parts: string[] = [];
     if (r.cleaned > 0) parts.push(`已清理 ${r.cleaned} 条失效/误报项`);
+    if (r.autoMerged > 0) parts.push(`已自动合并 ${r.autoMerged} 条安全项`);
     if (r.scanned > 0) parts.push(`检查了 ${r.scanned} 部新影片，新增 ${r.found} 条待确认`);
-    flash(parts.length ? parts.join('，') : '队列已是最新，没有需要清理或新增的条目');
-    await Promise.all([loadMerges(), refreshAdminStatus()]);
+    flash(parts.length ? parts.join('，') : '队列已是最新，没有需要清理或合并的条目');
+    await Promise.all([loadMerges(), r.autoMerged > 0 ? loadList() : Promise.resolve(), refreshAdminStatus()]);
   } catch (e) {
     flash((e as Error).message);
   } finally {
@@ -481,11 +499,24 @@ const hasLongDesc = computed(() => {
         <button type="submit" class="btn small">搜索</button>
       </form>
       <div v-else class="merge-top-acts">
+        <button
+          type="button"
+          role="switch"
+          class="btn small ghost auto-toggle"
+          :class="{ on: autoMergeSafe }"
+          :aria-checked="autoMergeSafe"
+          :disabled="savingMergeOpt"
+          title="定时扫描与增量采集后自动智能合并所有安全项（可批量项），仅保留需人工核对条目"
+          @click="toggleAutoMergeSafe"
+        >
+          <span class="dot" :class="autoMergeSafe ? 'ok' : 'off'" aria-hidden="true"></span>
+          <span>后台自动合并安全项</span>
+        </button>
         <button v-if="skipped.size" type="button" class="btn small ghost" @click="restoreSkipped">
           恢复已跳过 ({{ skipped.size }})
         </button>
         <button type="button" class="btn small" :disabled="scanning" @click="scan">
-          {{ scanning ? '扫描与清理中…' : '立即扫描' }}
+          {{ scanning ? '扫描与合并中…' : autoMergeSafe ? '立即扫描并自动合并' : '立即扫描' }}
         </button>
       </div>
     </div>
@@ -850,7 +881,15 @@ const hasLongDesc = computed(() => {
 <style scoped>
 .search-form { display: flex; gap: 8px; flex: 0 1 320px; }
 .search-form .input { flex: 1; min-width: 180px; }
-.merge-top-acts { display: flex; align-items: center; gap: 8px; }
+.merge-top-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn.auto-toggle {
+  gap: 6px;
+  color: var(--text-2);
+}
+.btn.auto-toggle.on {
+  color: var(--text);
+  border-color: var(--line);
+}
 .hot-cnt { color: var(--accent-text); opacity: 1; font-weight: 700; }
 .nowrap { white-space: nowrap; }
 

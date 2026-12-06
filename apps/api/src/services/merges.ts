@@ -8,6 +8,7 @@ import {
   type MergeCandidateList,
   type MergeMode,
   type MergeScanResult,
+  type MergeSettings,
   type MergeSide,
 } from '@vodhub/shared';
 import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
@@ -253,8 +254,30 @@ export class MergeService {
     return toDelete.length;
   }
 
-  /** 先清理失效待确认项，再扫描上次之后新增的影片和更早影片比对 */
-  async scan(): Promise<MergeScanResult> {
+  getSettings(): Promise<MergeSettings> {
+    return this.settings.mergeSettings();
+  }
+
+  updateSettings(patch: Partial<MergeSettings>): Promise<MergeSettings> {
+    return this.settings.setMergeSettings(patch);
+  }
+
+  /** 将当前待确认队列中所有高置信安全项（safe && !stale）按智能互补规则自动合并 */
+  async autoMergeSafeCandidates(maxRounds = 5): Promise<number> {
+    let totalMerged = 0;
+    for (let round = 0; round < maxRounds; round++) {
+      const { items } = await this.list(200);
+      const safeIds = items.filter((i) => i.safe && !i.stale).map((i) => i.id);
+      if (safeIds.length === 0) break;
+      const res = await this.resolveBatch(safeIds, 'merge', 'smart');
+      totalMerged += res.merged;
+      if (res.merged === 0) break;
+    }
+    return totalMerged;
+  }
+
+  /** 先清理失效待确认项，再扫描上次之后新增的影片；autoMerge 且开关开启时自动智能合并全部安全项 */
+  async scan(opts: { autoMerge?: boolean } = {}): Promise<MergeScanResult> {
     const cleaned = await this.pruneStalePending();
     let cursor = await this.settings.mergeScanCursor();
     let scanned = 0;
@@ -267,7 +290,11 @@ export class MergeService {
       cursor = batch.at(-1)!.id;
       await this.settings.setMergeScanCursor(cursor);
     }
-    return { scanned, found, cleaned };
+    let autoMerged = 0;
+    if (opts.autoMerge && (await this.settings.mergeSettings()).autoMergeSafe) {
+      autoMerged = await this.autoMergeSafeCandidates();
+    }
+    return { scanned, found, cleaned, autoMerged };
   }
 
   /** 为一部影片找疑似重复的更早影片 */
@@ -459,7 +486,8 @@ export class MergeService {
         if (b.score !== a.score) return b.score - a.score;
         return b.id - a.id;
       });
-    return { items, pending: await this.pendingCount() };
+    const [pending, ms] = await Promise.all([this.pendingCount(), this.settings.mergeSettings()]);
+    return { items, pending, autoMergeSafe: ms.autoMergeSafe };
   }
 
   /**

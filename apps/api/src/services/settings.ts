@@ -1,4 +1,4 @@
-import type { AdFilterSettings, OffsiteKind, SmtpSecurity } from '@vodhub/shared';
+import type { AdFilterSettings, MergeSettings, OffsiteKind, SmtpSecurity } from '@vodhub/shared';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { settings } from '../db/schema.ts';
@@ -95,6 +95,17 @@ export class SettingsService {
 
   async setMergeScanCursor(lastId: number) {
     await this.set('mergeScan', { lastId });
+  }
+
+  /** 影片自动合并策略（默认开启安全项后台自动合并） */
+  mergeSettings() {
+    return this.get<MergeSettings>('mergeSettings', { autoMergeSafe: true });
+  }
+
+  async setMergeSettings(patch: Partial<MergeSettings>) {
+    const next = { ...(await this.mergeSettings()), ...patch };
+    await this.set('mergeSettings', next);
+    return next;
   }
 
   /** 站点开放注册开关（默认关闭） */

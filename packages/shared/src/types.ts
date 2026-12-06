@@ -387,6 +387,12 @@ export interface MergeScanResult {
   scanned: number;
   found: number;
   cleaned: number;
+  autoMerged: number;
+}
+
+export interface MergeSettings {
+  /** 后台定时扫描及采集后是否自动智能合并所有安全项（可批量项） */
+  autoMergeSafe: boolean;
 }
 
 export interface MergeBatchResult {
@@ -421,6 +427,7 @@ export interface MergeSide {
 export interface MergeCandidateList {
   items: MergeCandidateItem[];
   pending: number;
+  autoMergeSafe: boolean;
 }
 
 // ---------------------------------------------------------------- 更新日历
