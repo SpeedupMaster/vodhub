@@ -2,6 +2,7 @@
 import type { SourceSummary } from '@vodhub/shared';
 import { reactive, ref, watch } from 'vue';
 import { api, type SourceInput } from '../../api.ts';
+import AdminSheet from './AdminSheet.vue';
 
 const props = defineProps<{
   open: boolean;
@@ -82,7 +83,7 @@ async function submitForm() {
   try {
     if (form.id) {
       await api.admin.updateSource(form.id, body);
-      emit('flash', '已保存');
+      emit('flash', '采集源已保存');
       emit('saved', null);
     } else {
       const { id } = await api.admin.createSource(body);
@@ -99,16 +100,21 @@ async function submitForm() {
 </script>
 
 <template>
-  <div v-if="open" class="modal" @click.self="emit('close')">
-    <form class="dialog card" aria-labelledby="form-title" @submit.prevent="submitForm">
-      <h2 id="form-title" class="title-serif">{{ form.id ? '编辑采集源' : '添加采集源' }}</h2>
+  <AdminSheet
+    :open="open"
+    :title="form.id ? '编辑采集源' : '添加采集源'"
+    subtitle="兼容苹果 CMS v10 接口，仅采集 m3u8 线路"
+    :width="540"
+    @close="emit('close')"
+  >
+    <form id="source-form" class="form" @submit.prevent="submitForm">
       <label class="field">名称<input v-model="form.name" class="input" required maxlength="40" /></label>
       <label class="field">
         接口地址
         <input v-model="form.apiUrl" class="input mono" required type="url" placeholder="https://example.com/api.php/provide/vod" />
       </label>
       <label class="field">
-        备用接口地址（可选，每行一个，最多 5 个；主地址失败时依次尝试）
+        备用接口地址（可选，每行一个，最多 5 个）
         <textarea v-model="form.backupText" class="input mono" rows="2" placeholder="https://backup.example.com/api.php/provide/vod" />
       </label>
       <div class="two">
@@ -126,24 +132,27 @@ async function submitForm() {
         额外请求头（可选，每行一个，如 User-Agent: xxx）
         <textarea v-model="form.headersText" class="input mono" rows="2" />
       </label>
-      <label class="check"><input v-model="form.enabled" type="checkbox" /> 启用</label>
-      <label class="check"><input v-model="form.adFilter" type="checkbox" /> 去广告（播放时经服务端代理过滤 m3u8 插播广告）</label>
+      <label class="check"><input v-model="form.enabled" type="checkbox" /> 启用此采集源</label>
+      <label class="check"><input v-model="form.adFilter" type="checkbox" /> 去广告（播放时经服务端代理过滤插播广告）</label>
       <p v-if="formError" class="error-box" role="alert">{{ formError }}</p>
-      <div class="row end">
-        <button type="button" class="btn ghost" @click="emit('close')">取消</button>
-        <button type="submit" class="btn primary" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
-      </div>
     </form>
-  </div>
+
+    <template #footer>
+      <span></span>
+      <div class="row">
+        <button type="button" class="btn small ghost" @click="emit('close')">取消</button>
+        <button type="submit" form="source-form" class="btn small primary" :disabled="saving">
+          {{ saving ? '保存中…' : '保存' }}
+        </button>
+      </div>
+    </template>
+  </AdminSheet>
 </template>
 
 <style scoped>
-.modal { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.65); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 20px; }
-.dialog { width: min(520px, 100%); max-height: calc(100vh - 40px); overflow: auto; padding: 24px; display: grid; gap: 14px; border-radius: var(--r-lg); box-shadow: var(--shadow-lg), var(--rim); }
-.dialog h2 { margin: 0; font-size: 20px; }
-.dialog p { margin: 0; font-size: 13px; }
+.form { display: grid; gap: 14px; }
+.form p { margin: 0; font-size: 13px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.end { justify-content: flex-end; }
 @media (max-width: 640px) {
   .two { grid-template-columns: 1fr; }
 }
