@@ -1,25 +1,40 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
 import { stopWatchUnread, watchUnread } from '../lib/inbox.ts';
 import { isAdmin, me, user } from '../lib/session.ts';
 import NotificationBell from './NotificationBell.vue';
 
-defineProps<{
+const props = defineProps<{
   /** 播放页：平板取消吸顶，手机竖屏隐藏全局顶栏，改由播放器内返回键导航 */
   playRoute?: boolean;
+  /** 首页：桌面端顶栏透明叠压在全宽主视觉上方（滚动渐入磨砂），移动端采用单行透明精简顶栏 */
+  homeRoute?: boolean;
 }>();
 
 const route = useRoute();
 const router = useRouter();
 const q = ref('');
 const searchInput = ref<HTMLInputElement | null>(null);
+const mobileSearchInput = ref<HTMLInputElement | null>(null);
+const scrolled = ref(false);
+const mobileSearchOpen = ref(false);
+const mobileMenuOpen = ref(false);
+const mobileMenuWrap = ref<HTMLElement | null>(null);
 
 watch(
   () => route.query.q,
   (v) => (q.value = typeof v === 'string' ? v : ''),
   { immediate: true },
+);
+
+watch(
+  () => route.fullPath,
+  () => {
+    mobileSearchOpen.value = false;
+    mobileMenuOpen.value = false;
+  },
 );
 
 const nav = [
@@ -41,15 +56,50 @@ const isMyRoute = computed(() =>
 
 function submit() {
   const v = q.value.trim();
-  if (v) void router.push({ name: 'search', query: { q: v } });
+  if (v) {
+    mobileSearchOpen.value = false;
+    void router.push({ name: 'search', query: { q: v } });
+  }
 }
 
 function clearSearch() {
   q.value = '';
-  searchInput.value?.focus();
+  if (mobileSearchOpen.value) mobileSearchInput.value?.focus();
+  else searchInput.value?.focus();
+}
+
+async function toggleMobileSearch() {
+  mobileMenuOpen.value = false;
+  mobileSearchOpen.value = !mobileSearchOpen.value;
+  if (mobileSearchOpen.value) {
+    await nextTick();
+    mobileSearchInput.value?.focus();
+  }
+}
+
+function toggleMobileMenu() {
+  mobileSearchOpen.value = false;
+  mobileMenuOpen.value = !mobileMenuOpen.value;
+}
+
+function onScroll() {
+  scrolled.value = window.scrollY > 36;
+}
+
+function onDocClick(e: MouseEvent) {
+  if (!mobileMenuOpen.value) return;
+  const target = e.target as Node | null;
+  if (mobileMenuWrap.value && target && !mobileMenuWrap.value.contains(target)) {
+    mobileMenuOpen.value = false;
+  }
 }
 
 function onGlobalKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    if (mobileMenuOpen.value) mobileMenuOpen.value = false;
+    if (mobileSearchOpen.value) mobileSearchOpen.value = false;
+    return;
+  }
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target as HTMLElement | null;
   if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
@@ -69,22 +119,50 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => props.homeRoute,
+  (isHome) => {
+    if (isHome) {
+      onScroll();
+    } else {
+      scrolled.value = false;
+      mobileSearchOpen.value = false;
+      mobileMenuOpen.value = false;
+    }
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKey);
+  window.addEventListener('scroll', onScroll, { passive: true });
+  document.addEventListener('click', onDocClick);
+  if (props.homeRoute) onScroll();
 });
+
 onBeforeUnmount(() => {
   stopWatchUnread();
   window.removeEventListener('keydown', onGlobalKey);
+  window.removeEventListener('scroll', onScroll);
+  document.removeEventListener('click', onDocClick);
 });
 
 async function logout() {
+  mobileMenuOpen.value = false;
   await api.logout().catch(() => {});
   location.assign('/login');
 }
 </script>
 
 <template>
-  <header class="header" :class="{ 'play-route': playRoute }">
+  <header
+    class="header"
+    :class="{
+      'play-route': playRoute,
+      'home-route': homeRoute,
+      'home-overlay': homeRoute && !scrolled && !mobileSearchOpen && !mobileMenuOpen,
+    }"
+  >
     <div class="container bar">
       <RouterLink to="/" class="logo" aria-label="VodHub 首页">
         <span class="logo-mark" aria-hidden="true">
@@ -139,6 +217,97 @@ async function logout() {
         </template>
       </div>
     </div>
+
+    <!-- 首页移动端（≤ 760px）单行透明精简顶栏 + 原地展开搜索条 + 我的弹出菜单 -->
+    <div v-if="homeRoute" class="mobile-home-shell">
+      <div class="mobile-home-bar">
+        <RouterLink to="/" class="logo" aria-label="VodHub 首页">
+          <span class="logo-mark sm" aria-hidden="true">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z" /></svg>
+          </span>
+          <span class="logo-text sm title-serif">VodHub</span>
+        </RouterLink>
+
+        <div class="mobile-home-actions">
+          <button
+            type="button"
+            class="mob-circle-btn"
+            :class="{ on: mobileSearchOpen }"
+            aria-label="搜索影片"
+            :aria-expanded="mobileSearchOpen"
+            @click="toggleMobileSearch"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+          </button>
+
+          <NotificationBell v-if="canNotify" />
+
+          <div ref="mobileMenuWrap" class="mob-menu-wrap">
+            <button
+              type="button"
+              class="mob-circle-btn"
+              :class="{ on: mobileMenuOpen }"
+              aria-label="我的菜单"
+              aria-haspopup="menu"
+              :aria-expanded="mobileMenuOpen"
+              @click.stop="toggleMobileMenu"
+            >
+              <span v-if="me?.authRequired && user" class="mob-avatar">{{ user.displayName.slice(0, 1).toUpperCase() }}</span>
+              <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="8" r="4" />
+                <path d="M4 20c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5" />
+              </svg>
+            </button>
+
+            <Transition name="mob-pop">
+              <nav v-if="mobileMenuOpen" class="mob-menu" role="menu" aria-label="快捷入口">
+                <div v-if="me?.authRequired && user" class="mob-menu-user">
+                  <span class="avatar" aria-hidden="true">{{ user.displayName.slice(0, 1).toUpperCase() }}</span>
+                  <div class="mob-user-meta">
+                    <span class="mob-user-name">{{ user.displayName }}</span>
+                    <span class="mob-user-sub mono">{{ user.username }}</span>
+                  </div>
+                </div>
+                <RouterLink to="/following" class="mob-menu-item" role="menuitem">我的追剧</RouterLink>
+                <RouterLink to="/history" class="mob-menu-item" role="menuitem">观看记录</RouterLink>
+                <RouterLink to="/favorites" class="mob-menu-item" role="menuitem">我的收藏</RouterLink>
+                <RouterLink v-if="isAdmin" to="/admin" class="mob-menu-item" role="menuitem">站点管理</RouterLink>
+                <template v-if="me?.authRequired && user">
+                  <div class="mob-menu-sep" role="separator" />
+                  <RouterLink to="/account" class="mob-menu-item" role="menuitem">账号设置</RouterLink>
+                  <button type="button" class="mob-menu-item danger" role="menuitem" @click="logout">退出登录</button>
+                </template>
+              </nav>
+            </Transition>
+          </div>
+        </div>
+      </div>
+
+      <Transition name="mob-pop">
+        <form v-if="mobileSearchOpen" class="mob-search-drawer" role="search" @submit.prevent="submit">
+          <label class="sr-only" for="mobile-home-search">搜索影片</label>
+          <svg class="search-ico" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            id="mobile-home-search"
+            ref="mobileSearchInput"
+            v-model="q"
+            type="search"
+            placeholder="片名、拼音首字母、演员"
+            autocomplete="off"
+          />
+          <button v-if="q" type="button" class="clear-btn" aria-label="清空搜索" @click="clearSearch">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+          <button type="submit" class="mob-search-go">搜索</button>
+        </form>
+      </Transition>
+    </div>
   </header>
 </template>
 
@@ -147,11 +316,37 @@ async function logout() {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgb(12 11 10 / 0.84);
+  background: rgb(12 11 10 / 0.86);
   backdrop-filter: blur(16px) saturate(1.2);
   -webkit-backdrop-filter: blur(16px) saturate(1.2);
   border-bottom: 1px solid var(--line-soft);
+  transition:
+    background-color var(--t-mid) var(--ease),
+    border-color var(--t-mid) var(--ease),
+    backdrop-filter var(--t-mid) var(--ease);
 }
+.header.home-route {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+.header.home-overlay {
+  background: linear-gradient(180deg, rgb(12 11 10 / 0.84) 0%, rgb(12 11 10 / 0.34) 68%, transparent 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom-color: transparent;
+}
+.header.home-overlay .search {
+  background: rgb(12 11 10 / 0.48);
+  border-color: rgb(244 239 230 / 0.16);
+  backdrop-filter: blur(10px);
+}
+.header.home-overlay .search:focus-within {
+  background: var(--surface-0);
+  border-color: var(--accent);
+}
+
 .bar {
   display: flex;
   align-items: center;
@@ -178,8 +373,10 @@ async function logout() {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 2px 8px rgb(242 166 59 / 0.25);
   transition: transform var(--t-fast) var(--ease);
 }
+.logo-mark.sm { width: 24px; height: 24px; border-radius: 6px; }
 .logo:hover .logo-mark { transform: scale(1.05); }
 .logo-text { font-size: 20px; color: var(--text); letter-spacing: -0.015em; }
+.logo-text.sm { font-size: 18px; }
 
 .nav, .tools { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
 .nav-link {
@@ -219,6 +416,7 @@ async function logout() {
   color: var(--accent);
   font-size: 11.5px;
   font-weight: 700;
+  flex: none;
 }
 .who-name { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -292,6 +490,135 @@ async function logout() {
 
 .tools { margin-left: auto; }
 
+/* Mobile home compact header (only visible on homeRoute <= 760px) */
+.mobile-home-shell { display: none; }
+.mobile-home-bar {
+  height: 52px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mobile-home-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mob-circle-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid rgb(244 239 230 / 0.16);
+  background: rgb(12 11 10 / 0.56);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.mob-circle-btn.on,
+.mob-circle-btn:hover {
+  border-color: var(--accent-border);
+  background: var(--surface-2);
+  color: var(--accent);
+}
+.mob-avatar {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.mob-menu-wrap { position: relative; }
+.mob-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 196px;
+  padding: 6px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-lg), var(--rim);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+}
+.mob-menu-user {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  margin-bottom: 4px;
+}
+.mob-user-meta { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.mob-user-name { font-size: 13.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mob-user-sub { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mob-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.mob-menu-item:hover { background: var(--surface-2); color: var(--text); }
+.mob-menu-item.danger { color: var(--bad-text); }
+.mob-menu-item.danger:hover { background: var(--bad-soft); }
+.mob-menu-sep { height: 1px; background: var(--line-soft); margin: 4px 6px; }
+
+.mob-search-drawer {
+  margin: 0 14px 10px;
+  height: 42px;
+  padding: 0 6px 0 13px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+}
+.mob-search-drawer input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  color: var(--text);
+  font-size: 14px;
+}
+.mob-search-drawer input::placeholder { color: var(--text-3); }
+.mob-search-drawer input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.mob-search-go {
+  flex: none;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mob-pop-enter-active { transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
+.mob-pop-leave-active { transition: opacity 110ms ease; }
+.mob-pop-enter-from { opacity: 0; transform: translateY(-6px); }
+.mob-pop-leave-to { opacity: 0; }
+
 @media (max-width: 960px) {
   .header.play-route { position: static; }
 }
@@ -303,7 +630,14 @@ async function logout() {
   .nav-link { flex: none; }
   .who-name { display: none; }
 }
+@media (max-width: 760px) {
+  .header.home-route .bar { display: none; }
+  .header.home-route .mobile-home-shell { display: block; }
+}
 @media (max-width: 640px) {
   .header.play-route { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .header, .mob-pop-enter-active, .mob-pop-leave-active { transition: none; }
 }
 </style>
