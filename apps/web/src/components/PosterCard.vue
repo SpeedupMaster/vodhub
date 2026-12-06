@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import type { VideoCard } from '@vodhub/shared';
 import { computed, ref } from 'vue';
+import { formatRating } from '../lib/homeHelpers.ts';
 
 const props = defineProps<{ video: VideoCard; progress?: number; sub?: string; to?: string; badge?: string }>();
 const broken = ref(false);
+const ratingLabel = computed(() => formatRating(props.video.rating));
 const status = computed(() => {
   const v = props.video;
   // 合并多个源后的最新集数比单个源的备注更准
@@ -30,6 +32,7 @@ const status = computed(() => {
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" /></svg>
       </span>
       <span v-if="badge" class="badge-new">{{ badge }}</span>
+      <span v-if="ratingLabel" class="badge-score mono" :aria-label="`评分 ${ratingLabel}`">{{ ratingLabel }}</span>
       <span v-if="status" class="status">{{ status }}</span>
       <div v-if="progress !== undefined" class="progress" aria-hidden="true">
         <i :style="{ width: `${Math.min(100, progress * 100)}%` }" />
@@ -135,6 +138,23 @@ const status = computed(() => {
   background: var(--accent);
   color: var(--accent-ink);
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+}
+.badge-score {
+  position: absolute;
+  right: 7px;
+  top: 7px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: rgb(12 11 10 / 0.76);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgb(242 166 59 / 0.32);
+  color: var(--accent);
+}
+@media (max-width: 420px) {
+  .badge-new, .badge-score { padding: 1px 5px; font-size: 10px; }
 }
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgb(255 255 255 / 0.18); }
 .progress i { display: block; height: 100%; background: var(--accent); }
