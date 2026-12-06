@@ -461,7 +461,7 @@ watch(
         </section>
       </div>
 
-      <!-- Annual Warm-Amber Heatmap -->
+      <!-- Annual Activity Heatmap -->
       <section class="panel sec" aria-labelledby="h-year">
         <div class="sec-head">
           <h2 id="h-year">
@@ -771,7 +771,7 @@ td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
   position: fixed;
   inset: 0;
   z-index: 95;
-  background: rgb(7 6 6 / 0.72);
+  background: rgb(var(--bg-rgb) / 0.72);
   backdrop-filter: blur(6px);
   display: grid;
   place-items: center;

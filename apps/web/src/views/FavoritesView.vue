@@ -901,7 +901,7 @@ h1 { margin: 0; font-size: 30px; }
   position: fixed;
   inset: 0;
   z-index: 95;
-  background: rgb(7 6 6 / 0.72);
+  background: rgb(var(--bg-rgb) / 0.72);
   backdrop-filter: blur(6px);
   display: grid;
   place-items: center;

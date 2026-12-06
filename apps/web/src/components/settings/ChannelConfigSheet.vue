@@ -391,7 +391,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: rgb(7 6 6 / 0.72);
+  background: rgb(var(--bg-rgb) / 0.72);
   backdrop-filter: blur(6px);
   display: grid;
   place-items: center;

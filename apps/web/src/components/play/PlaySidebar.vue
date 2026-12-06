@@ -239,7 +239,7 @@ const epCountText = computed(() => {
 .side.m-drawer {
   height: 100%;
   min-height: 0;
-  background: rgb(20 18 16 / 0.9);
+  background: rgb(20 23 28 / 0.9);
   backdrop-filter: blur(16px);
   border-color: var(--line-strong);
   box-shadow: var(--shadow-lg), var(--rim);

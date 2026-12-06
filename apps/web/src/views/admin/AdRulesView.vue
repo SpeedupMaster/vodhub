@@ -543,7 +543,7 @@ const pathOf = (g: AdGroupReport) => (g.isMainDir ? g.dir : `${g.host}${g.dir}`)
 tr.hit td { background: rgb(130 159 255 / 0.06); }
 .rule-tag { display: inline-block; margin: 0 4px 2px 0; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); font-size: 12px; }
 .over { color: var(--ad-text); font-weight: 600; }
-.raw { margin: 0; max-height: 440px; overflow: auto; padding: 12px; border-radius: var(--r-sm); background: #0b0a09; font-size: 12px; line-height: 1.6; white-space: pre; }
+.raw { margin: 0; max-height: 440px; overflow: auto; padding: 12px; border-radius: var(--r-sm); background: var(--bg); font-size: 12px; line-height: 1.6; white-space: pre; }
 .raw .del { color: var(--ad-text); text-decoration: line-through; background: rgb(130 159 255 / 0.1); }
 
 .s-form { display: grid; gap: 14px; }

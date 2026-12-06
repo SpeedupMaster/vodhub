@@ -46,7 +46,7 @@ const progressPct = computed(() => ((props.totalSec - props.countdown) / props.t
   box-sizing: border-box;
   padding: 15px;
   border-radius: var(--r-md);
-  background: rgb(20 18 16 / 0.92);
+  background: rgb(20 23 28 / 0.92);
   backdrop-filter: blur(14px);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-lg), var(--rim);
@@ -63,7 +63,7 @@ const progressPct = computed(() => ((props.totalSec - props.countdown) / props.t
   flex: 0 0 88px;
   height: 50px;
   border-radius: 8px;
-  background: linear-gradient(150deg, #4a3a2e, #1c1410);
+  background: linear-gradient(150deg, var(--surface-3), var(--surface-0));
   display: grid;
   place-items: center;
   font-weight: 600;

@@ -278,7 +278,7 @@ const playTo = computed(() => {
   filter: blur(46px) saturate(1.35);
   transform: scale(1.2);
 }
-.rating { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+.rating { color: var(--accent-text); background: var(--accent-soft); border-color: transparent; }
 .hero { display: grid; grid-template-columns: 248px 1fr; gap: 36px; align-items: start; }
 .poster {
   aspect-ratio: 2 / 3;

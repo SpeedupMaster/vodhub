@@ -1051,7 +1051,7 @@ onBeforeUnmount(() => {
 .top { margin: 0 0 12px; }
 
 /* 剧场区 */
-.theater { background: #070606; border-bottom: 1px solid var(--line-soft); padding: 20px 0 22px; }
+.theater { background: #060709; border-bottom: 1px solid var(--line-soft); padding: 20px 0 22px; }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: stretch; }
 .layout.side-collapsed { grid-template-columns: minmax(0, 1fr); }
 /* 单集电影全宽铺满容器，左右与顶栏及下方海报墙齐平 */
@@ -1111,7 +1111,7 @@ onBeforeUnmount(() => {
   height: 38px;
   padding: 0 14px;
   border-radius: 999px;
-  background: rgb(20 18 16 / 0.88);
+  background: rgb(20 23 28 / 0.88);
   backdrop-filter: blur(12px);
   border: 1px solid var(--accent-border);
   box-shadow: var(--shadow-md);
@@ -1144,9 +1144,9 @@ onBeforeUnmount(() => {
   max-width: min(460px, calc(100% - 40px));
   padding: 8px 10px 8px 14px;
   border-radius: var(--r-md);
-  background: rgb(22 19 16 / 0.92);
+  background: rgb(var(--bg-rgb) / 0.92);
   backdrop-filter: blur(14px);
-  border: 1px solid rgb(234 185 73 / 0.35);
+  border: 1px solid var(--accent-border);
   box-shadow: var(--shadow-md);
   display: inline-flex;
   align-items: center;
@@ -1154,7 +1154,7 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   color: var(--text);
 }
-.st-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--warn); }
+.st-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--accent-text); }
 .ok-t { color: var(--ok-text); }
 .st-go {
   height: 28px;
@@ -1183,7 +1183,7 @@ onBeforeUnmount(() => {
 
 .overlay { position: absolute; inset: 0; z-index: 8; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; padding: 20px; }
 .overlay.loading { gap: 10px; background: radial-gradient(circle at center, rgb(var(--bg-rgb) / 0.72), rgb(0 0 0 / 0.86)); }
-.overlay.failed { background: rgb(8 7 7 / 0.9); text-align: left; justify-items: stretch; }
+.overlay.failed { background: rgb(var(--bg-rgb) / 0.92); text-align: left; justify-items: stretch; }
 .spinner { width: 44px; height: 44px; margin-bottom: 4px; animation: spin 1.6s linear infinite; }
 .spinner circle { fill: none; stroke-width: 3.5; }
 .spinner .track { stroke: rgb(255 255 255 / 0.1); }
@@ -1209,7 +1209,7 @@ onBeforeUnmount(() => {
 .fails { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .fails li { display: flex; gap: 12px; padding: 8px 12px; border-radius: 8px; background: rgb(255 255 255 / 0.05); }
 .fails li span:first-child { flex: 0 0 auto; min-width: 96px; }
-.fails li span:last-child { color: #e8a397; }
+.fails li span:last-child { color: var(--bad-text); }
 .fail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 
 .seek-pill {
@@ -1287,7 +1287,7 @@ onBeforeUnmount(() => {
 .player.web-fs .toast,
 .player:fullscreen .toast { top: 56px; }
 
-.notice { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: 8px; background: #2a2414; color: var(--warn); font-size: 13px; }
+.notice { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent-text); font-size: 13px; }
 .btn.pill { border-radius: 999px; min-height: 36px; padding: 0 15px; font-size: 13.5px; }
 .btn.glass { background: rgb(255 255 255 / 0.1); border-color: transparent; color: var(--text); }
 .btn.glass:hover { background: rgb(255 255 255 / 0.16); }
@@ -1360,7 +1360,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
   color: var(--text-2);
 }
-.rating { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); font-weight: 600; }
+.rating { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-text); font-weight: 600; }
 .next-air-note {
   padding: 2px 9px;
   border-radius: 999px;
@@ -1378,7 +1378,7 @@ onBeforeUnmount(() => {
 .synopsis-row { display: flex; align-items: flex-start; gap: 12px; max-width: 960px; }
 .desc {
   margin: 0;
-  color: #d9d2c8;
+  color: var(--text-2);
   font-size: 13.5px;
   line-height: 1.65;
   display: -webkit-box;

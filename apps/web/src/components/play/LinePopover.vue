@@ -116,7 +116,7 @@ function onPick(i: number) {
   max-height: 100%;
   padding: 12px;
   border-radius: var(--r-md);
-  background: rgb(20 18 16 / 0.94);
+  background: rgb(20 23 28 / 0.94);
   backdrop-filter: blur(16px);
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-lg), var(--rim);

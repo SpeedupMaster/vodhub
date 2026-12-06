@@ -1075,7 +1075,7 @@ code { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border-radiu
   position: absolute;
   top: 0;
   bottom: 0;
-  background: repeating-linear-gradient(135deg, #2d2925 0 6px, #211e1b 6px 12px);
+  background: repeating-linear-gradient(135deg, var(--surface-3) 0 6px, var(--surface-2) 6px 12px);
 }
 .tl-label {
   position: absolute;
@@ -1198,7 +1198,7 @@ code { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border-radiu
   bottom: 0;
   z-index: 25;
   padding: 13px max(28px, calc((100vw - 1340px) / 2 + 28px));
-  background: rgb(17 16 14 / 0.94);
+  background: rgb(16 18 22 / 0.94);
   border-top: 1px solid var(--accent-border);
   backdrop-filter: blur(14px);
   display: flex;

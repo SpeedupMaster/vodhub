@@ -55,13 +55,13 @@ export function renderMail(msg: { title: string; body: string; url: string | nul
     .split('\n')
     .map((l) => escapeHtml(l))
     .join('<br>');
-  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f5f3ef;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#1c1a17">
-<div style="max-width:520px;margin:0 auto;background:#fff;border-radius:10px;padding:24px 28px">
-<div style="font-size:13px;color:#8a6d1f;font-weight:600;letter-spacing:.04em">VodHub</div>
+  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f6f9;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#0b0c0e">
+<div style="max-width:520px;margin:0 auto;background:#fff;border-radius:10px;padding:24px 28px;border:1px solid #e6eaf2">
+<div style="font-size:13px;color:#3d5a99;font-weight:600;letter-spacing:.04em">VodHub</div>
 <h1 style="font-size:19px;line-height:1.4;margin:8px 0 12px">${escapeHtml(msg.title)}</h1>
-${lines ? `<p style="font-size:15px;line-height:1.7;margin:0 0 18px;color:#3a3733">${lines}</p>` : ''}
-${msg.url ? `<a href="${escapeHtml(msg.url)}" style="display:inline-block;padding:10px 18px;border-radius:6px;background:#1c1a17;color:#fff;text-decoration:none;font-size:14px">去看看</a>` : ''}
-<p style="font-size:12px;color:#8b8680;margin:22px 0 0">${escapeHtml(footer)}</p>
+${lines ? `<p style="font-size:15px;line-height:1.7;margin:0 0 18px;color:#3c4252">${lines}</p>` : ''}
+${msg.url ? `<a href="${escapeHtml(msg.url)}" style="display:inline-block;padding:10px 18px;border-radius:6px;background:#0b0c0e;color:#fff;text-decoration:none;font-size:14px">去看看</a>` : ''}
+<p style="font-size:12px;color:#7c8496;margin:22px 0 0">${escapeHtml(footer)}</p>
 </div></body></html>`;
   return { text, html };
 }

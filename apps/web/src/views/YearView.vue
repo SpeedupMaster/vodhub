@@ -347,7 +347,7 @@ h2 { margin: 0; font-size: 16px; }
 .table-view summary { cursor: pointer; color: var(--text-2); width: max-content; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
 th { text-align: left; font-weight: 500; color: var(--text-2); padding: 6px 8px; border-bottom: 1px solid var(--line); }
-td { padding: 5px 8px; border-bottom: 1px solid #221f1c; }
+td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
 .num { text-align: right; }
 
 .two { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
