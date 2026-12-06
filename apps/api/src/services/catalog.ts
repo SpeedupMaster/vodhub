@@ -86,7 +86,31 @@ export const cardColumns = {
   totalEps: videos.totalEps,
   categoryId: videos.categoryId,
   updatedAt: videos.updatedAt,
+  rating: videos.rating,
 };
+
+const HTML_ENTITIES: Record<string, string> = {
+  nbsp: ' ',
+  quot: '"',
+  apos: "'",
+  '#39': "'",
+  lt: '<',
+  gt: '>',
+  amp: '&',
+};
+
+/** 剥离资源站简介中的 HTML 标签与常见实体，返回干净纯文本；空串返回 null */
+export function stripOverviewHtml(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const text = raw
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/?(?:p|div|li|tr|h[1-6])\b[^>]*>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(nbsp|quot|apos|#39|lt|gt|amp);/gi, (_, key: string) => HTML_ENTITIES[key.toLowerCase()] ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text || null;
+}
 
 export type CardRow = Omit<VideoCard, 'updatedAt'> & { updatedAt: Date };
 
@@ -481,12 +505,30 @@ export class CatalogService {
       ...cats.map((c) => this.latestByCategory(c.id, 12).then((items) => ({ category: c, items }))),
     ]);
     const today = new Map(todayRows.map((r) => [r.cat, r.n]));
+    const upNext = await this.upNext(recent, followUpdates);
+    const latestBlocks = latest.map((b) => ({ ...b, todayCount: today.get(b.category.id) ?? 0 }));
+    let featuredFallback: HomeData['featuredFallback'] = null;
+    if (!upNext.length) {
+      const firstVideo = latestBlocks.find((b) => b.items.length)?.items[0] ?? null;
+      if (firstVideo) {
+        const [meta] = await this.db
+          .select({ backdrop: backdropUrl, tmdbOverview: videos.tmdbOverview, description: videos.description })
+          .from(videos)
+          .where(eq(videos.id, firstVideo.id));
+        featuredFallback = {
+          video: firstVideo,
+          backdrop: meta?.backdrop ?? null,
+          overview: stripOverviewHtml(meta?.tmdbOverview) ?? stripOverviewHtml(meta?.description),
+        };
+      }
+    }
     return {
       // 6 部：宽屏一行（6 列）、手机两行（3 列）；4 列时前端只显示 4 部
       continueWatching: recent.slice(0, 6),
       followUpdates,
-      upNext: await this.upNext(recent, followUpdates),
-      latest: latest.map((b) => ({ ...b, todayCount: today.get(b.category.id) ?? 0 })),
+      upNext,
+      featuredFallback,
+      latest: latestBlocks,
     };
   }
 
@@ -496,7 +538,7 @@ export class CatalogService {
    */
   private async upNext(recent: (HistoryEntry & { video: VideoCard })[], follows: FollowItem[]): Promise<UpNextItem[]> {
     const byVideo = new Map(recent.map(({ video, ...h }) => [video.id, h]));
-    const items: Omit<UpNextItem, 'backdrop'>[] = [];
+    const items: Omit<UpNextItem, 'backdrop' | 'overview'>[] = [];
     const seen = new Set<number>();
     for (const f of follows) {
       if (!f.cta) continue;
@@ -527,11 +569,23 @@ export class CatalogService {
     const top = items.slice(0, 8);
     if (!top.length) return [];
     const rows = await this.db
-      .select({ id: videos.id, backdrop: backdropUrl })
+      .select({ id: videos.id, backdrop: backdropUrl, tmdbOverview: videos.tmdbOverview, description: videos.description })
       .from(videos)
       .where(inArray(videos.id, top.map((i) => i.video.id)));
-    const backdrops = new Map(rows.map((r) => [r.id, r.backdrop]));
-    return top.map((i) => ({ ...i, backdrop: backdrops.get(i.video.id) ?? null }));
+    const metaById = new Map(
+      rows.map((r) => [
+        r.id,
+        {
+          backdrop: r.backdrop,
+          overview: stripOverviewHtml(r.tmdbOverview) ?? stripOverviewHtml(r.description),
+        },
+      ]),
+    );
+    return top.map((i) => ({
+      ...i,
+      backdrop: metaById.get(i.video.id)?.backdrop ?? null,
+      overview: metaById.get(i.video.id)?.overview ?? null,
+    }));
   }
 
   // ---------------------------------------------------------------- 收藏

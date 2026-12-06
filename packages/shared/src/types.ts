@@ -18,6 +18,8 @@ export interface VideoCard {
   totalEps: number | null;
   categoryId: number | null;
   updatedAt: string;
+  /** TMDB 评分（0–10），未匹配时为 null */
+  rating?: number | null;
 }
 
 export interface Paged<T> {
@@ -129,6 +131,8 @@ export interface UpNextItem {
   video: VideoCard;
   /** 横幅图（TMDB），本站图片代理地址；没有时前端用海报 */
   backdrop: string | null;
+  /** 纯文本剧情简介（优先 TMDB 简介，否则清洗后的资源站简介） */
+  overview?: string | null;
   following: boolean;
   /** 在追且没看的集数；不在追为 0 */
   newEps: number;
@@ -142,12 +146,21 @@ export interface UpNextItem {
   at: string;
 }
 
+/** 首页空队列时的兜底主视觉信息 */
+export interface HomeFeaturedFallback {
+  video: VideoCard;
+  backdrop: string | null;
+  overview: string | null;
+}
+
 export interface HomeData {
   continueWatching: (HistoryEntry & { video: VideoCard })[];
   /** 追的剧里有新集没看的 */
   followUpdates: FollowItem[];
   /** 接着看：followUpdates 和没看完的 continueWatching 合并去重，按最近动静排 */
   upNext: UpNextItem[];
+  /** upNext 为空时，供首页全宽影院主视觉展示的最新影片信息 */
+  featuredFallback?: HomeFeaturedFallback | null;
   /** todayCount：这个分类今天（用户时区）有新集的影片数 */
   latest: { category: Category; items: VideoCard[]; todayCount: number }[];
 }
