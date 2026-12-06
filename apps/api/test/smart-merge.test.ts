@@ -642,3 +642,172 @@ describe('Collector — cross-category safe auto-merge & placeholder complement'
     expect((await handle.db.select().from(videos).where(eq(videos.titleNorm, '同源双条'))).length).toBe(2);
   });
 });
+
+describe('Review fixes — symmetric isFinished, collector aggregate protection, and star-topology batch re-check', () => {
+  const quiet: Logger = { info() {}, warn() {}, error() {} };
+  const slugById = new Map<number, string>([
+    [1, 'tv'],
+    [2, 'movie'],
+    [3, 'variety'],
+    [4, 'anime'],
+  ]);
+  const nameById = new Map<number, string>([
+    [1, '电视剧'],
+    [2, '电影'],
+    [3, '综艺'],
+    [4, '动漫'],
+  ]);
+
+  it('planMergedMetadata keeps isFinished=false when target has strictly more episodes and is ongoing while from is lagging/finished', () => {
+    const target = makeVideo({ id: 1, latestEp: 24, isFinished: false, remarks: '更新至24集' });
+    const from = makeVideo({ id: 2, latestEp: 12, isFinished: true, remarks: '全12集' });
+    const plan = planMergedMetadata(target, from, { slugById, nameById, targetWeight: 10, fromWeight: 10 });
+    expect(plan.patch.isFinished).toBe(false);
+  });
+
+  it('Collector.refreshAggregate preserves ongoing status, remarks, and totalEps in BOTH cross-category arrival orders', async () => {
+    const handle = await openDb('memory:');
+    await handle.migrate();
+    await seed(handle.db);
+    const collector = new Collector(handle.db, quiet);
+    const cats = await handle.db.select().from(categories);
+    const catBySlug = new Map(cats.map((c) => [c.slug, c.id]));
+    const [srcA, srcB] = await handle.db
+      .insert(sources)
+      .values([
+        { name: '源A', apiUrl: 'http://a.test/api', format: 'json', enabled: true, weight: 50 },
+        { name: '源B', apiUrl: 'http://b.test/api', format: 'json', enabled: true, weight: 50 },
+      ])
+      .returning();
+
+    const makeSeriesVod = (remoteId: string, title: string): CmsVod => ({
+      remoteId,
+      remoteTypeId: 1,
+      typeName: '电视剧',
+      title,
+      aliases: [],
+      year: 2025,
+      area: '中国大陆',
+      lang: '国语',
+      genres: null,
+      director: null,
+      actors: null,
+      description: null,
+      poster: null,
+      remarks: '更新至12集',
+      isEnd: false,
+      totalEps: 24,
+      doubanId: null,
+      playFrom: 'm3u8',
+      playUrl: Array.from({ length: 12 }, (_, idx) => `第${idx + 1}集$http://cdn.test/${remoteId}-${idx + 1}.m3u8`).join('#'),
+      updatedAt: new Date('2026-12-06T00:00:00Z'),
+    });
+    const makeMovieVod = (remoteId: string, title: string): CmsVod => ({
+      remoteId,
+      remoteTypeId: 2,
+      typeName: '电影',
+      title,
+      aliases: [],
+      year: 2025,
+      area: '中国大陆',
+      lang: '国语',
+      genres: null,
+      director: null,
+      actors: null,
+      description: null,
+      poster: null,
+      remarks: 'HD',
+      isEnd: true,
+      totalEps: 1,
+      doubanId: null,
+      playFrom: 'm3u8',
+      playUrl: `正片$http://cdn.test/${remoteId}-1.m3u8`,
+      updatedAt: new Date('2026-12-06T00:00:00Z'),
+    });
+
+    // Order 1: 1-ep movie first, 12-ep ongoing tv second
+    await collector.upsertVod(srcA!, makeMovieVod('ord1-m', '顺序甲'), catBySlug.get('movie')!);
+    await collector.upsertVod(srcB!, makeSeriesVod('ord1-t', '顺序甲'), catBySlug.get('tv')!);
+    const [v1] = await handle.db.select().from(videos).where(eq(videos.titleNorm, '顺序甲'));
+    expect(v1?.isFinished).toBe(false);
+    expect(v1?.totalEps).toBe(24);
+    expect(v1?.remarks).toBe('更新至12集');
+
+    // Order 2: 12-ep ongoing tv first, 1-ep movie second
+    await collector.upsertVod(srcA!, makeSeriesVod('ord2-t', '顺序乙'), catBySlug.get('tv')!);
+    await collector.upsertVod(srcB!, makeMovieVod('ord2-m', '顺序乙'), catBySlug.get('movie')!);
+    const [v2] = await handle.db.select().from(videos).where(eq(videos.titleNorm, '顺序乙'));
+    expect(v2?.isFinished).toBe(false);
+    expect(v2?.totalEps).toBe(24);
+    expect(v2?.remarks).toBe('更新至12集');
+
+    await handle.close();
+  });
+
+  it('resolveBatch re-validates star-topology target conflicts after earlier merge mutates target', async () => {
+    const handle = await openDb('memory:');
+    await handle.migrate();
+    await seed(handle.db);
+    const collector = new Collector(handle.db, quiet);
+    const app = await buildApp({
+      db: handle.db,
+      collector,
+      sitePassword: '',
+      cookieSecret: 'x'.repeat(32),
+      cookieSecure: false,
+    });
+    await app.ready();
+
+    const cats = await handle.db.select().from(categories);
+    const tvCat = cats.find((c) => c.slug === 'tv')!.id;
+    const [s1, s2, s3] = await handle.db
+      .insert(sources)
+      .values([
+        { name: 'S1', apiUrl: 'http://s1.test/api', format: 'json', enabled: true, weight: 10 },
+        { name: 'S2', apiUrl: 'http://s2.test/api', format: 'json', enabled: true, weight: 10 },
+        { name: 'S3', apiUrl: 'http://s3.test/api', format: 'json', enabled: true, weight: 10 },
+      ])
+      .returning();
+
+    // #1 initially lacks year & doubanId; #2 has douban 11111 (2010); #3 has douban 22222 (2024)
+    const [v1, v2, v3] = await handle.db
+      .insert(videos)
+      .values([
+        { title: '星形剧', titleNorm: '星形剧', year: null, doubanId: null, categoryId: tvCat },
+        { title: '星形剧', titleNorm: '星形剧', year: 2010, doubanId: '11111', categoryId: tvCat },
+        { title: '星形剧', titleNorm: '星形剧', year: 2024, doubanId: '22222', categoryId: tvCat },
+      ])
+      .returning();
+
+    await handle.db.insert(videoSources).values([
+      { videoId: v1!.id, sourceId: s1!.id, remoteVodId: '1', remoteTitle: '星形剧' },
+      { videoId: v2!.id, sourceId: s2!.id, remoteVodId: '2', remoteTitle: '星形剧' },
+      { videoId: v3!.id, sourceId: s3!.id, remoteVodId: '3', remoteTitle: '星形剧' },
+    ]);
+
+    const cands = await handle.db
+      .insert(mergeCandidates)
+      .values([
+        { videoId: v2!.id, targetId: v1!.id, score: 0.86, reasons: ['片名去后缀后一致', '缺少年份'] },
+        { videoId: v3!.id, targetId: v1!.id, score: 0.86, reasons: ['片名去后缀后一致', '缺少年份'] },
+      ])
+      .returning();
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/admin/merges/batch',
+      payload: { ids: cands.map((c) => c.id), action: 'merge', mode: 'smart' },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json<MergeBatchResult>();
+    expect(body.merged).toBe(1);
+    expect(body.skipped).toBe(1);
+
+    // #3 must NOT have been merged into #1 because #1 acquired doubanId=11111 & year=2010 from #2
+    const remaining = await handle.db.select().from(videos).where(eq(videos.id, v3!.id));
+    expect(remaining).toHaveLength(1);
+
+    await app.close();
+    await handle.close();
+  });
+});

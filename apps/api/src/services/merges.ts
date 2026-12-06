@@ -286,13 +286,14 @@ export class MergeService {
     return { ok: true, videoId: targetId };
   }
 
-  /** 批量处理待确认候选：逐条独立事务，因连锁合并已失效的记录自动跳过计入 skipped */
+  /** 批量处理待确认候选：逐条独立事务，因连锁合并已失效或目标变更后产生硬冲突的记录自动跳过计入 skipped */
   async resolveBatch(ids: number[], action: 'merge' | 'reject', mode: MergeMode = 'smart'): Promise<MergeBatchResult> {
     const uniqueIds = [...new Set(ids)];
     let merged = 0;
     let rejected = 0;
     let skipped = 0;
     const failed: { id: number; error: string }[] = [];
+    const mutatedTargets = new Set<number>();
 
     for (const id of uniqueIds) {
       const [c] = await this.db.select().from(mergeCandidates).where(eq(mergeCandidates.id, id));
@@ -301,19 +302,41 @@ export class MergeService {
         continue;
       }
       if (action === 'merge') {
-        const existing = await this.db
-          .select({ id: videos.id })
+        const pair = await this.db
+          .select()
           .from(videos)
           .where(inArray(videos.id, [c.targetId, c.videoId]));
-        if (existing.length < 2) {
+        const targetRow = pair.find((v) => v.id === c.targetId);
+        const videoRow = pair.find((v) => v.id === c.videoId);
+        if (!targetRow || !videoRow) {
           skipped++;
           continue;
+        }
+        const live = scorePair(videoRow, targetRow);
+        if (!live) {
+          // 豆瓣 ID 或季数硬冲突
+          skipped++;
+          continue;
+        }
+        if (mutatedTargets.has(c.targetId)) {
+          const safety = classifyMergeSafety({
+            score: live.score,
+            reasons: live.reasons,
+            target: targetRow,
+            video: videoRow,
+          });
+          if (!safety.safe) {
+            skipped++;
+            continue;
+          }
         }
       }
       try {
         await this.resolve(id, action, 'target', mode);
-        if (action === 'merge') merged++;
-        else rejected++;
+        if (action === 'merge') {
+          merged++;
+          mutatedTargets.add(c.targetId);
+        } else rejected++;
       } catch (err) {
         failed.push({ id, error: err instanceof Error ? err.message : String(err) });
       }

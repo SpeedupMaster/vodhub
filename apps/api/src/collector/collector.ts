@@ -439,11 +439,20 @@ export class Collector {
         }
       }
 
+      let incomingMaxEp = 0;
+      for (const { line } of upsertedLines) {
+        for (const e of line.episodes) {
+          const n = e.epNo ?? e.sort + 1;
+          if (n > incomingMaxEp) incomingMaxEp = n;
+        }
+      }
+
       await this.refreshAggregate(tx as unknown as Db, videoId, vod, {
         categoryId,
         sourceId: source.id,
         sourceWeight: source.weight,
         attachedNewSource,
+        incomingMaxEp,
       });
       return createdVideo ? 'added' : 'updated';
     });
@@ -528,7 +537,7 @@ export class Collector {
     db: Db,
     videoId: number,
     vod: CmsVod,
-    attach: { categoryId: number; sourceId: number; sourceWeight: number; attachedNewSource: boolean },
+    attach: { categoryId: number; sourceId: number; sourceWeight: number; attachedNewSource: boolean; incomingMaxEp: number },
   ) {
     const [agg] = (await db
       .select({ latest: sql<number | null>`max(coalesce(${episodes.epNo}, ${episodes.sort} + 1))::int` })
@@ -541,6 +550,14 @@ export class Collector {
 
     const latest = agg.latest ?? null;
     const grew = latest != null && (cur.latestEp == null || latest > cur.latestEp);
+    const curEp = cur.latestEp ?? 0;
+    const incomingMore = attach.incomingMaxEp > curEp;
+    const existingMore = curEp > attach.incomingMaxEp;
+    const vodFinished = inferFinished(vod);
+    const nextFinished = incomingMore ? vodFinished : existingMore ? cur.isFinished : vodFinished || cur.isFinished;
+    const nextRemarks = existingMore ? (cur.remarks ?? vod.remarks) : (vod.remarks ?? cur.remarks);
+    const nextTotalEps =
+      cur.totalEps == null && vod.totalEps == null ? null : Math.max(cur.totalEps ?? 0, vod.totalEps ?? 0);
 
     let nextCategoryId = cur.categoryId;
     const curTmdbMatched = (cur.tmdbStatus === 'matched' || cur.tmdbStatus === 'manual') && cur.tmdbId != null;
@@ -573,9 +590,9 @@ export class Collector {
       .set({
         latestEp: latest,
         categoryId: nextCategoryId,
-        remarks: vod.remarks ?? cur.remarks,
-        isFinished: inferFinished(vod) || cur.isFinished,
-        totalEps: vod.totalEps ?? cur.totalEps,
+        remarks: nextRemarks,
+        isFinished: nextFinished,
+        totalEps: nextTotalEps,
         // 清洗占位词（如“暂无”“未知”“内详”）后互补补全，不覆盖已有有效元数据
         poster: cleanMetaValue(cur.poster) ?? cleanMetaValue(vod.poster),
         description: cleanMetaValue(cur.description) ?? cleanMetaValue(vod.description),

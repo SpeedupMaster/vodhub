@@ -308,11 +308,16 @@ export function planMergedMetadata(target: MergeableVideo, from: MergeableVideo,
   // 集数 / 完结 / 备注
   const totalEps =
     target.totalEps == null && from.totalEps == null ? null : Math.max(target.totalEps ?? 0, from.totalEps ?? 0);
+  const targetHasMoreEps = (target.latestEp ?? 0) > (from.latestEp ?? 0);
   const fromHasMoreEps = (from.latestEp ?? 0) > (target.latestEp ?? 0);
   const remarks = fromHasMoreEps
     ? (cleanMetaValue(from.remarks) ?? cleanMetaValue(target.remarks))
     : (cleanMetaValue(target.remarks) ?? cleanMetaValue(from.remarks));
-  const isFinished = fromHasMoreEps && !from.isFinished ? false : target.isFinished || from.isFinished;
+  const isFinished = fromHasMoreEps
+    ? from.isFinished
+    : targetHasMoreEps
+      ? target.isFinished
+      : target.isFinished || from.isFinished;
 
   // 别名与拼音
   const aliases = [
