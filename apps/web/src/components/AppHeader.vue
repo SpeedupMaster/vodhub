@@ -204,9 +204,9 @@ async function logout() {
 
       <div class="tools">
         <RouterLink to="/following" class="nav-link" :class="{ on: isMyRoute }">我的追剧</RouterLink>
-        <NotificationBell v-if="canNotify" />
         <RouterLink to="/history" class="nav-link" :class="{ on: route.path === '/history' }">观看记录</RouterLink>
         <RouterLink v-if="isAdmin" to="/admin" class="nav-link" :class="{ on: route.path.startsWith('/admin') }">管理</RouterLink>
+        <NotificationBell v-if="canNotify" />
         <template v-if="me?.authRequired && user">
           <RouterLink to="/account" class="nav-link who" :class="{ on: route.path === '/account' }" :title="`账号：${user.username}`">
             <span class="avatar" aria-hidden="true">{{ user.displayName.slice(0, 1).toUpperCase() }}</span>
@@ -474,6 +474,7 @@ async function logout() {
 .clear-btn:hover { background: var(--surface-3); color: var(--text); }
 
 .tools { margin-left: auto; }
+.tools :deep(.bell-wrap) { margin-left: 6px; }
 
 /* Mobile home compact header (only visible on homeRoute <= 760px) */
 .mobile-home-shell { display: none; }
