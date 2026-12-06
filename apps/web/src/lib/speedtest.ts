@@ -39,11 +39,20 @@ function reason(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+export interface MeasureOptions {
+  /** 最多下载多少字节即停止测速（默认 1.5 MB；后台轻探测可传 512 KB） */
+  maxBytes?: number;
+  /** 下载分片最长耗时（毫秒，默认 5000） */
+  maxSegmentMs?: number;
+}
+
 /**
- * 测一条线路：取播放列表（master 取第一个码率）记延迟，再下载第一个分片（最多 1.5 MB / 5 秒）算速度。
+ * 测一条线路：取播放列表（master 取第一个码率）记延迟，再下载第一个分片（默认最多 1.5 MB / 5 秒）算速度。
  * 用的是播放器实际会用的地址，所以走去广告代理的线路测的是“服务器中转”的速度。
  */
-export async function measure(url: string, signal: AbortSignal): Promise<SpeedResult> {
+export async function measure(url: string, signal: AbortSignal, opts?: MeasureOptions): Promise<SpeedResult> {
+  const maxBytes = opts?.maxBytes ?? MAX_BYTES;
+  const maxSegmentMs = opts?.maxSegmentMs ?? MAX_SEGMENT_MS;
   const t0 = performance.now();
   let latencyMs = 0;
   try {
@@ -62,7 +71,7 @@ export async function measure(url: string, signal: AbortSignal): Promise<SpeedRe
     const ctl = new AbortController();
     const stop = () => ctl.abort();
     signal.addEventListener('abort', stop, { once: true });
-    const timer = setTimeout(stop, MAX_SEGMENT_MS);
+    const timer = setTimeout(stop, maxSegmentMs);
     const s0 = performance.now();
     let bytes = 0;
     try {
@@ -70,7 +79,7 @@ export async function measure(url: string, signal: AbortSignal): Promise<SpeedRe
       if (!res.ok || !res.body) throw new Error(`分片 HTTP ${res.status}`);
       const reader = res.body.getReader();
       try {
-        while (bytes < MAX_BYTES) {
+        while (bytes < maxBytes) {
           const { done, value } = await reader.read();
           if (done) break;
           bytes += value.byteLength;

@@ -32,7 +32,6 @@ const props = defineProps<{
   fastest: number | null;
   preferred: number | null;
   preferFast: boolean;
-  syncSpeedsOn: boolean;
   skip: SkipPrefs;
   skipEnabled: boolean;
   adFilter: boolean;
@@ -52,8 +51,6 @@ const emit = defineEmits<{
   pick: [index: number];
   speedTest: [];
   cancelSpeed: [];
-  toggleSpeedSync: [on: boolean];
-  forgetSpeeds: [];
   toggleAdFilter: [];
   seek: [sec: number];
   savePrefs: [patch: Partial<SkipPrefs>, feedback?: string];
@@ -150,13 +147,10 @@ watch(
             :fastest="fastest"
             :preferred="preferred"
             :prefer-fast="preferFast"
-            :sync-speeds-on="syncSpeedsOn"
             @pick="emit('pick', $event)"
             @speed-test="emit('speedTest')"
             @cancel-speed="emit('cancelSpeed')"
             @update:prefer-fast="emit('update:preferFast', $event)"
-            @toggle-speed-sync="emit('toggleSpeedSync', $event)"
-            @forget-speeds="emit('forgetSpeeds')"
             @close="emit('update:panel', null)"
           />
 

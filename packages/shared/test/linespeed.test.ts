@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeSpeeds, preferFastest, pruneSpeeds, recordSpeed, SPEED_MIN_GOOD, SPEED_TTL_MS, speedKey, type SpeedBook } from '../src/linespeed.ts';
+import { preferFastest, pruneSpeeds, recordSpeed, SPEED_MAX_PLAUSIBLE, SPEED_MIN_GOOD, SPEED_TTL_MS, speedKey, type SpeedBook } from '../src/linespeed.ts';
 
 const MB = 1024 * 1024;
 const NOW = 1_800_000_000_000;
@@ -48,6 +48,24 @@ describe('线路速度记录', () => {
     expect(speedKey(7, true)).toBe('7:p');
     expect(speedKey(7, false)).toBe('7:d');
   });
+
+  it('过滤浏览器缓存导致的虚高异常测速值，并自动清理已有污染记录', () => {
+    let b: SpeedBook = recordSpeed({}, 'a', 200 * 1024, NOW);
+    // 浏览器磁盘缓存命中产生的 1.2 GB/s 假速度不能污染已有记录
+    b = recordSpeed(b, 'a', 1200 * MB, NOW + 1000);
+    expect(b.a?.bps).toBe(200 * 1024);
+    expect(b.a?.n).toBe(1);
+
+    // 历史 localStorage 里已经污染的 379 MB/s 记录会在 pruneSpeeds 时自动丢弃
+    const polluted: SpeedBook = {
+      bad: { bps: 379 * MB, at: NOW, n: 3 },
+      ok: { bps: 4 * MB, at: NOW, n: 2 },
+    };
+    const cleaned = pruneSpeeds(polluted, NOW);
+    expect(cleaned.bad).toBeUndefined();
+    expect(cleaned.ok?.bps).toBe(4 * MB);
+    expect(SPEED_MAX_PLAUSIBLE).toBe(64 * MB);
+  });
 });
 
 describe('优先用本机较快的线路', () => {
@@ -83,45 +101,5 @@ describe('优先用本机较快的线路', () => {
     const b = book({ 30: 4 * MB });
     b[speedKey(30, false)]!.at = NOW - SPEED_TTL_MS - 1;
     expect(preferFastest(cands, keyOf, usable, b, NOW).moved).toBeNull();
-  });
-});
-
-describe('mergeSpeeds（多设备同步）', () => {
-  const s = (bps: number, at: number, n = 1) => ({ bps, at, n });
-
-  it('同一条线路取较新的一次，两边各自独有的都保留', () => {
-    const laptop: SpeedBook = { '1:d': s(4 * MB, NOW - 1000, 3), '2:p': s(1 * MB, NOW - 5000) };
-    const phone: SpeedBook = { '1:d': s(0.5 * MB, NOW - 2000, 9), '3:d': s(2 * MB, NOW - 100) };
-    const m = mergeSpeeds(laptop, phone, NOW);
-    expect(m['1:d']).toEqual(laptop['1:d']);
-    expect(m['2:p']).toEqual(laptop['2:p']);
-    expect(m['3:d']).toEqual(phone['3:d']);
-  });
-
-  it('交换律、幂等；时间相同取样本多的', () => {
-    const a: SpeedBook = { '1:d': s(1 * MB, NOW - 10, 2), '2:d': s(3 * MB, NOW - 20) };
-    const b: SpeedBook = { '1:d': s(2 * MB, NOW - 10, 5), '4:p': s(1 * MB, NOW - 30) };
-    const ab = mergeSpeeds(a, b, NOW);
-    expect(ab).toEqual(mergeSpeeds(b, a, NOW));
-    expect(mergeSpeeds(ab, b, NOW)).toEqual(ab);
-    expect(ab['1:d']!.n).toBe(5);
-  });
-
-  it('清除时间之前的记录丢掉，过期的也丢掉', () => {
-    const a: SpeedBook = { '1:d': s(1 * MB, NOW - 100), '2:d': s(1 * MB, NOW - 10), '3:d': s(1 * MB, NOW - SPEED_TTL_MS - 1) };
-    expect(Object.keys(mergeSpeeds(a, {}, NOW, NOW - 50))).toEqual(['2:d']);
-  });
-
-  it('合起来超过上限时只留最近的 200 条', () => {
-    const a: SpeedBook = {};
-    const b: SpeedBook = {};
-    for (let i = 0; i < 150; i++) {
-      a[`${i}:d`] = s(MB, NOW - i * 2);
-      b[`${i}:p`] = s(MB, NOW - i * 2 - 1);
-    }
-    const m = mergeSpeeds(a, b, NOW);
-    expect(Object.keys(m)).toHaveLength(200);
-    expect(m['0:d']).toBeTruthy();
-    expect(m['149:d']).toBeUndefined();
   });
 });

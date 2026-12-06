@@ -1,6 +1,7 @@
 import { speedKey, type PlayCandidate } from '@vodhub/shared';
 import { computed, onBeforeUnmount, ref, type Ref } from 'vue';
-import { clearSpeeds, loadSpeeds, saveSpeed, setSyncEnabled, syncEnabled } from '../lib/linePrefs.ts';
+import { loadSpeeds, saveSpeed } from '../lib/linePrefs.ts';
+import { pickProbeCandidates, shouldAutoSwitchToProbed, type FasterCandidate } from '../lib/playMode.ts';
 import { measure, speedText, type SpeedResult } from '../lib/speedtest.ts';
 
 export function speedLabel(r: SpeedResult | 'pending'): string {
@@ -21,9 +22,8 @@ export function useLineSpeed(opts: UseLineSpeedOptions) {
   const speedBusy = ref(false);
   /** 因为本机记录较快而挪到第一位的线路 */
   const preferred = ref<number | null>(null);
-  /** 这台设备是否和同一账号的其他设备同步测速记录（M11，默认关） */
-  const syncSpeedsOn = ref(syncEnabled());
   let speedCtl: AbortController | null = null;
+  let probeCtl: AbortController | null = null;
 
   /** 测速最快的线路 */
   const fastest = computed(() => {
@@ -37,7 +37,13 @@ export function useLineSpeed(opts: UseLineSpeedOptions) {
     return best?.lineId ?? null;
   });
 
+  function cancelProbe() {
+    probeCtl?.abort();
+    probeCtl = null;
+  }
+
   function cancelSpeed() {
+    cancelProbe();
     speedCtl?.abort();
     speedCtl = null;
     speedBusy.value = false;
@@ -46,6 +52,38 @@ export function useLineSpeed(opts: UseLineSpeedOptions) {
   function resetSpeed() {
     cancelSpeed();
     speed.value = {};
+  }
+
+  /**
+   * 慢速线路静默后台探测：仅测其他健康备用线（每条最多 512 KB / 3.5 秒），不重测正在播放的线路。
+   * 测速结果会写入本机记录，若发现明显更快的线路则通过回调通知自动切换。
+   */
+  async function probeBackups(currentIdx: number, currentBps: number): Promise<FasterCandidate | null> {
+    if (speedBusy.value || probeCtl) return null;
+    const list = opts.candidates.value;
+    const targets = pickProbeCandidates(list, currentIdx, loadSpeeds(), opts.usesProxy, Date.now(), 3);
+    if (!targets.length) return null;
+
+    const ctl = new AbortController();
+    probeCtl = ctl;
+    const results: { index: number; candidate: PlayCandidate; result: SpeedResult }[] = [];
+    try {
+      for (const t of targets) {
+        if (ctl.signal.aborted) return null;
+        const proxied = opts.usesProxy(t.index);
+        const r = await measure(proxied ? t.candidate.url : t.candidate.rawUrl, ctl.signal, {
+          maxBytes: 512 * 1024,
+          maxSegmentMs: 3500,
+        });
+        if (ctl.signal.aborted) return null;
+        speed.value = { ...speed.value, [t.candidate.lineId]: r };
+        saveSpeed(speedKey(t.candidate.sourceId, proxied), r.ok ? r.bytesPerSec : 0, 0.7);
+        results.push({ index: t.index, candidate: t.candidate, result: r });
+      }
+      return shouldAutoSwitchToProbed(currentBps, results);
+    } finally {
+      if (probeCtl === ctl) probeCtl = null;
+    }
   }
 
   /** 依次测每条线路（并发会互相抢带宽，测不准）；用的是播放器实际会请求的地址 */
@@ -73,41 +111,18 @@ export function useLineSpeed(opts: UseLineSpeedOptions) {
     else opts.showToast(`最快：${best.label}，点它就能切换`);
   }
 
-  async function toggleSpeedSync(on: boolean) {
-    syncSpeedsOn.value = on;
-    if (!on) {
-      await setSyncEnabled(false);
-      opts.showToast('已停止同步，这台设备的记录只留在本机');
-      return;
-    }
-    const ok = await setSyncEnabled(true);
-    opts.showToast(ok ? `已同步：共 ${Object.keys(loadSpeeds()).length} 条线路的记录` : '同步失败，下次打开播放页时再试');
-  }
-
-  async function forgetSpeeds() {
-    const synced = syncSpeedsOn.value;
-    preferred.value = null;
-    try {
-      await clearSpeeds();
-      opts.showToast(synced ? '已清除测速记录，其他设备同步后也会清除' : '已清除这台设备的测速记录');
-    } catch {
-      opts.showToast('这台设备的记录已清除，服务器上的没清掉，稍后再试');
-    }
-  }
-
   onBeforeUnmount(cancelSpeed);
 
   return {
     speed,
     speedBusy,
     preferred,
-    syncSpeedsOn,
     fastest,
     speedLabel,
     speedTest,
+    probeBackups,
+    cancelProbe,
     cancelSpeed,
     resetSpeed,
-    toggleSpeedSync,
-    forgetSpeeds,
   };
 }

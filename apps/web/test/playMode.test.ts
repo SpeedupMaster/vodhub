@@ -1,10 +1,13 @@
 import type { EpisodeRef, PlayCandidate } from '@vodhub/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  evaluateSlowSample,
   hasMultipleEpisodes,
   isInIntroWindow,
   isSingleMovie,
   pickFasterCandidate,
+  pickProbeCandidates,
+  shouldAutoSwitchToProbed,
   shouldDefaultEpisodeList,
   splitCredits,
 } from '../src/lib/playMode.ts';
@@ -121,6 +124,65 @@ describe('playMode helpers', () => {
         2: { ok: true, bytesPerSec: 2_400_000, latencyMs: 110 },
       };
       expect(pickFasterCandidate(list, 0, liveSpeed, {}, () => false)).toBeNull();
+    });
+  });
+
+  describe('slow-line background probe helpers', () => {
+    it('triggers on 2 consecutive slow samples (< 256 KB/s) or 1 very slow sample (< 128 KB/s) and resets on fast sample', () => {
+      // First moderately slow sample (201 KB/s) -> does not trigger yet
+      const s1 = evaluateSlowSample(0, 201 * 1024);
+      expect(s1).toEqual({ streak: 1, slow: false });
+      // Fast sample resets streak
+      const sFast = evaluateSlowSample(s1.streak, 600 * 1024);
+      expect(sFast).toEqual({ streak: 0, slow: false });
+      // Two consecutive moderately slow samples -> triggers
+      const s2a = evaluateSlowSample(0, 201 * 1024);
+      const s2b = evaluateSlowSample(s2a.streak, 195 * 1024);
+      expect(s2b).toEqual({ streak: 2, slow: true });
+      // Single very slow sample (< 128 KB/s) -> triggers immediately
+      const sVerySlow = evaluateSlowSample(0, 90 * 1024);
+      expect(sVerySlow.slow).toBe(true);
+    });
+
+    it('picks healthy non-demoted backup candidates prioritizing untested lines first', () => {
+      const now = 1_700_000_000_000;
+      const list = [
+        cand({ lineId: 1, sourceId: 10, label: '当前源' }),
+        cand({ lineId: 2, sourceId: 20, label: '已测过源' }),
+        cand({ lineId: 3, sourceId: 30, label: '挂掉的源', health: 'down' }),
+        cand({ lineId: 4, sourceId: 40, label: '未测新源' }),
+        cand({ lineId: 5, sourceId: 50, label: '降级源', demoted: true }),
+      ];
+      const saved = { '20:d': { bps: 300 * 1024, at: now - 1000, n: 1 } };
+      const picks = pickProbeCandidates(list, 0, saved, () => false, now, 3);
+      expect(picks.map((p) => p.candidate.lineId)).toEqual([4, 2]);
+    });
+
+    it('auto-switches only when probed backup is >= 256 KB/s, >= 1.5x faster, and >= +150 KB/s faster', () => {
+      const cA = cand({ lineId: 2, sourceId: 20, label: '魔都专线源' });
+      const cB = cand({ lineId: 3, sourceId: 30, label: '量子源' });
+
+      // 201 KB/s -> 1.8 MB/s: clearly faster -> switch
+      const pick = shouldAutoSwitchToProbed(201 * 1024, [
+        { index: 1, candidate: cA, result: { ok: true, bytesPerSec: 1.8 * 1024 * 1024, latencyMs: 120 } },
+        { index: 2, candidate: cB, result: { ok: true, bytesPerSec: 900 * 1024, latencyMs: 180 } },
+      ]);
+      expect(pick?.index).toBe(1);
+      expect(pick?.candidate.lineId).toBe(2);
+
+      // 200 KB/s -> 310 KB/s: 1.55x but only +110 KB/s (< 150 KB/s margin) -> stay put
+      expect(
+        shouldAutoSwitchToProbed(200 * 1024, [
+          { index: 1, candidate: cA, result: { ok: true, bytesPerSec: 310 * 1024, latencyMs: 150 } },
+        ]),
+      ).toBeNull();
+
+      // Failed probe -> stay put
+      expect(
+        shouldAutoSwitchToProbed(100 * 1024, [
+          { index: 1, candidate: cA, result: { ok: false, bytesPerSec: 0, latencyMs: 0, error: '超时' } },
+        ]),
+      ).toBeNull();
     });
   });
 });

@@ -15,7 +15,6 @@ const props = defineProps<{
   fastest: number | null;
   preferred: number | null;
   preferFast: boolean;
-  syncSpeedsOn: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -23,8 +22,6 @@ const emit = defineEmits<{
   speedTest: [];
   cancelSpeed: [];
   'update:preferFast': [val: boolean];
-  toggleSpeedSync: [on: boolean];
-  forgetSpeeds: [];
   close: [];
 }>();
 
@@ -79,7 +76,7 @@ function onPick(i: number) {
             <span class="lp-note">{{ lineNote(c, i) }}</span>
           </span>
           <span v-if="fastest === c.lineId && !speedBusy" class="lp-tag fast">最快</span>
-          <span v-else-if="preferred === c.lineId" class="lp-tag pref">{{ syncSpeedsOn ? '测得较快' : '本机较快' }}</span>
+          <span v-else-if="preferred === c.lineId" class="lp-tag pref">本机较快</span>
           <span v-else-if="c.demoted" class="lp-tag weak">不稳定</span>
           <span v-if="speed[c.lineId]" class="lp-spd mono" :class="{ bad: speed[c.lineId] !== 'pending' && !(speed[c.lineId] as SpeedResult).ok }">
             {{ speedLabel(speed[c.lineId]!) }}
@@ -93,37 +90,18 @@ function onPick(i: number) {
     </button>
     <span class="sr-only" role="status">{{ speedBusy ? '正在测速' : fastest !== null ? '测速完成' : '' }}</span>
 
-    <details class="lp-prefs">
-      <summary>
-        <span>测速偏好与跨设备同步</span>
-        <span class="lp-caret" aria-hidden="true">▾</span>
-      </summary>
-      <div class="lp-prefs-body">
-        <label class="lp-sw-row" title="根据本机或同步的测速记录优先启用明显更快的线路">
-          <span>优先用测得较快的线路</span>
-          <input
-            type="checkbox"
-            role="switch"
-            class="lp-switch"
-            :checked="preferFast"
-            @change="emit('update:preferFast', ($event.target as HTMLInputElement).checked)"
-          />
-        </label>
-        <label class="lp-sw-row" title="将测速记录与同账号其他设备同步（仅含源和速度，不含播放地址）">
-          <span>跨设备同步测速记录</span>
-          <input
-            type="checkbox"
-            role="switch"
-            class="lp-switch"
-            :checked="syncSpeedsOn"
-            @change="emit('toggleSpeedSync', ($event.target as HTMLInputElement).checked)"
-          />
-        </label>
-        <button type="button" class="lp-link" @click="emit('forgetSpeeds')">
-          {{ syncSpeedsOn ? '清除测速记录' : '清除本机测速记录' }}
-        </button>
-      </div>
-    </details>
+    <div class="lp-prefs">
+      <label class="lp-sw-row" title="根据本机测速记录优先启用明显更快的线路，并在慢速时自动后台探测切换">
+        <span>优先用测得较快的线路</span>
+        <input
+          type="checkbox"
+          role="switch"
+          class="lp-switch"
+          :checked="preferFast"
+          @change="emit('update:preferFast', ($event.target as HTMLInputElement).checked)"
+        />
+      </label>
+    </div>
   </div>
 </template>
 
@@ -227,18 +205,6 @@ function onPick(i: number) {
   font-size: 12.5px;
   color: var(--text-2);
 }
-.lp-prefs summary {
-  list-style: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 28px;
-  user-select: none;
-}
-.lp-prefs summary::-webkit-details-marker { display: none; }
-.lp-prefs[open] .lp-caret { transform: rotate(180deg); }
-.lp-prefs-body { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; }
 .lp-sw-row {
   min-height: 34px;
   display: flex;
@@ -273,16 +239,4 @@ function onPick(i: number) {
 }
 .lp-switch:checked { background: var(--accent); }
 .lp-switch:checked::after { left: 17px; background: var(--accent-ink); }
-.lp-link {
-  align-self: flex-start;
-  min-height: 30px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text-3);
-  font-size: 12px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-.lp-link:hover { color: var(--text); }
 </style>

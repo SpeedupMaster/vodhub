@@ -22,7 +22,6 @@ import { BackupService, type BackupDriver } from './services/backups.ts';
 import { CalendarService } from './services/calendar.ts';
 import { CatalogService } from './services/catalog.ts';
 import { DashboardService } from './services/dashboard.ts';
-import { LineSpeedService } from './services/linespeeds.ts';
 import { MergeService } from './services/merges.ts';
 import { OffsiteService } from './services/offsite.ts';
 import { RecommendService } from './services/recommend.ts';
@@ -106,7 +105,6 @@ export interface AppContext {
   stats: StatsService;
   catalog: CatalogService;
   recommend: RecommendService;
-  lineSpeedSync: LineSpeedService;
   admin: AdminService;
   dashboard: DashboardService;
   adsAdmin: AdsAdminService;
@@ -214,7 +212,6 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
   const stats = new StatsService(deps.db, (k) => users.timezone(k), deps.now);
   const catalog = new CatalogService(deps.db, settings, proxy, health, follow, users, stats);
   const recommend = new RecommendService(deps.db, users, deps.now);
-  const lineSpeedSync = new LineSpeedService(deps.db, deps.now);
   const admin = new AdminService(deps.db, collector, health);
   const dashboard = new DashboardService(deps.db, health, admin, tasks, { merges, backups: deps.backup ? backups : null });
   const adsAdmin = new AdsAdminService(deps.db, settings, proxy, fingerprints);
@@ -257,7 +254,6 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
     stats,
     catalog,
     recommend,
-    lineSpeedSync,
     admin,
     dashboard,
     adsAdmin,

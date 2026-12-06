@@ -1,4 +1,4 @@
-import { speedKey, type EpisodeRef, type PlayCandidate, type VideoDetail } from '@vodhub/shared';
+import { SPEED_MIN_GOOD, SPEED_TTL_MS, speedKey, type EpisodeRef, type PlayCandidate, type SpeedBook, type VideoDetail } from '@vodhub/shared';
 import type { SpeedResult } from './speedtest.ts';
 
 const SHORT_EP = /^第?\s*0*(\d{1,4})\s*[集话話回]?$/;
@@ -96,6 +96,69 @@ export function pickFasterCandidate(
     const bps = bpsOf(c, i);
     if (bps >= minTarget && (!best || bps > best.bytesPerSec)) {
       best = { index: i, candidate: c, bytesPerSec: bps };
+    }
+  }
+  return best;
+}
+
+/** 单次极慢阈值（约 1 Mbps）：低于该值无需等第二片即可判定线路偏慢 */
+const VERY_SLOW_BPS = 128 * 1024;
+/** 自动切线所需的最小绝对速度增幅（避免 200 KB/s → 280 KB/s 这种无感切换） */
+const AUTO_SWITCH_MIN_GAIN_BPS = 150 * 1024;
+
+/** 评估播放分片实时速度：连续 2 片 < 256 KB/s 或单片 < 128 KB/s 判定偏慢，正常分片重置计数 */
+export function evaluateSlowSample(prevStreak: number, bps: number): { streak: number; slow: boolean } {
+  if (!Number.isFinite(bps) || bps <= 0) return { streak: prevStreak, slow: false };
+  if (bps < VERY_SLOW_BPS) return { streak: prevStreak + 1, slow: true };
+  if (bps < SPEED_MIN_GOOD) {
+    const streak = prevStreak + 1;
+    return { streak, slow: streak >= 2 };
+  }
+  return { streak: 0, slow: false };
+}
+
+export interface ProbeTarget {
+  index: number;
+  candidate: PlayCandidate;
+  untested: boolean;
+}
+
+/** 选出需要后台轻测速的备用线路：排除当前线与故障/降级线，优先未测速或记录已过期的线路 */
+export function pickProbeCandidates(
+  candidates: PlayCandidate[],
+  currentIdx: number,
+  savedSpeeds: SpeedBook,
+  usesProxy: (index: number) => boolean,
+  now: number,
+  limit = 3,
+): ProbeTarget[] {
+  const list: ProbeTarget[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    if (i === currentIdx) continue;
+    const c = candidates[i]!;
+    if (c.health === 'down' || c.demoted) continue;
+    const rec = savedSpeeds[speedKey(c.sourceId, usesProxy(i))];
+    const untested = !rec || now - rec.at >= SPEED_TTL_MS || rec.bps <= 0;
+    list.push({ index: i, candidate: c, untested });
+  }
+  list.sort((a, b) => Number(b.untested) - Number(a.untested));
+  return list.slice(0, limit);
+}
+
+/** 从后台轻测速结果中选出明显更快的线路（≥ 256 KB/s、≥ 当前 1.5 倍且至少快 150 KB/s） */
+export function shouldAutoSwitchToProbed(
+  currentBps: number,
+  probed: { index: number; candidate: PlayCandidate; result: SpeedResult }[],
+): FasterCandidate | null {
+  const minRatioTarget = currentBps > 0 ? currentBps * 1.5 : SPEED_MIN_GOOD;
+  const minAbsTarget = currentBps > 0 ? currentBps + AUTO_SWITCH_MIN_GAIN_BPS : SPEED_MIN_GOOD;
+  const threshold = Math.max(SPEED_MIN_GOOD, minRatioTarget, minAbsTarget);
+  let best: FasterCandidate | null = null;
+  for (const item of probed) {
+    if (!item.result.ok) continue;
+    const bps = item.result.bytesPerSec;
+    if (bps >= threshold && (!best || bps > best.bytesPerSec)) {
+      best = { index: item.index, candidate: item.candidate, bytesPerSec: bps };
     }
   }
   return best;

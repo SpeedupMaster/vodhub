@@ -1,4 +1,4 @@
-import { speedKey, type PlayCandidate, type PlayInfo } from '@vodhub/shared';
+import { SPEED_MAX_PLAUSIBLE, speedKey, type PlayCandidate, type PlayInfo } from '@vodhub/shared';
 import Hls, { ErrorDetails, ErrorTypes, Events } from 'hls.js';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue';
 import { api, type HistoryInput } from '../api.ts';
@@ -44,6 +44,8 @@ export interface UseHlsPlayerOptions {
   onIntroAutoSkipped?: (introSec: number) => void;
   /** 播放中连续缓冲超时回调（触发智能切源建议条） */
   onLongStall?: () => void;
+  /** 分片下载实测速度回调（用于慢速线路自动后台探测备用线） */
+  onSpeedSample?: (bps: number) => void;
   /** Esc 优先关闭已打开的浮层或抽屉；返回 true 表示已消费 */
   onEscape?: () => boolean;
 }
@@ -318,12 +320,23 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
         h.on(Events.MANIFEST_LOADED, readAds);
         h.on(Events.LEVEL_LOADED, readAds);
       }
-      // 播放时顺便记下分片下载速度（太小的分片主要是延迟，不算）
+      // 播放时顺便记下分片下载速度（排除太小的分片以及命中浏览器磁盘/内存缓存导致的极短耗时假高值）
       const sampleKey = speedKey(c.sourceId, url !== c.rawUrl);
       h.on(Events.FRAG_LOADED, (_e, data) => {
         const st = data.frag.stats;
         const ms = st.loading.end - st.loading.start;
-        if (st.loaded >= 256 * 1024 && ms > 0) saveSpeed(sampleKey, st.loaded / (ms / 1000));
+        if (st.loaded < 256 * 1024 || ms < 40) return;
+        const fragUrl = data.frag.url;
+        if (fragUrl && typeof performance !== 'undefined' && typeof performance.getEntriesByName === 'function') {
+          const entries = performance.getEntriesByName(fragUrl, 'resource') as PerformanceResourceTiming[];
+          const last = entries.at(-1);
+          if (last && last.transferSize === 0 && last.decodedBodySize > 0) return;
+        }
+        const bps = st.loaded / (ms / 1000);
+        if (bps <= SPEED_MAX_PLAUSIBLE) {
+          saveSpeed(sampleKey, bps);
+          opts.onSpeedSample?.(bps);
+        }
       });
       // 暂停态 seek 到去广告断点附近时，新分片缓冲好后若目标点落在微小空洞前，主动对齐到已缓冲起点让浏览器立刻出帧
       h.on(Events.FRAG_BUFFERED, () => {

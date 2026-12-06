@@ -14,8 +14,9 @@ import SettingsPopover from '../components/play/SettingsPopover.vue';
 import { useHlsPlayer } from '../composables/useHlsPlayer.ts';
 import { useLineSpeed } from '../composables/useLineSpeed.ts';
 import { fmtClock } from '../lib/clock.ts';
-import { loadSpeeds, syncIfDue, within } from '../lib/linePrefs.ts';
+import { loadSpeeds } from '../lib/linePrefs.ts';
 import {
+  evaluateSlowSample,
   hasMultipleEpisodes,
   isSingleMovie,
   pickFasterCandidate,
@@ -24,8 +25,6 @@ import {
 } from '../lib/playMode.ts';
 import { speedText } from '../lib/speedtest.ts';
 
-/** 同步测速记录最多等这么久，慢了就先用本机的记录起播 */
-const SYNC_WAIT_MS = 1_500;
 const PREFS_KEY = 'vh.player';
 const NEXT_COUNTDOWN_SEC = 5;
 
@@ -164,6 +163,7 @@ const player = useHlsPlayer({
   onToggleSide: toggleSide,
   onIntroAutoSkipped: showIntroUndoToast,
   onLongStall: onLongStallDetected,
+  onSpeedSample: onFragSpeedSample,
   onEscape: closeAllPopovers,
 });
 
@@ -202,12 +202,17 @@ const {
 
 const candidates = computed(() => info.value?.candidates ?? []);
 const currentLineId = computed(() => current.value?.lineId);
-const { speed, speedBusy, preferred, syncSpeedsOn, fastest, speedTest, cancelSpeed, resetSpeed, toggleSpeedSync, forgetSpeeds } = useLineSpeed({
+const { speed, speedBusy, preferred, fastest, speedTest, probeBackups, cancelProbe, cancelSpeed, resetSpeed } = useLineSpeed({
   candidates,
   currentLineId,
   usesProxy,
   showToast,
 });
+
+const manualLinePicked = ref(false);
+const autoProbed = ref(false);
+let slowStreak = 0;
+let lastLiveBps = 0;
 
 const videoId = computed(() => Number(route.params.id));
 const episodeLine = computed(() => {
@@ -315,14 +320,52 @@ function onStageClick() {
   player.onPlayerClick();
 }
 
+async function triggerAutoProbe(currentBps: number) {
+  if (!prefs.preferFast || manualLinePicked.value || autoProbed.value || speedBusy.value) return;
+  if (candidates.value.length <= 1 || state.value !== 'ready') return;
+  autoProbed.value = true;
+  const seq = loadSeq;
+  const startIdx = candIdx.value;
+  const best = await probeBackups(startIdx, currentBps);
+  if (!best || seq !== loadSeq || manualLinePicked.value || candIdx.value !== startIdx || state.value !== 'ready') return;
+  const prevLabel = current.value?.label ?? '当前线路';
+  const prevSpeed = currentBps > 0 ? `（${speedText(currentBps)}）` : '';
+  stallFaster.value = null;
+  player.pick(best.index);
+  preferred.value = best.candidate.lineId;
+  const msg = `${prevLabel}较慢${prevSpeed}，已自动切换至 ${best.candidate.label}（${speedText(best.bytesPerSec)}）`;
+  switchedNotice.value = msg;
+  showToast(msg);
+}
+
+function onFragSpeedSample(bps: number) {
+  lastLiveBps = bps;
+  const res = evaluateSlowSample(slowStreak, bps);
+  slowStreak = res.streak;
+  if (res.slow) void triggerAutoProbe(bps);
+}
+
+function onManualPick(i: number) {
+  cancelProbe();
+  manualLinePicked.value = true;
+  stallFaster.value = null;
+  player.pick(i);
+}
+
 function onLongStallDetected() {
   const picked = pickFasterCandidate(candidates.value, candIdx.value, speed.value, loadSpeeds(), usesProxy);
-  if (picked) stallFaster.value = picked;
+  if (picked) {
+    stallFaster.value = picked;
+    return;
+  }
+  void triggerAutoProbe(lastLiveBps > 0 ? lastLiveBps : 128 * 1024);
 }
 
 function switchToStallFaster() {
   const f = stallFaster.value;
   if (!f) return;
+  cancelProbe();
+  manualLinePicked.value = true;
   stallFaster.value = null;
   player.pick(f.index);
 }
@@ -374,6 +417,10 @@ async function load() {
   mobileSheet.value = null;
   introUndoSec.value = null;
   stallFaster.value = null;
+  manualLinePicked.value = false;
+  autoProbed.value = false;
+  slowStreak = 0;
+  lastLiveBps = 0;
   descOpen.value = false;
   if (detail.value?.video.id !== videoId.value) {
     similar.value = [];
@@ -386,7 +433,6 @@ async function load() {
   error.value = '';
   const ep = typeof route.query.ep === 'string' ? route.query.ep : undefined;
   const line = route.query.line ? Number(route.query.line) : undefined;
-  const synced = prefs.preferFast && line == null ? syncIfDue() : null;
   try {
     const [fetched, d] = await Promise.all([
       api.play(videoId.value, ep, line),
@@ -396,10 +442,6 @@ async function load() {
     let p = fetched;
     preferred.value = null;
     if (prefs.preferFast && line == null) {
-      if (synced) {
-        await within(synced, SYNC_WAIT_MS);
-        if (seq !== loadSeq) return;
-      }
       const r = preferFastest(
         p.candidates,
         (c) => speedKey(c.sourceId, prefs.adFilter && c.adFiltered),
@@ -649,13 +691,10 @@ onBeforeUnmount(() => {
                   :fastest="fastest"
                   :preferred="preferred"
                   :prefer-fast="prefs.preferFast"
-                  :sync-speeds-on="syncSpeedsOn"
-                  @pick="player.pick"
+                  @pick="onManualPick"
                   @speed-test="speedTest"
                   @cancel-speed="cancelSpeed"
                   @update:prefer-fast="prefs.preferFast = $event"
-                  @toggle-speed-sync="toggleSpeedSync"
-                  @forget-speeds="forgetSpeeds"
                   @close="desktopPop = null"
                 />
               </div>
@@ -984,7 +1023,6 @@ onBeforeUnmount(() => {
       :fastest="fastest"
       :preferred="preferred"
       :prefer-fast="prefs.preferFast"
-      :sync-speeds-on="syncSpeedsOn"
       :skip="skip"
       :skip-enabled="prefs.skip"
       :ad-filter="prefs.adFilter"
@@ -997,11 +1035,9 @@ onBeforeUnmount(() => {
       @update:prefer-fast="prefs.preferFast = $event"
       @update:skip-enabled="prefs.skip = $event"
       @update:auto-next="prefs.autoNext = $event"
-      @pick="player.pick"
+      @pick="onManualPick"
       @speed-test="speedTest"
       @cancel-speed="cancelSpeed"
-      @toggle-speed-sync="toggleSpeedSync"
-      @forget-speeds="forgetSpeeds"
       @toggle-ad-filter="player.toggleAdFilter"
       @seek="player.seekTo"
       @save-prefs="savePrefs"

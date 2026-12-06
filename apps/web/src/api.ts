@@ -1,7 +1,5 @@
 import type {
   CategoryPurgeResult,
-  SpeedBook,
-  SpeedSync,
   OffsiteInfo,
   OffsiteInput,
   FavoriteFolder,
@@ -172,8 +170,6 @@ export const api = {
     twoFactorEnable: (code: string) => request<{ codes: string[] }>('POST', '/api/account/2fa/enable', { code }),
     twoFactorDisable: (password: string, code: string) => request<{ ok: true }>('POST', '/api/account/2fa/disable', { password, code }),
     recoveryCodes: (code: string) => request<{ codes: string[] }>('POST', '/api/account/2fa/recovery', { code }),
-    syncLineSpeeds: (book: SpeedBook) => request<SpeedSync>('POST', '/api/account/line-speeds', { book }),
-    clearLineSpeeds: () => request<SpeedSync>('DELETE', '/api/account/line-speeds'),
   },
 
   categories: () => request<Category[]>('GET', '/api/categories'),

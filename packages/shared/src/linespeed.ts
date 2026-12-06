@@ -1,5 +1,5 @@
 /**
- * 本机线路速度记录（M9）：前端存在 localStorage；打开“在我的设备间同步”后才合并到服务器（M11）。
+ * 本机线路速度记录：前端存在 localStorage。
  * 按“源 + 走代理 / 直连”记录：同一个源换一集，通常还是同一个 CDN；走代理时测的是服务器中转的速度，和直连不是一回事。
  */
 
@@ -18,19 +18,24 @@ export type SpeedBook = Record<string, SpeedSample>;
 export const SPEED_TTL_MS = 14 * 24 * 3600_000;
 /** 至少这么快才值得为它调整线路顺序（约 2 Mbps，够看 1080p） */
 export const SPEED_MIN_GOOD = 256 * 1024;
+/** 单路公网点播分片合理速度上限（64 MB/s ≈ 512 Mbps）；超出通常是浏览器磁盘/内存缓存命中导致的假高值 */
+export const SPEED_MAX_PLAUSIBLE = 64 * 1024 * 1024;
 /** 比原本排第一的线路快这么多倍才调整 */
 export const SPEED_ADVANTAGE = 1.25;
 const MAX_ENTRIES = 200;
 
 export const speedKey = (sourceId: number, proxied: boolean) => `${sourceId}:${proxied ? 'p' : 'd'}`;
 
-const fresh = (s: SpeedSample | undefined, now: number): s is SpeedSample => !!s && now - s.at < SPEED_TTL_MS;
+const fresh = (s: SpeedSample | undefined, now: number): s is SpeedSample =>
+  !!s && now - s.at < SPEED_TTL_MS && Number.isFinite(s.bps) && s.bps >= 0 && s.bps <= SPEED_MAX_PLAUSIBLE;
 
 /**
  * 记一次速度。alpha 是新样本的权重：手动测速 0.7，播放时被动采样 0.3。
  * bps 为 0 表示这次失败：把记录减半，不直接清零（偶尔一次失败不代表这条线路不行）。
+ * 超过 SPEED_MAX_PLAUSIBLE 的异常极值（如命中本地缓存）直接忽略，避免污染均值。
  */
 export function recordSpeed(book: SpeedBook, key: string, bps: number, now: number, alpha = 0.3): SpeedBook {
+  if (!Number.isFinite(bps) || bps > SPEED_MAX_PLAUSIBLE) return pruneSpeeds(book, now);
   const old = book[key];
   let next: SpeedSample;
   if (!fresh(old, now)) next = { bps: Math.max(0, bps), at: now, n: 1 };
@@ -78,29 +83,4 @@ export function preferFastest<T>(
   const firstBps = bpsOf(first);
   if (firstBps != null && usable(first) && bestBps < firstBps * SPEED_ADVANTAGE) return { order: cands, moved: null };
   return { order: [best, ...cands.filter((c) => c !== best)], moved: best };
-}
-
-// ---------------------------------------------------------------- 多设备同步（M11）
-
-/** 服务器上同一账号的测速记录：各台设备打开同步后合并到这里 */
-export interface SpeedSync {
-  book: SpeedBook;
-  /** 最近一次“清除测速记录”的时间（毫秒）；比它早的记录不再采用，避免别的设备把清掉的记录又传回来 */
-  clearedAt: number | null;
-}
-
-/**
- * 合并两份记录：同一条线路取较新的那次（时间相同取样本多的），比 clearedAt 早的丢掉，再按过期 / 数量裁剪。
- * 满足交换律和幂等，几台设备按任意顺序同步结果都一样。
- */
-export function mergeSpeeds(a: SpeedBook, b: SpeedBook, now: number, clearedAt: number | null = null): SpeedBook {
-  const out: SpeedBook = {};
-  for (const book of [a, b]) {
-    for (const [k, s] of Object.entries(book)) {
-      if (clearedAt != null && s.at <= clearedAt) continue;
-      const cur = out[k];
-      if (!cur || s.at > cur.at || (s.at === cur.at && (s.n > cur.n || (s.n === cur.n && s.bps > cur.bps)))) out[k] = s;
-    }
-  }
-  return pruneSpeeds(out, now);
 }

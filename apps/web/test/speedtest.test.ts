@@ -137,6 +137,28 @@ describe('speedtest', () => {
     expect(res.bytesPerSec).toBeGreaterThan(0);
   });
 
+  it('respects custom maxBytes cap for lightweight background probing', async () => {
+    const playlist = '#EXTM3U\n#EXTINF:5.0,\nseg0.ts\n';
+    let chunksServed = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksServed++;
+        controller.enqueue(new Uint8Array(64 * 1024));
+        if (chunksServed >= 20) controller.close();
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) =>
+        String(input).endsWith('.m3u8') ? new Response(playlist, { status: 200 }) : new Response(body, { status: 200 }),
+      ),
+    );
+
+    const res = await measure('http://cdn.test/hls/index.m3u8', new AbortController().signal, { maxBytes: 128 * 1024 });
+    expect(res.ok).toBe(true);
+    expect(chunksServed).toBeLessThanOrEqual(4);
+  });
+
   it('reports network TypeError cleanly', async () => {
     vi.stubGlobal(
       'fetch',

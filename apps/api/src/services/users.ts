@@ -13,7 +13,6 @@ import {
   favorites,
   invites,
   keywordSubs,
-  lineSpeeds,
   notifications,
   notifyPrefs,
   pushChannels,
@@ -569,7 +568,7 @@ export class UsersService {
   async adminDelete(actorKey: string, key: string) {
     await this.target(actorKey, key);
     await this.db.transaction(async (tx) => {
-      for (const t of [watchHistory, videoPrefs, subscriptions, keywordSubs, notifications, emailCodes, pushChannels, notifyPrefs, favorites, favoriteFolders, watchDays, userSessions, lineSpeeds]) {
+      for (const t of [watchHistory, videoPrefs, subscriptions, keywordSubs, notifications, emailCodes, pushChannels, notifyPrefs, favorites, favoriteFolders, watchDays, userSessions]) {
         await tx.delete(t).where(eq(t.userKey, key));
       }
       await tx.delete(users).where(eq(users.key, key));
