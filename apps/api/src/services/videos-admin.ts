@@ -1,8 +1,9 @@
-import { escapeLike, normalizeTitle, stripVersionSuffix, type AdminVideoDetail, type AdminVideoRow, type Paged } from '@vodhub/shared';
+import { escapeLike, normalizeTitle, stripVersionSuffix, type AdminVideoDetail, type AdminVideoRow, type MergeMode, type Paged } from '@vodhub/shared';
 import { and, desc, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 import { titlePinyin } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
 import { AppError } from '../errors.ts';
+import { planMergedMetadata } from './video-merge-plan.ts';
 import {
   categories,
   episodes,
@@ -127,15 +128,36 @@ export class VideosAdminService {
     };
   }
 
-  /** 把 fromId 合并进 targetId：片源、观看记录、个人设置都转过去，fromId 的片名记为别名 */
-  async merge(targetId: number, fromId: number) {
+  /** 把 fromId 合并进 targetId：片源、观看记录、个人设置都转过去；smart 模式下自动互补融合元数据 */
+  async merge(targetId: number, fromId: number, opts: { mode?: MergeMode } = {}) {
     if (targetId === fromId) throw new VideoAdminError('不能和自己合并');
+    const mode: MergeMode = opts.mode ?? 'smart';
     await this.db.transaction(async (txRaw) => {
       const tx = txRaw as unknown as Db;
       const found = await tx.select().from(videos).where(inArray(videos.id, [targetId, fromId]));
       const target = found.find((v) => v.id === targetId);
       const from = found.find((v) => v.id === fromId);
       if (!target || !from) throw new VideoAdminError('影片不存在');
+
+      let smartPatch: Partial<typeof videos.$inferInsert> | null = null;
+      if (mode === 'smart') {
+        const [cats, weightRows] = await Promise.all([
+          tx.select({ id: categories.id, slug: categories.slug, name: categories.name }).from(categories),
+          tx
+            .select({ videoId: videoSources.videoId, maxWeight: sql<number>`coalesce(max(${sources.weight}), 0)::int` })
+            .from(videoSources)
+            .innerJoin(sources, eq(sources.id, videoSources.sourceId))
+            .where(inArray(videoSources.videoId, [targetId, fromId]))
+            .groupBy(videoSources.videoId),
+        ]);
+        const weights = new Map(weightRows.map((r) => [r.videoId, r.maxWeight]));
+        smartPatch = planMergedMetadata(target, from, {
+          slugById: new Map(cats.map((c) => [c.id, c.slug])),
+          nameById: new Map(cats.map((c) => [c.id, c.name])),
+          targetWeight: weights.get(targetId) ?? 0,
+          fromWeight: weights.get(fromId) ?? 0,
+        }).patch;
+      }
 
       await tx.update(videoSources).set({ videoId: targetId }).where(eq(videoSources.videoId, fromId));
       // 观看记录：目标影片已有记录的保留目标的，没有的转过去
@@ -181,8 +203,12 @@ export class VideosAdminService {
       await tx.update(episodeUpdates).set({ videoId: targetId }).where(eq(episodeUpdates.videoId, fromId));
       await tx.delete(mergeCandidates).where(or(eq(mergeCandidates.videoId, fromId), eq(mergeCandidates.targetId, fromId)));
 
-      const aliases = [...new Set([...target.aliases, ...from.aliases, from.title].filter((a) => a && a !== target.title))];
-      await tx.update(videos).set({ aliases }).where(eq(videos.id, targetId));
+      if (smartPatch) {
+        await tx.update(videos).set(smartPatch).where(eq(videos.id, targetId));
+      } else {
+        const aliases = [...new Set([...target.aliases, ...from.aliases, from.title].filter((a) => a && a !== target.title))];
+        await tx.update(videos).set({ aliases }).where(eq(videos.id, targetId));
+      }
       await tx.delete(videos).where(eq(videos.id, fromId));
       await recomputeLatest(tx, targetId);
     });

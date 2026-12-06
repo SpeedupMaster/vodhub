@@ -1,8 +1,17 @@
-import { seasonOf, titleSimilarity, type MergeCandidateItem, type MergeCandidateList, type MergeSide } from '@vodhub/shared';
+import {
+  seasonOf,
+  titleSimilarity,
+  type MergeBatchResult,
+  type MergeCandidateItem,
+  type MergeCandidateList,
+  type MergeMode,
+  type MergeSide,
+} from '@vodhub/shared';
 import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { categories, mergeCandidates, sources, videoSources, videos } from '../db/schema.ts';
 import type { SettingsService } from './settings.ts';
+import { classifyMergeSafety, cleanDoubanId, extractPeopleSet, planMergedMetadata } from './video-merge-plan.ts';
 import { VideoAdminError, type VideosAdminService } from './videos-admin.ts';
 
 /** 综合分达到这个值才进入待确认队列 */
@@ -15,15 +24,9 @@ type VideoRow = Pick<
   'id' | 'title' | 'titleNorm' | 'titlePinyin' | 'year' | 'categoryId' | 'director' | 'actors' | 'doubanId'
 >;
 
-const people = (s: string | null) =>
-  new Set(
-    (s ?? '')
-      .split(/[,，/、|;；\s]+/)
-      .map((x) => x.trim())
-      .filter((x) => x.length > 1 && !/^(未知|内详|不详|其他)$/.test(x)),
-  );
+const people = (s: string | null) => extractPeopleSet(s);
 
-const validDouban = (s: string | null) => (s && /^\d{5,}$/.test(s) ? s : null);
+const validDouban = (s: string | null) => cleanDoubanId(s);
 
 /**
  * 计算两部影片是同一部的可能性。返回 null 表示肯定不是（不同季、不同豆瓣 ID）。
@@ -182,7 +185,7 @@ export class MergeService {
     return row?.n ?? 0;
   }
 
-  async list(limit = 100): Promise<MergeCandidateList> {
+  async list(limit = 200): Promise<MergeCandidateList> {
     const rows = await this.db
       .select()
       .from(mergeCandidates)
@@ -190,55 +193,86 @@ export class MergeService {
       .orderBy(desc(mergeCandidates.score), desc(mergeCandidates.id))
       .limit(limit);
     const ids = [...new Set(rows.flatMap((r) => [r.videoId, r.targetId]))];
+    const videoRows = new Map<number, typeof videos.$inferSelect>();
     const sides = new Map<number, MergeSide>();
+    const weights = new Map<number, number>();
+    const slugById = new Map<number, string>();
+    const nameById = new Map<number, string>();
+
     if (ids.length) {
-      const [vs, srcs] = await Promise.all([
+      const [cats, vs, srcs] = await Promise.all([
+        this.db.select({ id: categories.id, slug: categories.slug, name: categories.name }).from(categories),
+        this.db.select().from(videos).where(inArray(videos.id, ids)),
         this.db
-          .select({
-            id: videos.id,
-            title: videos.title,
-            year: videos.year,
-            area: videos.area,
-            category: categories.name,
-            director: videos.director,
-            actors: videos.actors,
-            latestEp: videos.latestEp,
-            totalEps: videos.totalEps,
-            doubanId: videos.doubanId,
-          })
-          .from(videos)
-          .leftJoin(categories, eq(categories.id, videos.categoryId))
-          .where(inArray(videos.id, ids)),
-        this.db
-          .select({ videoId: videoSources.videoId, name: sources.name, remoteTitle: videoSources.remoteTitle })
+          .select({ videoId: videoSources.videoId, name: sources.name, remoteTitle: videoSources.remoteTitle, weight: sources.weight })
           .from(videoSources)
           .innerJoin(sources, eq(sources.id, videoSources.sourceId))
           .where(inArray(videoSources.videoId, ids)),
       ]);
+      for (const c of cats) {
+        slugById.set(c.id, c.slug);
+        nameById.set(c.id, c.name);
+      }
+      for (const s of srcs) {
+        weights.set(s.videoId, Math.max(weights.get(s.videoId) ?? 0, s.weight));
+      }
       for (const v of vs) {
+        videoRows.set(v.id, v);
         sides.set(v.id, {
-          ...v,
+          id: v.id,
+          title: v.title,
+          year: v.year,
+          area: v.area,
+          category: v.categoryId != null ? (nameById.get(v.categoryId) ?? null) : null,
+          director: v.director,
+          actors: v.actors,
+          latestEp: v.latestEp,
+          totalEps: v.totalEps,
+          doubanId: v.doubanId,
           sources: srcs.filter((s) => s.videoId === v.id).map((s) => (s.remoteTitle === v.title ? s.name : `${s.name}（${s.remoteTitle}）`)),
         });
       }
     }
+
     const items: MergeCandidateItem[] = rows
-      .filter((r) => sides.has(r.videoId) && sides.has(r.targetId))
-      .map((r) => ({
-        id: r.id,
-        score: r.score,
-        reasons: r.reasons,
-        createdAt: r.createdAt.toISOString(),
-        video: sides.get(r.videoId)!,
-        target: sides.get(r.targetId)!,
-      }));
+      .filter((r) => videoRows.has(r.videoId) && videoRows.has(r.targetId))
+      .map((r) => {
+        const videoRow = videoRows.get(r.videoId)!;
+        const targetRow = videoRows.get(r.targetId)!;
+        const live = scorePair(videoRow, targetRow);
+        const liveScore = live ? live.score : 0;
+        const liveReasons = live ? live.reasons : ['豆瓣 ID 或季数已产生冲突'];
+        const safety = classifyMergeSafety({
+          score: live ? live.score : null,
+          reasons: liveReasons,
+          target: targetRow,
+          video: videoRow,
+        });
+        const plan = planMergedMetadata(targetRow, videoRow, {
+          slugById,
+          nameById,
+          targetWeight: weights.get(targetRow.id) ?? 0,
+          fromWeight: weights.get(videoRow.id) ?? 0,
+        });
+        return {
+          id: r.id,
+          score: liveScore,
+          reasons: liveReasons,
+          safe: safety.safe,
+          cautionReasons: safety.cautionReasons,
+          preview: plan.preview,
+          createdAt: r.createdAt.toISOString(),
+          video: sides.get(r.videoId)!,
+          target: sides.get(r.targetId)!,
+        };
+      });
     return { items, pending: await this.pendingCount() };
   }
 
   /**
    * merge：把新影片并入已有影片（keep = 'video' 时反过来，保留新影片）；reject：确认不是同一部，以后不再提示
    */
-  async resolve(id: number, action: 'merge' | 'reject', keep: 'target' | 'video' = 'target') {
+  async resolve(id: number, action: 'merge' | 'reject', keep: 'target' | 'video' = 'target', mode: MergeMode = 'smart') {
     const [c] = await this.db.select().from(mergeCandidates).where(eq(mergeCandidates.id, id));
     if (!c) throw new VideoAdminError('这条待确认记录不存在（可能已经处理过）');
     if (c.status !== 'pending') throw new VideoAdminError('这条记录已经处理过了');
@@ -248,8 +282,44 @@ export class MergeService {
     }
     const [targetId, fromId] = keep === 'target' ? [c.targetId, c.videoId] : [c.videoId, c.targetId];
     await this.db.update(mergeCandidates).set({ status: 'merged', resolvedAt: new Date() }).where(eq(mergeCandidates.id, id));
-    await this.videosAdmin.merge(targetId, fromId);
+    await this.videosAdmin.merge(targetId, fromId, { mode });
     return { ok: true, videoId: targetId };
+  }
+
+  /** 批量处理待确认候选：逐条独立事务，因连锁合并已失效的记录自动跳过计入 skipped */
+  async resolveBatch(ids: number[], action: 'merge' | 'reject', mode: MergeMode = 'smart'): Promise<MergeBatchResult> {
+    const uniqueIds = [...new Set(ids)];
+    let merged = 0;
+    let rejected = 0;
+    let skipped = 0;
+    const failed: { id: number; error: string }[] = [];
+
+    for (const id of uniqueIds) {
+      const [c] = await this.db.select().from(mergeCandidates).where(eq(mergeCandidates.id, id));
+      if (!c || c.status !== 'pending') {
+        skipped++;
+        continue;
+      }
+      if (action === 'merge') {
+        const existing = await this.db
+          .select({ id: videos.id })
+          .from(videos)
+          .where(inArray(videos.id, [c.targetId, c.videoId]));
+        if (existing.length < 2) {
+          skipped++;
+          continue;
+        }
+      }
+      try {
+        await this.resolve(id, action, 'target', mode);
+        if (action === 'merge') merged++;
+        else rejected++;
+      } catch (err) {
+        failed.push({ id, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
+    return { ok: true, merged, rejected, skipped, failed, pending: await this.pendingCount() };
   }
 }
 

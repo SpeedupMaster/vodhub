@@ -1,0 +1,529 @@
+import type { MergeBatchResult, MergeCandidateList } from '@vodhub/shared';
+import { eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.ts';
+import { Collector, type Logger } from '../src/collector/collector.ts';
+import { openDb, type DbHandle } from '../src/db/client.ts';
+import { categories, mergeCandidates, sources, videoSources, videos } from '../src/db/schema.ts';
+import { seed } from '../src/db/seed.ts';
+import {
+  classifyMergeSafety,
+  cleanDoubanId,
+  cleanMetaValue,
+  extractPeopleSet,
+  mergeDelimitedList,
+  pickBestCategory,
+  pickBestTitle,
+  planMergedMetadata,
+  type MergeableVideo,
+} from '../src/services/video-merge-plan.ts';
+
+function makeVideo(overrides: Partial<MergeableVideo> = {}): MergeableVideo {
+  return {
+    id: 1,
+    title: '测试影片',
+    aliases: [],
+    year: 2024,
+    area: '中国大陆',
+    lang: '国语',
+    categoryId: 1,
+    genres: '剧情',
+    director: null,
+    actors: null,
+    description: null,
+    poster: null,
+    remarks: null,
+    isFinished: false,
+    totalEps: null,
+    latestEp: 1,
+    doubanId: null,
+    tmdbStatus: null,
+    tmdbId: null,
+    tmdbType: null,
+    tmdbSeason: null,
+    tmdbTitle: null,
+    tmdbSyncedAt: null,
+    rating: null,
+    tmdbPoster: null,
+    backdrop: null,
+    tmdbOverview: null,
+    tmdbCast: null,
+    airDates: null,
+    ...overrides,
+  };
+}
+
+describe('cleanMetaValue & cleanDoubanId & extractPeopleSet', () => {
+  it('filters placeholder strings and trims valid values', () => {
+    for (const bad of ['', '   ', '暂无', '未知', '内详', '不详', '其他', '其它', '无', '佚名', '群星', 'N/A', 'none', 'Unknown', '-', '—', '/']) {
+      expect(cleanMetaValue(bad)).toBeNull();
+    }
+    expect(cleanMetaValue('  Jo Hyo-jin,Im Hyung-taek  ')).toBe('Jo Hyo-jin,Im Hyung-taek');
+  });
+
+  it('validates doubanId to >=5 digits only', () => {
+    expect(cleanDoubanId('10509888')).toBe('10509888');
+    expect(cleanDoubanId(' 10509888 ')).toBe('10509888');
+    expect(cleanDoubanId('0')).toBeNull();
+    expect(cleanDoubanId('1234')).toBeNull();
+    expect(cleanDoubanId('暂无')).toBeNull();
+  });
+
+  it('extracts deduplicated people tokens while stripping placeholders', () => {
+    const s = extractPeopleSet('暂无, 李光洙 / 河东勋、未知、刘在石');
+    expect([...s]).toEqual(['李光洙', '河东勋', '刘在石']);
+  });
+});
+
+describe('pickBestTitle', () => {
+  it('prefers cleaner title without trailing year clutter (Running Man2022 -> Running Man)', () => {
+    const res = pickBestTitle(
+      makeVideo({ title: 'Running Man2022', year: 2010 }),
+      makeVideo({ id: 2, title: 'Running Man', year: 2010 }),
+    );
+    expect(res.title).toBe('Running Man');
+    expect(res.from).toBe('video');
+  });
+
+  it('does not strip legitimate dash-year titles like 苗寨秘事—1935', () => {
+    const res = pickBestTitle(
+      makeVideo({ title: '苗寨秘事—1935', year: 2026 }),
+      makeVideo({ id: 2, title: '苗寨秘事—1935', year: 2026 }),
+    );
+    expect(res.title).toBe('苗寨秘事—1935');
+    expect(res.from).toBe('same');
+  });
+
+  it('prefers TMDB-matched side title when only one side is matched', () => {
+    const res = pickBestTitle(
+      makeVideo({ title: '葬送的芙莉莲HD', tmdbStatus: null }),
+      makeVideo({ id: 2, title: '葬送的芙莉莲', tmdbStatus: 'matched', tmdbTitle: '葬送的芙莉莲' }),
+    );
+    expect(res.title).toBe('葬送的芙莉莲');
+    expect(res.from).toBe('video');
+  });
+});
+
+describe('pickBestCategory', () => {
+  const slugById = new Map<number, string>([
+    [1, 'tv'],
+    [2, 'movie'],
+    [3, 'variety'],
+    [4, 'anime'],
+  ]);
+
+  it('prefers non-movie when combined latestEp > 1', () => {
+    const res = pickBestCategory({
+      targetCatId: 2,
+      fromCatId: 1,
+      targetTmdbType: null,
+      fromTmdbType: null,
+      maxLatestEp: 24,
+      targetRemarks: 'HD',
+      fromRemarks: '更新至24集',
+      targetWeight: 100,
+      fromWeight: 10,
+      slugById,
+    });
+    expect(res.categoryId).toBe(1);
+    expect(res.from).toBe('video');
+  });
+
+  it('prefers movie for single-episode film remarks (HD/正片) over tv', () => {
+    const res = pickBestCategory({
+      targetCatId: 1,
+      fromCatId: 2,
+      targetTmdbType: null,
+      fromTmdbType: null,
+      maxLatestEp: 1,
+      targetRemarks: 'HD国语',
+      fromRemarks: 'HD',
+      targetWeight: 10,
+      fromWeight: 10,
+      slugById,
+    });
+    expect(res.categoryId).toBe(2);
+    expect(res.from).toBe('video');
+  });
+
+  it('breaks single-episode neutral ties by source weight, then keeps target', () => {
+    const res = pickBestCategory({
+      targetCatId: 2,
+      fromCatId: 1,
+      targetTmdbType: null,
+      fromTmdbType: null,
+      maxLatestEp: 1,
+      targetRemarks: null,
+      fromRemarks: null,
+      targetWeight: 50,
+      fromWeight: 10,
+      slugById,
+    });
+    expect(res.categoryId).toBe(2);
+    expect(res.from).toBe('target');
+  });
+
+  it('trusts TMDB type over heuristics when one side is matched', () => {
+    const res = pickBestCategory({
+      targetCatId: 1,
+      fromCatId: 2,
+      targetTmdbType: null,
+      fromTmdbType: 'movie',
+      maxLatestEp: 1,
+      targetRemarks: '全1集',
+      fromRemarks: null,
+      targetWeight: 100,
+      fromWeight: 1,
+      slugById,
+    });
+    expect(res.categoryId).toBe(2);
+    expect(res.from).toBe('video');
+  });
+});
+
+describe('mergeDelimitedList', () => {
+  it('merges complementary lists without duplicates or placeholders and respects cap', () => {
+    expect(mergeDelimitedList('暂无', 'Jo Hyo-jin,Im Hyung-taek', 6)).toEqual({
+      value: 'Jo Hyo-jin,Im Hyung-taek',
+      from: 'video',
+    });
+    expect(mergeDelimitedList('刘在石,李光洙', '李光洙,河东勋,未知,金钟国', 4)).toEqual({
+      value: '刘在石,李光洙,河东勋,金钟国',
+      from: 'merged',
+    });
+  });
+});
+
+describe('planMergedMetadata — real screenshot cases & TMDB atomicity', () => {
+  const slugById = new Map<number, string>([
+    [1, 'tv'],
+    [2, 'movie'],
+    [3, 'variety'],
+    [4, 'anime'],
+  ]);
+  const nameById = new Map<number, string>([
+    [1, '电视剧'],
+    [2, '电影'],
+    [3, '综艺'],
+    [4, '动漫'],
+  ]);
+
+  it('fuses Running Man2022 (#47) + Running Man (#4172) into clean title, director, doubanId, merged cast', () => {
+    const target = makeVideo({
+      id: 47,
+      title: 'Running Man2022',
+      year: 2010,
+      categoryId: 3,
+      area: '韩国',
+      director: '暂无',
+      actors: '宋仲基,李光洙,金钟国',
+      latestEp: 240,
+      doubanId: null,
+    });
+    const from = makeVideo({
+      id: 4172,
+      title: 'Running Man',
+      year: 2010,
+      categoryId: 3,
+      area: '韩国',
+      director: 'Jo Hyo-jin,Im Hyung-taek,Kim Ju-hyung',
+      actors: '刘在石,李光洙,河东勋,金钟国',
+      latestEp: 143,
+      doubanId: '10509888',
+    });
+
+    const plan = planMergedMetadata(target, from, {
+      slugById,
+      nameById,
+      targetWeight: 10,
+      fromWeight: 10,
+    });
+
+    expect(plan.patch.title).toBe('Running Man');
+    expect(plan.patch.aliases).toContain('Running Man2022');
+    expect(plan.patch.aliases).not.toContain('Running Man');
+    expect(plan.patch.director).toBe('Jo Hyo-jin,Im Hyung-taek,Kim Ju-hyung');
+    expect(plan.patch.doubanId).toBe('10509888');
+    expect(plan.patch.actors).toBe('宋仲基,李光洙,金钟国,刘在石,河东勋');
+    expect(plan.preview.fields.title).toBe('video');
+    expect(plan.preview.fields.director).toBe('video');
+    expect(plan.preview.fields.doubanId).toBe('video');
+    expect(plan.preview.fields.actors).toBe('merged');
+  });
+
+  it('copies TMDB bundle atomically from secondary side when target is unmatched, and never mixes two bundles', () => {
+    const syncedAt = new Date('2026-12-01T00:00:00Z');
+    const target = makeVideo({ id: 10, tmdbStatus: null, tmdbId: null, rating: null, backdrop: null });
+    const from = makeVideo({
+      id: 20,
+      tmdbStatus: 'matched',
+      tmdbId: 999,
+      tmdbType: 'tv',
+      tmdbSeason: 1,
+      tmdbTitle: '标准片名',
+      tmdbSyncedAt: syncedAt,
+      rating: 8.8,
+      tmdbPoster: '/p.jpg',
+      backdrop: '/b.jpg',
+      tmdbOverview: 'TMDB 简介',
+      tmdbCast: '张三,李四',
+      airDates: [{ ep: 1, date: '2026-01-01' }],
+    });
+
+    const plan = planMergedMetadata(target, from, { slugById, nameById, targetWeight: 10, fromWeight: 10 });
+    expect(plan.patch.tmdbStatus).toBe('matched');
+    expect(plan.patch.tmdbId).toBe(999);
+    expect(plan.patch.rating).toBe(8.8);
+    expect(plan.patch.backdrop).toBe('/b.jpg');
+    expect(plan.patch.airDates).toEqual([{ ep: 1, date: '2026-01-01' }]);
+  });
+});
+
+describe('classifyMergeSafety', () => {
+  it('marks same-title same-year cross-category (81%) and crew-overlap (83%) as safe', () => {
+    const s1 = classifyMergeSafety({
+      score: 0.81,
+      reasons: ['片名去后缀后一致', '年份一致', '缺少导演主演信息', '分类不同'],
+      target: makeVideo({ title: '苗寨秘事—1935', year: 2026, categoryId: 2 }),
+      video: makeVideo({ id: 2, title: '苗寨秘事—1935', year: 2026, categoryId: 1 }),
+    });
+    expect(s1.safe).toBe(true);
+    expect(s1.cautionReasons).toEqual([]);
+
+    const s2 = classifyMergeSafety({
+      score: 0.83,
+      reasons: ['片名部分匹配', '年份一致', '导演或主演有交集（李光洙、河东勋）'],
+      target: makeVideo({ title: 'Running Man2022', year: 2010 }),
+      video: makeVideo({ id: 2, title: 'Running Man', year: 2010 }),
+    });
+    expect(s2.safe).toBe(true);
+  });
+
+  it('vetoes season conflict, crew conflict, year diff >= 2, and differing TMDB IDs', () => {
+    expect(
+      classifyMergeSafety({
+        score: 0.85,
+        reasons: ['片名去后缀后一致', '年份一致', '疑似不同季'],
+        target: makeVideo({ year: 2024 }),
+        video: makeVideo({ id: 2, year: 2024 }),
+      }).safe,
+    ).toBe(false);
+
+    expect(
+      classifyMergeSafety({
+        score: 0.72,
+        reasons: ['片名去后缀后一致', '年份一致', '导演和主演都没有交集'],
+        target: makeVideo({ year: 2024 }),
+        video: makeVideo({ id: 2, year: 2024 }),
+      }).safe,
+    ).toBe(false);
+
+    expect(
+      classifyMergeSafety({
+        score: 0.8,
+        reasons: ['片名去后缀后一致', '年份相差 2 年'],
+        target: makeVideo({ year: 2024 }),
+        video: makeVideo({ id: 2, year: 2022 }),
+      }).safe,
+    ).toBe(false);
+
+    expect(
+      classifyMergeSafety({
+        score: 0.9,
+        reasons: ['片名去后缀后一致', '年份一致'],
+        target: makeVideo({ year: 2024, tmdbStatus: 'matched', tmdbId: 100 }),
+        video: makeVideo({ id: 2, year: 2024, tmdbStatus: 'matched', tmdbId: 200 }),
+      }).safe,
+    ).toBe(false);
+  });
+});
+
+describe('Admin merge API integration — live rescore, smart fusion & batch resolve', () => {
+  const quiet: Logger = { info() {}, warn() {}, error() {} };
+  let handle: DbHandle;
+  let app: FastifyInstance;
+  let catBySlug: Map<string, number>;
+  let srcA: number;
+  let srcB: number;
+  let srcC: number;
+
+  beforeAll(async () => {
+    handle = await openDb('memory:');
+    await handle.migrate();
+    await seed(handle.db);
+    const collector = new Collector(handle.db, quiet);
+    app = await buildApp({
+      db: handle.db,
+      collector,
+      sitePassword: '',
+      cookieSecret: 'x'.repeat(32),
+      cookieSecure: false,
+    });
+    await app.ready();
+
+    const cats = await handle.db.select().from(categories);
+    catBySlug = new Map(cats.map((c) => [c.slug, c.id]));
+
+    const insertedSources = await handle.db
+      .insert(sources)
+      .values([
+        { name: '魔都专线源', apiUrl: 'http://modu.test/api', format: 'json', enabled: true, weight: 80 },
+        { name: 'ikun极速源', apiUrl: 'http://ikun.test/api', format: 'json', enabled: true, weight: 40 },
+        { name: '量子源', apiUrl: 'http://lz.test/api', format: 'json', enabled: true, weight: 20 },
+      ])
+      .returning();
+    srcA = insertedSources[0]!.id;
+    srcB = insertedSources[1]!.id;
+    srcC = insertedSources[2]!.id;
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await handle?.close();
+  });
+
+  it('live-rescores backlog items, previews complementary fusion, and merges Running Man2022 + Running Man cleanly', async () => {
+    const [rmTarget] = await handle.db
+      .insert(videos)
+      .values({
+        title: 'Running Man2022',
+        titleNorm: 'runningman2022',
+        year: 2010,
+        area: '韩国',
+        categoryId: catBySlug.get('variety'),
+        director: '暂无',
+        actors: '宋仲基,李光洙,金钟国',
+        latestEp: 240,
+        doubanId: null,
+      })
+      .returning();
+    const [rmFrom] = await handle.db
+      .insert(videos)
+      .values({
+        title: 'Running Man',
+        titleNorm: 'runningman',
+        year: 2010,
+        area: '韩国',
+        categoryId: catBySlug.get('variety'),
+        director: 'Jo Hyo-jin,Im Hyung-taek',
+        actors: '刘在石,李光洙,河东勋',
+        latestEp: 143,
+        doubanId: '10509888',
+      })
+      .returning();
+
+    await handle.db.insert(videoSources).values([
+      { videoId: rmTarget!.id, sourceId: srcB, remoteVodId: 'rm-1', remoteTitle: 'Running Man2022' },
+      { videoId: rmFrom!.id, sourceId: srcA, remoteVodId: 'rm-2', remoteTitle: 'Running Man' },
+    ]);
+
+    // Insert with stale legacy reasons to verify live rescoring in list()
+    const [cand] = await handle.db
+      .insert(mergeCandidates)
+      .values({
+        videoId: rmFrom!.id,
+        targetId: rmTarget!.id,
+        score: 0.72,
+        reasons: ['片名部分匹配', '年份一致', '导演和主演都没有交集'],
+      })
+      .returning();
+
+    const listRes = await app.inject({ method: 'GET', url: '/api/admin/merges?limit=200' });
+    expect(listRes.statusCode).toBe(200);
+    const listBody = listRes.json<MergeCandidateList>();
+    const item = listBody.items.find((i) => i.id === cand!.id);
+    expect(item).toBeTruthy();
+    expect(item?.safe).toBe(true);
+    expect(item?.score).toBeGreaterThanOrEqual(0.8);
+    expect(item?.preview.title).toBe('Running Man');
+    expect(item?.preview.director).toBe('Jo Hyo-jin,Im Hyung-taek');
+    expect(item?.preview.doubanId).toBe('10509888');
+    expect(item?.preview.fields.director).toBe('video');
+    expect(item?.preview.fields.doubanId).toBe('video');
+
+    const resolveRes = await app.inject({
+      method: 'POST',
+      url: `/api/admin/merges/${cand!.id}`,
+      payload: { action: 'merge', keep: 'target', mode: 'smart' },
+    });
+    expect(resolveRes.statusCode).toBe(200);
+
+    const [merged] = await handle.db.select().from(videos).where(eq(videos.id, rmTarget!.id));
+    expect(merged?.title).toBe('Running Man');
+    expect(merged?.aliases).toContain('Running Man2022');
+    expect(merged?.director).toBe('Jo Hyo-jin,Im Hyung-taek');
+    expect(merged?.doubanId).toBe('10509888');
+    expect(merged?.actors).toContain('刘在石');
+    expect(merged?.actors).toContain('宋仲基');
+  });
+
+  it('batch-merges safe cross-category candidates and gracefully skips cascading invalidated rows', async () => {
+    const [m1] = await handle.db
+      .insert(videos)
+      .values({
+        title: '苗寨秘事—1935',
+        titleNorm: '苗寨秘事1935',
+        year: 2026,
+        area: '中国大陆',
+        categoryId: catBySlug.get('movie'),
+        remarks: 'HD',
+        latestEp: 1,
+      })
+      .returning();
+    const [m2] = await handle.db
+      .insert(videos)
+      .values({
+        title: '苗寨秘事—1935',
+        titleNorm: '苗寨秘事1935',
+        year: 2026,
+        area: '中国大陆',
+        categoryId: catBySlug.get('tv'),
+        remarks: 'HD',
+        latestEp: 1,
+      })
+      .returning();
+    const [m3] = await handle.db
+      .insert(videos)
+      .values({
+        title: '苗寨秘事—1935',
+        titleNorm: '苗寨秘事1935',
+        year: 2026,
+        area: '中国大陆',
+        categoryId: catBySlug.get('tv'),
+        remarks: 'HD',
+        latestEp: 1,
+      })
+      .returning();
+
+    await handle.db.insert(videoSources).values([
+      { videoId: m1!.id, sourceId: srcA, remoteVodId: 'mz-1', remoteTitle: '苗寨秘事—1935' },
+      { videoId: m2!.id, sourceId: srcB, remoteVodId: 'mz-2', remoteTitle: '苗寨秘事—1935' },
+      { videoId: m3!.id, sourceId: srcC, remoteVodId: 'mz-3', remoteTitle: '苗寨秘事—1935' },
+    ]);
+
+    const cands = await handle.db
+      .insert(mergeCandidates)
+      .values([
+        { videoId: m2!.id, targetId: m1!.id, score: 0.81, reasons: ['片名去后缀后一致', '年份一致', '分类不同'] },
+        // Cascade candidate referencing m2 (which gets deleted by the first candidate above!)
+        { videoId: m3!.id, targetId: m2!.id, score: 0.81, reasons: ['片名去后缀后一致', '年份一致'] },
+      ])
+      .returning();
+
+    const batchRes = await app.inject({
+      method: 'POST',
+      url: '/api/admin/merges/batch',
+      payload: { ids: cands.map((c) => c.id), action: 'merge', mode: 'smart' },
+    });
+    expect(batchRes.statusCode).toBe(200);
+    const body = batchRes.json<MergeBatchResult>();
+    expect(body.ok).toBe(true);
+    expect(body.merged).toBe(1);
+    expect(body.skipped).toBe(1);
+    expect(body.failed).toEqual([]);
+
+    const [kept] = await handle.db.select().from(videos).where(eq(videos.id, m1!.id));
+    expect(kept?.categoryId).toBe(catBySlug.get('movie'));
+  });
+});

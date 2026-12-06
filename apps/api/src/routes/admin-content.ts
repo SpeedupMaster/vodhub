@@ -79,12 +79,31 @@ export function registerAdminContentRoutes(app: FastifyInstance, ctx: AppContext
   });
 
   // ---------- 待确认合并队列 ----------
-  app.get('/api/admin/merges', () => merges.list());
+  app.get('/api/admin/merges', (req) => {
+    const q = z.object({ limit: z.coerce.number().int().min(1).max(300).default(200) }).parse(req.query);
+    return merges.list(q.limit);
+  });
   app.post('/api/admin/merges/scan', () => merges.scan());
+  app.post('/api/admin/merges/batch', (req) => {
+    const body = z
+      .object({
+        ids: z.array(z.number().int().positive()).min(1).max(200),
+        action: z.enum(['merge', 'reject']),
+        mode: z.enum(['smart', 'keep-target']).default('smart'),
+      })
+      .parse(req.body);
+    return merges.resolveBatch(body.ids, body.action, body.mode);
+  });
   app.post('/api/admin/merges/:id', (req) => {
     const { id: mergeId } = idParam.parse(req.params);
-    const body = z.object({ action: z.enum(['merge', 'reject']), keep: z.enum(['target', 'video']).default('target') }).parse(req.body);
-    return merges.resolve(mergeId, body.action, body.keep);
+    const body = z
+      .object({
+        action: z.enum(['merge', 'reject']),
+        keep: z.enum(['target', 'video']).default('target'),
+        mode: z.enum(['smart', 'keep-target']).default('smart'),
+      })
+      .parse(req.body);
+    return merges.resolve(mergeId, body.action, body.keep, body.mode);
   });
 
   // ---------- TMDB 元数据 ----------

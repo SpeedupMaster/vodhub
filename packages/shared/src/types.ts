@@ -333,16 +333,59 @@ export interface TmdbMatch {
   syncedAt: string | null;
 }
 
+/** 合并策略：smart 为字段级智能互补与择优融合，keep-target 为仅保留主侧原元数据 */
+export type MergeMode = 'smart' | 'keep-target';
+
+/** 单字段在智能合并预览中的来源标注 */
+export type MergeFieldOrigin = 'same' | 'target' | 'video' | 'merged';
+
+export interface MergePreview {
+  title: string;
+  year: number | null;
+  category: string | null;
+  area: string | null;
+  director: string | null;
+  actors: string | null;
+  latestEp: number | null;
+  totalEps: number | null;
+  doubanId: string | null;
+  fields: {
+    title: MergeFieldOrigin;
+    year: MergeFieldOrigin;
+    category: MergeFieldOrigin;
+    area: MergeFieldOrigin;
+    director: MergeFieldOrigin;
+    actors: MergeFieldOrigin;
+    latestEp: MergeFieldOrigin;
+    doubanId: MergeFieldOrigin;
+  };
+}
+
 /** 待确认合并：新采集的影片和已有影片疑似同一部 */
 export interface MergeCandidateItem {
   id: number;
   /** 0–1，综合片名、年份、导演主演 */
   score: number;
   reasons: string[];
+  /** 是否属于高置信安全项（可纳入一键全选批量合并） */
+  safe: boolean;
+  /** 不建议自动批量合并的冲突/风险提示 */
+  cautionReasons: string[];
+  /** 智能互补合并后的字段预览 */
+  preview: MergePreview;
   createdAt: string;
   /** 新出现的影片（合并时被并入 target） */
   video: MergeSide;
   target: MergeSide;
+}
+
+export interface MergeBatchResult {
+  ok: true;
+  merged: number;
+  rejected: number;
+  skipped: number;
+  failed: { id: number; error: string }[];
+  pending: number;
 }
 
 export interface MergeSide {
