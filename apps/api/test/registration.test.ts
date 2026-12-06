@@ -129,6 +129,43 @@ describe('站点用户注册开关与任务路由', () => {
     expect(blockedAfter.status).toBe(403);
   });
 
+  it('并发开放注册不会绕过同 IP 限流，且重复失败（枚举用户名）会被限流', async () => {
+    const reopen = await call('PUT', '/api/admin/users/registration', { cookie: ownerCookie, body: { enabled: true } });
+    expect(reopen.status).toBe(200);
+
+    // 8 个并发开放注册请求来自同一 IP：最多成功 5 个，其余返回 429
+    const burstIp = '10.0.0.30';
+    const burst = await Promise.all(
+      Array.from({ length: 8 }, (_, idx) =>
+        call('POST', '/api/auth/register', {
+          body: { username: `burst${idx + 1}`, password: 'password-123' },
+          ip: burstIp,
+        }),
+      ),
+    );
+    const createdCount = burst.filter((r) => r.status === 201).length;
+    const limitedCount = burst.filter((r) => r.status === 429).length;
+    expect(createdCount).toBe(5);
+    expect(limitedCount).toBe(3);
+
+    // 连续提交已存在用户名尝试枚举：5 次失败后第 6 次触发 429
+    const enumIp = '10.0.0.31';
+    for (let i = 0; i < 5; i++) {
+      const r = await call('POST', '/api/auth/register', {
+        body: { username: 'bob', password: 'password-123' },
+        ip: enumIp,
+      });
+      expect(r.status).toBe(400);
+    }
+    const blockedEnum = await call('POST', '/api/auth/register', {
+      body: { username: 'brandnewuser', password: 'password-123' },
+      ip: enumIp,
+    });
+    expect(blockedEnum.status).toBe(429);
+
+    await call('PUT', '/api/admin/users/registration', { cookie: ownerCookie, body: { enabled: false } });
+  });
+
   it('失败的后台任务待办指向 /admin（而非 /admin/system）', async () => {
     app.tasks.register({
       name: 'test-fail-task',

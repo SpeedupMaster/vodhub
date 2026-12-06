@@ -219,7 +219,6 @@ async function confirmPurge() {
     :title="`${sourceName} · 分类绑定`"
     subtitle="只有绑定了本站分类的源分类才会被采集，已按名称自动猜测并屏蔽伦理福利类"
     :width="920"
-    :prevent-close="catChanged > 0 || pendingConfirm === 'purge'"
     @close="requestClose"
   >
     <div class="cat-tools">
@@ -238,33 +237,6 @@ async function confirmPurge() {
         </button>
       </div>
       <button type="button" class="btn small ghost reload-btn" @click="requestReload">重新拉取分类</button>
-    </div>
-
-    <!-- 内联二次确认条（零原生 confirm） -->
-    <div v-if="pendingConfirm === 'close'" class="inline-confirm warn" role="alert">
-      <span class="ic-text">有 {{ catChanged }} 处改动尚未保存，确定放弃并关闭吗？</span>
-      <div class="ic-acts">
-        <button type="button" class="btn small ghost" @click="pendingConfirm = null">继续编辑</button>
-        <button type="button" class="btn small danger" @click="forceClose">放弃改动</button>
-      </div>
-    </div>
-    <div v-else-if="pendingConfirm === 'reload'" class="inline-confirm warn" role="alert">
-      <span class="ic-text">重新拉取会覆盖当前未保存的 {{ catChanged }} 处改动，继续吗？</span>
-      <div class="ic-acts">
-        <button type="button" class="btn small ghost" @click="pendingConfirm = null">取消</button>
-        <button type="button" class="btn small primary" @click="doReload">确认重新拉取</button>
-      </div>
-    </div>
-    <div v-else-if="pendingConfirm === 'purge'" class="inline-confirm" role="alert">
-      <span class="ic-text">
-        绑定已保存！以下设为「不采集」的分类仍有已采条目（{{ purgeTargets.map((r) => `${r.remoteName} ${r.collected} 条`).join('、') }}），是否一并清理？只来自此源的影片会整部删除且不可撤销。
-      </span>
-      <div class="ic-acts">
-        <button type="button" class="btn small ghost" :disabled="catSaving" @click="finishWithoutPurge">保留旧条目</button>
-        <button type="button" class="btn small danger" :disabled="catSaving" @click="confirmPurge">
-          {{ catSaving ? '清理中…' : '一并移除' }}
-        </button>
-      </div>
     </div>
 
     <div class="cat-list">
@@ -311,6 +283,34 @@ async function confirmPurge() {
       <p v-if="!catRows.length" class="faint">还没有拉取到分类，点击「重新拉取分类」。</p>
       <p v-else-if="!visibleCatGroups.length" class="faint">没有符合条件的分类。</p>
     </div>
+
+    <template v-if="pendingConfirm" #banner>
+      <div v-if="pendingConfirm === 'close'" class="inline-confirm warn" role="alert">
+        <span class="ic-text">有 {{ catChanged }} 处改动尚未保存，确定放弃并关闭吗？</span>
+        <div class="ic-acts">
+          <button type="button" class="btn small ghost" @click="pendingConfirm = null">继续编辑</button>
+          <button type="button" class="btn small danger" @click="forceClose">放弃改动</button>
+        </div>
+      </div>
+      <div v-else-if="pendingConfirm === 'reload'" class="inline-confirm warn" role="alert">
+        <span class="ic-text">重新拉取会覆盖当前未保存的 {{ catChanged }} 处改动，继续吗？</span>
+        <div class="ic-acts">
+          <button type="button" class="btn small ghost" @click="pendingConfirm = null">取消</button>
+          <button type="button" class="btn small primary" @click="doReload">确认重新拉取</button>
+        </div>
+      </div>
+      <div v-else-if="pendingConfirm === 'purge'" class="inline-confirm" role="alert">
+        <span class="ic-text">
+          绑定已保存！以下设为「不采集」的分类仍有已采条目（{{ purgeTargets.map((r) => `${r.remoteName} ${r.collected} 条`).join('、') }}），是否一并清理？只来自此源的影片会整部删除且不可撤销。
+        </span>
+        <div class="ic-acts">
+          <button type="button" class="btn small ghost" :disabled="catSaving" @click="finishWithoutPurge">保留旧条目</button>
+          <button type="button" class="btn small danger" :disabled="catSaving" @click="confirmPurge">
+            {{ catSaving ? '清理中…' : '一并移除' }}
+          </button>
+        </div>
+      </div>
+    </template>
 
     <template #footer>
       <span class="faint" style="font-size: 13px">

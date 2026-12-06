@@ -184,6 +184,7 @@ async function clearSmtp() {
 
 async function sendTestMail() {
   if (!testTo.value.trim()) return;
+  formError.value = '';
   busy.value = 'smtp-test';
   try {
     await api.admin.testSmtp(testTo.value.trim());
@@ -192,6 +193,7 @@ async function sendTestMail() {
     formError.value = (e as Error).message;
   } finally {
     busy.value = null;
+    emit('changed');
   }
 }
 

@@ -329,18 +329,22 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
         displayName: z.string().max(40).optional(),
       })
       .parse(req.body);
+    const code = body.code?.trim();
+    let reservedOpenSlot = false;
     try {
-      const code = body.code?.trim();
       if (!code) {
-        if ((ipRegistrations.get(req.ip) ?? 0) >= MAX_FAILS) {
+        // 同步占位，防止同 IP 并发突发请求在 scrypt 完成前绕过限流
+        const cur = ipRegistrations.get(req.ip) ?? 0;
+        if (cur >= MAX_FAILS) {
           return reply.code(429).send({ error: '注册过于频繁，请 15 分钟后再试' });
         }
+        ipRegistrations.set(req.ip, cur + 1);
+        reservedOpenSlot = true;
         const user = await users.registerOpen({
           username: body.username,
           password: body.password,
           displayName: body.displayName,
         });
-        ipRegistrations.set(req.ip, (ipRegistrations.get(req.ip) ?? 0) + 1);
         await issue(req, reply, user.key, user.sessionVersion);
         return reply.code(201).send({ ok: true });
       }
@@ -348,8 +352,13 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
       await issue(req, reply, user.key, user.sessionVersion);
       return reply.code(201).send({ ok: true });
     } catch (err) {
-      // 邀请码不对或未开放注册算一次失败，防止枚举/刷接口
-      if (err instanceof UserError && (/邀请码/.test(err.message) || err.status === 403)) failed(req);
+      if (reservedOpenSlot) {
+        const left = (ipRegistrations.get(req.ip) ?? 1) - 1;
+        if (left <= 0) ipRegistrations.delete(req.ip);
+        else ipRegistrations.set(req.ip, left);
+      }
+      // 开放注册下的业务拒绝（含重复用户名枚举/未开放）或邀请码错误计入 IP 失败限流
+      if (err instanceof UserError && (!code || /邀请码/.test(err.message))) failed(req);
       throw err;
     }
   });

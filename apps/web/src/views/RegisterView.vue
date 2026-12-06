@@ -13,6 +13,7 @@ const form = reactive({
 const ready = ref(false);
 const authRequired = ref(true);
 const registrationOpen = ref(false);
+const loadError = ref('');
 const error = ref('');
 const busy = ref(false);
 
@@ -23,17 +24,21 @@ const canSubmit = computed(
   () => registrationOpen.value && USERNAME_RE.test(form.username.trim().toLowerCase()) && form.password.length >= 8 && form.password === form.password2,
 );
 
-onMounted(async () => {
+async function loadStatus() {
+  ready.value = false;
+  loadError.value = '';
   try {
-    const info = await loadMe();
+    const info = await loadMe(true);
     authRequired.value = info.authRequired;
     registrationOpen.value = info.registrationOpen;
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '无法获取站点状态，请稍后再试';
+    loadError.value = e instanceof ApiError ? e.message : '无法获取站点状态，请检查网络后重试';
   } finally {
     ready.value = true;
   }
-});
+}
+
+onMounted(loadStatus);
 
 async function submit() {
   if (!canSubmit.value) return;
@@ -65,6 +70,17 @@ async function submit() {
       </div>
 
       <p v-if="!ready" class="faint small">加载站点状态中…</p>
+
+      <template v-else-if="loadError">
+        <div class="intro">
+          <h1 class="title-serif">无法加载站点状态</h1>
+          <p class="muted small">{{ loadError }}</p>
+        </div>
+        <button type="button" class="btn primary submit" @click="loadStatus">重试</button>
+        <div class="auth-foot">
+          <RouterLink to="/login" class="link small">返回登录</RouterLink>
+        </div>
+      </template>
 
       <template v-else-if="!authRequired">
         <div class="intro">

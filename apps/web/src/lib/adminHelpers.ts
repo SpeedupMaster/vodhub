@@ -79,3 +79,12 @@ export function usernameMatchesDeleteConfirm(typed: string, username: string): b
   const clean = typed.trim().toLowerCase();
   return clean.length > 0 && clean === username.trim().toLowerCase();
 }
+
+/** 概览页采集源异常判定：24h 可用率 < 100%，或存在熔断/降级待办 */
+export function isUptimeSourceIssue(
+  u: { sourceId: number; pct: number | null },
+  todos: AdminDashboard['todos'],
+): boolean {
+  if (u.pct != null && u.pct < 100) return true;
+  return todos.some((t) => t.sourceId === u.sourceId && (t.kind === 'breaker' || t.kind === 'degraded'));
+}

@@ -6,6 +6,7 @@ import {
   formatBytes,
   formatTaskInterval,
   formatWatchHours,
+  isUptimeSourceIssue,
   sourceHasIssue,
   usernameMatchesDeleteConfirm,
   visibleAdminTasks,
@@ -102,5 +103,16 @@ describe('adminHelpers', () => {
     expect(sourceHasIssue({ ...base, health: { ...base.health, breaker: 'open' } })).toBe(true);
     expect(sourceHasIssue({ ...base, categoriesMapped: 0 })).toBe(true);
     expect(sourceHasIssue({ ...base, enabled: false, health: { ...base.health, breaker: 'open' } })).toBe(false);
+  });
+
+  it('flags degraded or breaker uptime sources even when 24h pct is 100 or null', () => {
+    const todos: AdminDashboard['todos'] = [
+      { kind: 'degraded', text: '延迟降级', sub: '', href: '/admin/sources?id=2', sourceId: 2 },
+      { kind: 'breaker', text: '熔断', sub: '', href: '/admin/sources?id=3', sourceId: 3 },
+    ];
+    expect(isUptimeSourceIssue({ sourceId: 1, pct: 100 }, todos)).toBe(false);
+    expect(isUptimeSourceIssue({ sourceId: 1, pct: 95 }, todos)).toBe(true);
+    expect(isUptimeSourceIssue({ sourceId: 2, pct: 100 }, todos)).toBe(true);
+    expect(isUptimeSourceIssue({ sourceId: 3, pct: null }, todos)).toBe(true);
   });
 });

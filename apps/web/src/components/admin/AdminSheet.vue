@@ -1,3 +1,23 @@
+<script lang="ts">
+/** 模块级弹窗栈：保证多层弹窗叠放时只有最顶层响应 Escape，且仅在最后一层关闭时恢复 body 滚动 */
+const openStack: symbol[] = [];
+
+function lockBody(id: symbol) {
+  if (!openStack.includes(id)) openStack.push(id);
+  document.body.style.overflow = 'hidden';
+}
+
+function unlockBody(id: symbol) {
+  const idx = openStack.indexOf(id);
+  if (idx >= 0) openStack.splice(idx, 1);
+  if (openStack.length === 0) document.body.style.overflow = '';
+}
+
+function isTopSheet(id: symbol) {
+  return openStack.length > 0 && openStack[openStack.length - 1] === id;
+}
+</script>
+
 <script setup lang="ts">
 import { onBeforeUnmount, watch } from 'vue';
 
@@ -11,23 +31,17 @@ const props = withDefaults(
     title: string;
     subtitle?: string;
     width?: number;
-    /** 阻止外部关闭（例如内联未保存确认时由父组件拦截） */
-    preventClose?: boolean;
   }>(),
-  { width: 560, subtitle: '', preventClose: false },
+  { width: 560, subtitle: '' },
 );
 
 const emit = defineEmits<{ close: [] }>();
-
-function requestClose() {
-  if (props.preventClose) return;
-  emit('close');
-}
+const sheetId = Symbol('admin-sheet');
 
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && props.open) {
+  if (e.key === 'Escape' && props.open && isTopSheet(sheetId)) {
     e.preventDefault();
-    requestClose();
+    emit('close');
   }
 }
 
@@ -35,11 +49,11 @@ watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
+      lockBody(sheetId);
       window.addEventListener('keydown', onKey);
-      document.body.style.overflow = 'hidden';
     } else {
       window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
+      unlockBody(sheetId);
     }
   },
   { immediate: true },
@@ -47,13 +61,13 @@ watch(
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
-  document.body.style.overflow = '';
+  unlockBody(sheetId);
 });
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="sheet-mask" @click.self="requestClose">
+    <div v-if="open" class="sheet-mask" @click.self="emit('close')">
       <div
         class="sheet-box"
         role="dialog"
@@ -78,6 +92,9 @@ onBeforeUnmount(() => {
         </header>
         <div class="sheet-body">
           <slot />
+        </div>
+        <div v-if="$slots.banner" class="sheet-banner">
+          <slot name="banner" />
         </div>
         <footer v-if="$slots.footer" class="sheet-foot">
           <slot name="footer" />
@@ -147,6 +164,11 @@ onBeforeUnmount(() => {
   gap: 16px;
   align-content: start;
 }
+.sheet-banner {
+  padding: 10px 22px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface-0);
+}
 .sheet-foot {
   display: flex;
   align-items: center;
@@ -188,8 +210,9 @@ onBeforeUnmount(() => {
   }
   .sheet-head { padding: 12px 16px 12px; }
   .sheet-body { padding: 14px 16px 18px; }
+  .sheet-banner { padding: 10px 16px; }
   .sheet-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
-  .sheet-close { width: 40px; height: 40px; }
+  .sheet-close { width: 44px; height: 44px; }
 }
 
 @keyframes sheet-up {

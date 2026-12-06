@@ -113,6 +113,7 @@ function closeDetail() {
 const formOpen = ref(false);
 const editingSource = ref<SourceSummary | null>(null);
 function openForm(s?: SourceSummary) {
+  if (detailId.value != null) closeDetail();
   editingSource.value = s ?? null;
   formOpen.value = true;
 }
@@ -125,6 +126,7 @@ async function onFormSaved(createdId: number | null) {
 const catSource = ref<number | null>(null);
 const catName = computed(() => sources.value.find((s) => s.id === catSource.value)?.name ?? '');
 function openCategories(id: number) {
+  if (detailId.value != null) closeDetail();
   catSource.value = id;
 }
 

@@ -61,7 +61,13 @@ async function tmdbAction(action: 'rematch' | 'none') {
   busy.value = true;
   try {
     const r = await api.admin.videoTmdb(v.video.id, { action });
-    emit('flash', r.tmdb?.status === 'none' ? '已取消 TMDB 关联' : `已重新匹配 TMDB：${r.tmdb?.title ?? ''}`);
+    const msg =
+      action === 'none'
+        ? '已取消 TMDB 关联'
+        : r.tmdb?.status === 'none'
+          ? 'TMDB 上未找到匹配条目'
+          : `已重新匹配 TMDB：${r.tmdb?.title ?? ''}`;
+    emit('flash', msg);
     emit('updated', v.video.id);
   } catch (e) {
     tmdbError.value = (e as Error).message;

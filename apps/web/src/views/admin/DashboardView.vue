@@ -2,7 +2,7 @@
 import type { AdminDashboard, AdminTask } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../../api.ts';
-import { formatTaskInterval, visibleAdminTasks, visibleAdminTodos } from '../../lib/adminHelpers.ts';
+import { formatTaskInterval, isUptimeSourceIssue, visibleAdminTasks, visibleAdminTodos } from '../../lib/adminHelpers.ts';
 import { adminStatus as data, adminStatusError as error, ago, refreshAdminStatus as refresh, until } from '../../lib/adminStatus.ts';
 
 const toast = ref('');
@@ -96,9 +96,9 @@ const rate = (x: number | null) => (x == null ? '—' : `${(x * 100).toFixed(1)}
 
 const CELL_TEXT = { ok: '全部正常', warn: '部分失败', bad: '大部分失败', none: '无检测' } as const;
 const hourLabel = (i: number) => `${24 - i} 小时前`;
-const isIssue = (u: AdminDashboard['uptime'][number]) => u.pct != null && u.pct < 100;
+const isIssue = (u: AdminDashboard['uptime'][number]) => isUptimeSourceIssue(u, todos.value);
 const uptimeIssues = computed(() =>
-  [...(data.value?.uptime ?? [])].filter(isIssue).sort((a, b) => (a.pct ?? 100) - (b.pct ?? 100)),
+  [...(data.value?.uptime ?? [])].filter(isIssue).sort((a, b) => (a.pct ?? -1) - (b.pct ?? -1)),
 );
 const uptimeRest = computed(() => (data.value?.uptime ?? []).filter((u) => !isIssue(u)));
 const restSummary = computed(() => {
@@ -239,10 +239,10 @@ const clock = (iso: string) => {
                 <span class="nm">{{ u.name }}</span>
                 <span v-if="sourceState(u.sourceId)" class="badge bad">{{ sourceState(u.sourceId) }}</span>
               </RouterLink>
-              <div class="mini-ticks" role="img" :aria-label="`${u.name} 近 24 小时可用率 ${u.pct}%`">
+              <div class="mini-ticks" role="img" :aria-label="`${u.name} 近 24 小时可用率 ${u.pct ?? '无数据'}${u.pct != null ? '%' : ''}`">
                 <i v-for="(c, idx) in u.cells" :key="idx" :class="c" :title="`${hourLabel(idx)}：${CELL_TEXT[c]}`"></i>
               </div>
-              <span class="mono pct" :class="sourceTone(u.pct)">{{ u.pct }}%</span>
+              <span class="mono pct" :class="sourceTone(u.pct)">{{ u.pct == null ? '—' : `${u.pct}%` }}</span>
             </li>
             <li v-for="r in recentRuns" :key="r.id" class="c-row run-row">
               <span class="mono faint rt">{{ clock(r.startedAt) }}</span>

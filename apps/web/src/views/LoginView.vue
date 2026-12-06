@@ -19,7 +19,7 @@ const registrationOpen = ref(false);
 const needCode = ref(false);
 
 onMounted(async () => {
-  const info = await loadMe().catch(() => null);
+  const info = await loadMe(true).catch(() => null);
   recovery.value = info?.recovery ?? false;
   registrationOpen.value = info?.registrationOpen ?? false;
 });

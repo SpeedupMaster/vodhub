@@ -95,12 +95,23 @@ const setDisabled = (u: UserAdminItem, disabled: boolean) =>
   });
 
 const tempPw = ref<{ name: string; username: string; password: string } | null>(null);
+const tempPwCopyNote = ref('');
 const resetPassword = (u: UserAdminItem) =>
   act(`u:${u.key}`, async () => {
     pendingInline.value = null;
     const r = await api.admin.resetUserPassword(u.key);
+    tempPwCopyNote.value = '';
     tempPw.value = { name: u.displayName, username: u.username, password: r.password };
   });
+
+async function copyTempPassword(pw: string) {
+  try {
+    await navigator.clipboard.writeText(pw);
+    tempPwCopyNote.value = '临时密码已复制到剪贴板';
+  } catch {
+    tempPwCopyNote.value = '当前环境不支持自动复制，请直接点选上方密码框手动复制';
+  }
+}
 
 const resetTwoFactor = (u: UserAdminItem) =>
   act(`u:${u.key}`, async () => {
@@ -315,9 +326,10 @@ function loginLine(u: UserAdminItem) {
       <template v-if="tempPw">
         <p class="small" style="margin: 0">用户名：<span class="mono">{{ tempPw.username }}</span></p>
         <div class="code-box mono">{{ tempPw.password }}</div>
+        <p v-if="tempPwCopyNote" class="small faint" role="status" style="margin: 0">{{ tempPwCopyNote }}</p>
       </template>
       <template v-if="tempPw" #footer>
-        <button type="button" class="btn small" @click="copyText(tempPw.password, '临时密码')">复制密码</button>
+        <button type="button" class="btn small" @click="copyTempPassword(tempPw.password)">复制密码</button>
         <button type="button" class="btn small primary" @click="tempPw = null">完成</button>
       </template>
     </AdminSheet>

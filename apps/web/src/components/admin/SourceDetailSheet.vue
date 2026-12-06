@@ -271,17 +271,6 @@ const userDot = (u: SourceHealthDetail['layers']['user']) => (u.demotedLines ? '
             <div v-for="u in source.backupUrls" :key="u">{{ u }}</div>
           </div>
         </div>
-
-        <!-- 内联删除确认（零原生 confirm） -->
-        <div v-if="confirmDelete" class="inline-confirm" role="alert">
-          <span class="ic-text">确定删除「{{ source.name }}」？仅来自此源的 {{ source.videoCount }} 部影片也会一并删除，无法撤销。</span>
-          <div class="ic-acts">
-            <button type="button" class="btn small ghost" @click="confirmDelete = false">取消</button>
-            <button type="button" class="btn small danger" :disabled="busy === 'delete'" @click="doDelete">
-              {{ busy === 'delete' ? '删除中…' : '确认删除' }}
-            </button>
-          </div>
-        </div>
       </template>
 
       <!-- 健康明细 -->
@@ -356,6 +345,18 @@ const userDot = (u: SourceHealthDetail['layers']['user']) => (u.demotedLines ? '
           <li v-if="!sourceRuns.length" class="faint">最近采集记录里没有这个源。</li>
         </ul>
       </template>
+    </template>
+
+    <template v-if="source && confirmDelete" #banner>
+      <div class="inline-confirm" role="alert">
+        <span class="ic-text">确定删除「{{ source.name }}」？仅来自此源的 {{ source.videoCount }} 部影片也会一并删除，无法撤销。</span>
+        <div class="ic-acts">
+          <button type="button" class="btn small ghost" @click="confirmDelete = false">取消</button>
+          <button type="button" class="btn small danger" :disabled="busy === 'delete'" @click="doDelete">
+            {{ busy === 'delete' ? '删除中…' : '确认删除' }}
+          </button>
+        </div>
+      </div>
     </template>
 
     <template v-if="source" #footer>
