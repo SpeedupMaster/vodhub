@@ -296,5 +296,16 @@
       </ol>
     </li>
   </ul>
+  <h2 id="kC_lvbe8">九、实现结论</h2>
+  <p id="JwdRn-QR"><ref artboard="home-page-redesign" to="j43rv63MlalGWKof5qlml" group="v-desktop" /> <ref artboard="home-page-redesign" to="j43rv63MlalGWKof5qlml" group="v-mobile" /></p>
+  <h3 id="Zn02GLrN">与原规格的偏差与裁定</h3>
+  <ul id="NKSSC-cb">
+    <li><b>无偏离核心规格的变更</b>：桌面全宽影院舞台、透明渐入顶栏、「接着看」双态直放横轨、分类筛选条（已移除右侧操作说明文字）、精简「为你推荐」（零副标题、零卡片理由）与移动端单行透明精简顶栏及「我的」菜单均按规格落地。</li>
+    <li><b>代码评审后补强的实现细节</b>：① 修复未追多集剧集看完单集后进度条误算为 <code>(latest - 1) / latest</code> 的缺陷，改为按已看集号精确计算；② 补齐 Hero 切换器 <code>ArrowLeft/ArrowRight</code> 键盘焦点同步；③ 为 <code>761–860px</code> 折行顶栏与空片库场景增加顶部避让间距；④ 统一移动端 <code>NotificationBell</code> 与全部分类胶囊、搜索操作按钮触控热区至 <code>≥ 40px</code>。</li>
+  </ul>
+  <h3 id="VHVZ7rPT">实现过程中遇到的注意点</h3>
+  <ul id="awipGBTm">
+    <li>本地验收脚本最初使用 <code>data:image/svg+xml</code> 作为测试海报地址，被 VodHub 图片代理安全策略拦截（仅放行 <code>http(s)://</code> 与 TMDB <code>imageBase</code>），改为本地 HTTP SVG 路由后 27 张海报与宽幅剧照全部 <code>200 OK</code> 渲染并通过验证。</li>
+  </ul>
 </doc>
 
