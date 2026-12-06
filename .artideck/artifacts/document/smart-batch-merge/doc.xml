@@ -291,5 +291,25 @@
     <li><b>跨分类采集自动合并年份要求</b>：同分类合并维持既有「相差 ≤ 1 年或一方缺年份」，但<b>跨分类</b>自动合并强制要求「双方年份均存在且严格相等」，避免无年份短片名跨类误合并。</li>
     <li><b>批量单次上限</b>：<code>POST /api/admin/merges/batch</code> 单次上限 <code>200</code> 条，队列默认加载 <code>200</code> 条（当前 227 条点 2 次即可清空），避免单请求耗时过长导致网关超时。</li>
   </ul>
+  <h2 id="mARK9i1w">八、实现结论与验证记录</h2>
+  <h3 id="oVrS2JNP">8.1 审查加固与实现偏差</h3>
+  <ul id="SB57fkxl">
+    <li><b>跨分类自动合并连载状态保护</b>：全量代码审查发现 <code>Collector.refreshAggregate()</code> 在单集电影与多集连载剧跨分类自动合并时，可能误把连载剧的 <code>isFinished / remarks / totalEps</code> 覆盖为单集电影的完结状态；已改为按本批解析出的 <code>incomingMaxEp</code> 与已有 <code>latestEp</code> 双向比较，无论先采单集还是先采多集均保护连载中状态（<code>40df509</code>）。</li>
+    <li><b>融合引擎完结状态对称化</b>：<code>planMergedMetadata()</code> 的 <code>isFinished</code> 判定改为对称比较 <code>fromHasMoreEps</code> 与 <code>targetHasMoreEps</code>，保证主侧集数更多且未完结时不被较短侧的 <code>isFinished = true</code> 误置完结（<code>40df509</code>）。</li>
+    <li><b>批量合并星型拓扑二次安全校验</b>：<code>MergeService.resolveBatch()</code> 跟踪同一批次内被修改过的 <code>targetId</code>；后续指向同一目标的候选在合并前会实时读取最新影片行复算 <code>scorePair()</code> 与 <code>classifyMergeSafety()</code>，一旦因前序合并引入新的豆瓣 ID/季数/演职员冲突立即跳过并计入 <code>skipped</code>，防止静默误合（<code>40df509</code>）。</li>
+  </ul>
+  <h3 id="p-afcnyb">8.2 延后记录的 Minor 项</h3>
+  <ul id="vFWTHrrB">
+    <li><code>VideosView.vue</code> 中当 <code>batchConfirm</code> 展开期间跳过最后一条已勾选候选时，确认条状态待下次勾选变化才重置。</li>
+    <li><code>MergeService.resolve()</code> 在进入 <code>videosAdmin.merge()</code> 事务前已将候选标记为 <code>merged</code>（若极罕见事务失败不会自动回滚候选状态）。</li>
+    <li><code>pickBestTitle()</code> 在一方已匹配 TMDB 时可能优先采用 <code>tmdbTitle</code>；单条点击「以新条目为主合并 [S]」时的结果与目标为主预览列略有差异。</li>
+    <li><code>classifyMergeSafety()</code> 对双无年份且双无演职员但片名规范化完全一致的候选仍判为 <code>safe = true</code>。</li>
+    <li><code>VideosView.vue</code> 的 <code>.table.cmp</code> 在 <code>≤ 760px</code> 下未显式设置最小宽度，且批量请求进行中时单行复选框与「跳过」按钮未加 <code>:disabled=&quot;batchBusy&quot;</code>。</li>
+  </ul>
+  <h3 id="pTlir-uv">8.3 自动化测试与实时浏览器验证</h3>
+  <ul id="mtK2Wpkt">
+    <li><b>静态检查与单测</b>：<code>pnpm typecheck</code>、<code>pnpm test</code>、<code>pnpm build</code> 全部退出码 <code>0</code>（<code>@vodhub/shared</code> 78/78、<code>@vodhub/web</code> 77/77、<code>@vodhub/api</code> 215/215，其中 <code>test/smart-merge.test.ts</code> 23/23，合计 370 项通过；前端构建 3.67s）。</li>
+    <li><b>实时浏览器验证（<code>1440×900</code>）</b>：基于编译产物 <code>apps/web/dist</code> + <code>apps/api</code> 实测 <code>/admin/videos?tab=merge</code>，零控制台报错、零网络失败、零横向溢出；验证了 <code>Running Man2022 ↔ Running Man</code>（实时复算纠偏为 <code>可批量</code>，4 列预览标出 <code>择优</code>/<code>自动补全</code>/<code>融合</code>）、<code>苗寨秘事—1935</code>（跨分类 <code>可批量</code>）与演职员冲突样本（<code>需核对</code>）；点击「全选安全项 (2)」仅勾选前两条，触发两步内联确认（无原生 <code>confirm()</code>）并完成批量智能合并（<code>POST /api/admin/merges/batch</code> 返回 <code>200</code>，Toast 提示「已智能合并 2 条」），切回「全部影片」确认合并后片名、分类与 2 个片源准确落库。</li>
+  </ul>
 </doc>
 
