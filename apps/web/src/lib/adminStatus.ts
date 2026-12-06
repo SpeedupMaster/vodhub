@@ -1,10 +1,13 @@
 /**
- * 后台的全局状态：侧边栏角标、定时任务状态、顶栏的熔断提示都来自仪表盘接口。
- * 后台外框挂载时开始轮询，仪表盘页直接复用同一份数据，不重复请求。
+ * 后台全局状态：AdminTabs 角标、概览页头定时采集状态与仪表盘共享数据。
+ * AdminLayout 挂载时开始轮询，仪表盘页直接复用同一份数据，不重复请求。
  */
 import type { AdminDashboard } from '@vodhub/shared';
 import { computed, ref } from 'vue';
 import { api } from '../api.ts';
+import { computeNavBadges, visibleAdminTodos, type BadgeTone, type NavBadge } from './adminHelpers.ts';
+
+export type { BadgeTone as Tone, NavBadge };
 
 export const adminStatus = ref<AdminDashboard | null>(null);
 export const adminStatusError = ref('');
@@ -27,30 +30,11 @@ export function refreshAdminStatus(): Promise<void> {
   return inflight;
 }
 
-export type Tone = 'ok' | 'warn' | 'bad';
-export interface NavBadge {
-  count: number;
-  tone: Tone;
-}
+export const navBadges = computed(() => computeNavBadges(adminStatus.value));
 
-const SOURCE_KINDS = new Set(['breaker', 'degraded', 'stale', 'categories']);
+export const visibleTodoCount = computed(() => (adminStatus.value ? visibleAdminTodos(adminStatus.value.todos).length : 0));
 
-/** 侧边栏每一项的角标：采集源按“有问题的源”计数，系统按失败的任务和备份提醒计数 */
-export const navBadges = computed((): Record<string, NavBadge | null> => {
-  const d = adminStatus.value;
-  if (!d) return {};
-  const srcTodos = d.todos.filter((t) => SOURCE_KINDS.has(t.kind));
-  const srcIds = new Set(srcTodos.map((t) => t.sourceId ?? t.href));
-  const srcBad = srcTodos.some((t) => t.kind === 'breaker' || t.kind === 'degraded');
-  const sys = d.todos.filter((t) => t.kind === 'task' || t.kind === 'backup').length;
-  return {
-    sources: srcIds.size ? { count: srcIds.size, tone: srcBad ? 'bad' : 'warn' } : null,
-    videos: d.pendingMerges ? { count: d.pendingMerges, tone: 'warn' } : null,
-    system: sys ? { count: sys, tone: 'bad' } : null,
-  };
-});
-
-/** 增量采集任务：侧边栏底部显示下次运行时间 */
+/** 增量采集任务：页头摘要展示下次运行时间 */
 export const collectTask = computed(() => adminStatus.value?.tasks.find((t) => t.name === 'collect') ?? null);
 
 export const ago = (iso: string | null) => {
@@ -64,6 +48,6 @@ export const ago = (iso: string | null) => {
 
 export const until = (iso: string | null) => {
   if (!iso) return '—';
-  const min = Math.round((new Date(iso).getTime() - Date.now()) / 60000);
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / -60000);
   return min <= 0 ? '即将' : min < 60 ? `${min} 分钟后` : min < 1440 ? `${Math.round(min / 60)} 小时后` : `${Math.round(min / 1440)} 天后`;
 };

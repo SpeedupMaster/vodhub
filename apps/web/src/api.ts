@@ -153,7 +153,7 @@ export const api = {
     request<LoginResult>('POST', '/api/auth/reset', { login, code, password }),
   logout: () => request<{ ok: true }>('POST', '/api/auth/logout'),
   inviteCheck: (code: string) => request<InviteCheck>('GET', `/api/auth/invite/${encodeURIComponent(code)}`),
-  register: (body: { code: string; username: string; password: string; displayName?: string }) =>
+  register: (body: { code?: string; username: string; password: string; displayName?: string }) =>
     request<{ ok: true }>('POST', '/api/auth/register', body),
 
   account: {
@@ -297,6 +297,7 @@ export const api = {
     clearSmtp: () => request<SmtpInfo>('DELETE', '/api/admin/smtp'),
     testSmtp: (to: string) => request<{ ok: true }>('POST', '/api/admin/smtp/test', { to }),
     users: () => request<UsersOverview>('GET', '/api/admin/users'),
+    setRegistration: (enabled: boolean) => request<{ enabled: boolean }>('PUT', '/api/admin/users/registration', { enabled }),
     updateUser: (key: string, patch: { role?: UserRole; disabled?: boolean; displayName?: string }) =>
       request<UsersOverview>('PATCH', `/api/admin/users/${encodeURIComponent(key)}`, patch),
     resetUserPassword: (key: string) => request<{ password: string }>('POST', `/api/admin/users/${encodeURIComponent(key)}/password`, {}),
