@@ -180,11 +180,11 @@ function onPick(i: number) {
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .m-sheet .lp-item { min-height: 52px; padding: 9px 12px; }
-.lp-item:hover { background: rgb(244 239 230 / 0.055); }
+.lp-item:hover { background: rgb(var(--ink-rgb) / 0.055); }
 .lp-item.on {
   background: var(--surface-2);
   border-color: var(--line);
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent-text);
 }
 .lp-item.dead .lp-name { color: var(--text-3); text-decoration: line-through; }
 
@@ -200,7 +200,7 @@ function onPick(i: number) {
 
 .lp-tag { flex: none; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; }
 .lp-tag.fast { background: var(--ok-soft); color: var(--ok-text); }
-.lp-tag.pref { border: 1px solid var(--accent-border); color: var(--accent); font-weight: 500; }
+.lp-tag.pref { border: 1px solid var(--accent-border); color: var(--accent-text); font-weight: 500; }
 .lp-tag.weak { background: var(--warn-soft); color: var(--warn); }
 
 .lp-spd { flex: none; font-size: 11.5px; color: var(--text-2); text-align: right; }
@@ -218,7 +218,7 @@ function onPick(i: number) {
   transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 .m-sheet .lp-speed-btn { min-height: 44px; font-size: 14px; }
-.lp-speed-btn:hover { border-color: var(--accent); color: var(--text); }
+.lp-speed-btn:hover { border-color: var(--accent-text); color: var(--text); }
 
 .lp-prefs {
   flex: none;
@@ -272,7 +272,7 @@ function onPick(i: number) {
   transition: left var(--t-fast) var(--ease);
 }
 .lp-switch:checked { background: var(--accent); }
-.lp-switch:checked::after { left: 17px; }
+.lp-switch:checked::after { left: 17px; background: var(--accent-ink); }
 .lp-link {
   align-self: flex-start;
   min-height: 30px;

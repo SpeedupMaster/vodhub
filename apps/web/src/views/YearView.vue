@@ -294,10 +294,10 @@ h2 { margin: 0; font-size: 16px; }
 .share-preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .share-ops { display: flex; justify-content: flex-end; gap: 8px; }
 .back { color: var(--text-2); min-height: 36px; display: inline-flex; align-items: center; }
-.back:hover { color: var(--accent); }
+.back:hover { color: var(--accent-text); }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); color: var(--text-2); font-size: 14px; font-variant-numeric: tabular-nums; }
-.chip[aria-current='page'] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); font-weight: 600; }
+.chip[aria-current='page'] { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-border); font-weight: 600; }
 
 .body { display: grid; gap: 18px; transition: opacity var(--t-fast) var(--ease); }
 .body.stale { opacity: 0.55; }
@@ -309,11 +309,11 @@ h2 { margin: 0; font-size: 16px; }
   display: grid;
   gap: 6px;
   border-radius: var(--r-lg);
-  background: radial-gradient(ellipse 65% 90% at 92% 0%, rgb(242 166 59 / 0.12), transparent 70%), var(--surface);
+  background: radial-gradient(ellipse 65% 90% at 92% 0%, rgb(var(--accent-rgb) / 0.12), transparent 70%), var(--surface);
 }
 .hero p { margin: 0; }
 .hero-lead { font-size: 15px; }
-.hero-num { font-family: var(--serif); font-size: 64px; line-height: 1.08; color: var(--accent); font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.hero-num { font-family: var(--serif); font-size: 64px; line-height: 1.08; color: var(--accent-text); font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .hero-num small { font-family: var(--sans); font-size: 18px; color: var(--text-2); margin-left: 8px; font-weight: 500; }
 .hero-sub { color: var(--text-2); font-size: 15px; line-height: 1.7; max-width: 620px; }
 
@@ -335,12 +335,12 @@ h2 { margin: 0; font-size: 16px; }
 .tick { position: absolute; left: -34px; top: -8px; width: 28px; text-align: right; font-size: 11px; color: var(--text-3); }
 .cols { height: 180px; margin-left: 34px; display: flex; align-items: flex-end; justify-content: space-around; gap: 2px; }
 .col { flex: 1 1 0; max-width: 24px; height: 100%; padding: 0; border: 0; background: none; display: flex; align-items: flex-end; cursor: default; }
-.col i { display: block; width: 100%; border-radius: 4px 4px 0 0; background: var(--accent); opacity: 0.88; }
+.col i { display: block; width: 100%; border-radius: 4px 4px 0 0; background: var(--accent-text); opacity: 0.88; }
 .col:hover i, .col:focus-visible i { opacity: 1; filter: brightness(1.15); }
 .col:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
 .x-labels { margin-left: 34px; display: flex; justify-content: space-around; gap: 2px; margin-top: 6px; }
 .xl { flex: 1 1 0; max-width: 24px; display: flex; justify-content: center; font-size: 11px; color: var(--text-3); white-space: nowrap; }
-.tooltip { position: absolute; top: 0; transform: translateX(-50%); display: grid; padding: 6px 10px; border-radius: 8px; background: #2a2622; border: 1px solid #3a352f; font-size: 12px; white-space: nowrap; pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); z-index: 2; }
+.tooltip { position: absolute; top: 0; transform: translateX(-50%); display: grid; padding: 6px 10px; border-radius: 8px; background: var(--surface-3); border: 1px solid var(--line-strong); font-size: 12px; white-space: nowrap; pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); z-index: 2; }
 .tooltip b { font-size: 14px; color: var(--text); }
 .tooltip span { color: var(--text-2); }
 
@@ -361,7 +361,7 @@ td { padding: 5px 8px; border-bottom: 1px solid #221f1c; }
 .val { flex: 0 0 auto; font-size: 13px; color: var(--text-2); }
 .val b { color: var(--text); font-weight: 600; }
 .track { height: 8px; border-radius: 0 4px 4px 0; background: var(--surface-2); overflow: hidden; }
-.track i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--accent); }
+.track i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--accent-text); }
 
 .first-body { display: flex; gap: 14px; align-items: flex-end; }
 .first-poster { width: 120px; flex: 0 0 auto; }

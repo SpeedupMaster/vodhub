@@ -560,7 +560,7 @@ async function submitFolderDialog() {
 h1 { margin: 0; font-size: 30px; }
 .title { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
 .summary { font-size: 14px; color: var(--text-3); }
-.summary b { color: var(--accent); font-weight: 600; }
+.summary b { color: var(--accent-text); font-weight: 600; }
 .small { font-size: 13px; }
 .grow { flex: 1; }
 .danger { color: var(--bad-text); }
@@ -596,7 +596,7 @@ h1 { margin: 0; font-size: 30px; }
   border-right: 1px solid var(--line);
   white-space: nowrap;
 }
-.strip-label svg { color: var(--accent); }
+.strip-label svg { color: var(--accent-text); }
 .f-chip {
   display: inline-flex;
   align-items: center;
@@ -616,7 +616,7 @@ h1 { margin: 0; font-size: 30px; }
 .f-chip.on {
   background: var(--accent-soft);
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .f-chip .mono { font-size: 11.5px; opacity: 0.85; }
@@ -641,7 +641,7 @@ h1 { margin: 0; font-size: 30px; }
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 .pill:hover { color: var(--text); border-color: var(--line); }
-.pill.on { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+.pill.on { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 600; }
 .pill .mono { font-size: 11.5px; opacity: 0.85; }
 
 .select-pill {
@@ -696,7 +696,7 @@ h1 { margin: 0; font-size: 30px; }
   border-radius: var(--r-sm);
   border: 0;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -712,7 +712,7 @@ h1 { margin: 0; font-size: 30px; }
   font-weight: 600;
   white-space: nowrap;
 }
-.state-pill.fresh { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+.state-pill.fresh { background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border); }
 .state-pill.muted { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line); }
 
 /* Desktop Poster Grid (5 Columns, Uniform Card Footer) */
@@ -747,10 +747,10 @@ h1 { margin: 0; font-size: 30px; }
   height: 21px;
   padding: 0 8px;
   border-radius: 999px;
-  background: rgb(12 11 10 / 0.84);
+  background: rgb(var(--bg-rgb) / 0.84);
   border: 1px solid var(--accent-border);
   backdrop-filter: blur(6px);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 600;
   display: inline-flex;
@@ -763,8 +763,8 @@ h1 { margin: 0; font-size: 30px; }
   max-width: calc(100% - 76px);
   padding: 0 7px;
   border-radius: 999px;
-  background: rgb(12 11 10 / 0.82);
-  border: 1px solid rgb(244 239 230 / 0.14);
+  background: rgb(var(--bg-rgb) / 0.82);
+  border: 1px solid rgb(var(--ink-rgb) / 0.14);
   backdrop-filter: blur(6px);
   color: var(--text);
   font-size: 11px;

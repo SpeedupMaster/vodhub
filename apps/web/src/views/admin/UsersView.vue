@@ -363,12 +363,12 @@ function loginLine(u: UserAdminItem) {
 
 <style scoped>
 .reg-ribbon.open {
-  border-color: rgb(77 199 141 / 0.34);
-  background: linear-gradient(90deg, rgb(77 199 141 / 0.075), transparent 46%), var(--surface);
+  border-color: rgb(71 201 134 / 0.34);
+  background: linear-gradient(90deg, rgb(71 201 134 / 0.075), transparent 46%), var(--surface);
 }
 .reg-ribbon.warn-ribbon {
-  border-color: rgb(242 207 91 / 0.32);
-  background: linear-gradient(90deg, rgb(242 207 91 / 0.07), transparent 46%), var(--surface);
+  border-color: rgb(234 185 73 / 0.32);
+  background: linear-gradient(90deg, rgb(234 185 73 / 0.07), transparent 46%), var(--surface);
 }
 .reg-info { flex: 1 1 360px; min-width: 0; display: grid; gap: 4px; }
 .reg-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; }
@@ -392,7 +392,7 @@ function loginLine(u: UserAdminItem) {
   place-items: center;
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 700;
 }
 .u-body { flex: 1 1 260px; min-width: 0; display: grid; gap: 4px; }
@@ -410,7 +410,7 @@ function loginLine(u: UserAdminItem) {
   border: 1px solid var(--accent-border);
   font-size: 20px;
   letter-spacing: 0.06em;
-  color: var(--accent);
+  color: var(--accent-text);
   user-select: all;
   word-break: break-all;
 }

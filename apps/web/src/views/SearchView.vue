@@ -143,11 +143,11 @@ watch(
   transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 .search-bar:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgb(242 166 59 / 0.14);
+  border-color: var(--accent-text);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.14);
 }
 .search-bar .ico { flex: none; color: var(--text-3); }
-.search-bar:focus-within .ico { color: var(--accent); }
+.search-bar:focus-within .ico { color: var(--accent-text); }
 .search-bar input {
   flex: 1;
   min-width: 0;
@@ -175,7 +175,7 @@ watch(
   border-radius: 999px;
   background: var(--surface-2);
   border: 1px solid var(--line);
-  color: var(--accent);
+  color: var(--accent-text);
   display: grid;
   place-items: center;
   margin-bottom: 4px;

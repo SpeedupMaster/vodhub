@@ -219,7 +219,7 @@ const epCountText = computed(() => {
   vertical-align: middle;
 }
 .leg-dot.on { background: var(--accent); }
-.leg-dot.watched { background: rgb(244 239 230 / 0.25); }
+.leg-dot.watched { background: rgb(var(--ink-rgb) / 0.25); }
 .side-foot {
   flex: none;
   margin: auto 0 0;

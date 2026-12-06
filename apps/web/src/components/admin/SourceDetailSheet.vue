@@ -390,7 +390,7 @@ const userDot = (u: SourceHealthDetail['layers']['user']) => (u.demotedLines ? '
   align-items: center;
   gap: 5px;
 }
-.seg.on { background: var(--surface-3); color: var(--accent); font-weight: 600; }
+.seg.on { background: var(--surface-3); color: var(--accent-text); font-weight: 600; }
 .seg .cnt { font-size: 11.5px; opacity: 0.8; }
 
 .notice {
@@ -402,8 +402,8 @@ const userDot = (u: SourceHealthDetail['layers']['user']) => (u.demotedLines ? '
   border-radius: var(--radius);
   font-size: 13px;
 }
-.notice.bad { background: rgb(234 111 94 / 0.1); border: 1px solid rgb(234 111 94 / 0.28); }
-.notice.warn { background: rgb(242 207 91 / 0.09); border: 1px solid rgb(242 207 91 / 0.25); color: var(--warn); }
+.notice.bad { background: rgb(240 110 110 / 0.1); border: 1px solid rgb(240 110 110 / 0.28); }
+.notice.warn { background: rgb(234 185 73 / 0.09); border: 1px solid rgb(234 185 73 / 0.25); color: var(--warn); }
 .n-grow { display: grid; gap: 2px; min-width: 0; }
 
 .kv-grid {
@@ -434,7 +434,7 @@ const userDot = (u: SourceHealthDetail['layers']['user']) => (u.demotedLines ? '
 .up-h { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); }
 .up-cells { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; }
 .up-cells i { height: 18px; border-radius: 3px; background: var(--surface-2); }
-.up-cells i.ok { background: #3b9c6e; }
+.up-cells i.ok { background: var(--ok); }
 .up-cells i.warn { background: var(--warn); }
 .up-cells i.bad { background: var(--bad); }
 
@@ -482,7 +482,7 @@ const userDot = (u: SourceHealthDetail['layers']['user']) => (u.demotedLines ? '
 .dot.ok { background: var(--ok); }
 .dot.warn { background: var(--warn); }
 .dot.bad { background: var(--bad); }
-.dot.off { background: #3c3630; }
+.dot.off { background: #363c49; }
 .dot.run { background: var(--accent); }
 .l-grow { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .l-t { font-size: 13.5px; font-weight: 500; }

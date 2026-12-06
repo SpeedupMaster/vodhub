@@ -203,7 +203,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   border: 0;
   padding: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -226,7 +226,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 .chip.on {
   background: var(--accent-soft);
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .fs-inline-add { display: flex; gap: 8px; }

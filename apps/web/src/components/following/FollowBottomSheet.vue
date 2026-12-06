@@ -149,7 +149,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 }
 .toggle-pill[aria-checked='true'] {
   background: var(--accent);
-  border-color: var(--accent);
+  border-color: var(--accent-text);
 }
 .toggle-knob {
   position: absolute;

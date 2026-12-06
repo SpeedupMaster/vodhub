@@ -316,8 +316,8 @@ const rowDot = (s: SourceSummary) => (s.running ? 'run' : !s.enabled ? 'off' : s
 }
 .src-card:hover { border-color: var(--line-strong); }
 .src-card.hot {
-  border-color: rgb(234 111 94 / 0.36);
-  background: linear-gradient(90deg, rgb(234 111 94 / 0.065), transparent 40%), var(--surface);
+  border-color: rgb(240 110 110 / 0.36);
+  background: linear-gradient(90deg, rgb(240 110 110 / 0.065), transparent 40%), var(--surface);
 }
 .src-card.off { opacity: 0.68; }
 
@@ -335,7 +335,7 @@ const rowDot = (s: SourceSummary) => (s.running ? 'run' : !s.enabled ? 'off' : s
   cursor: pointer;
   text-align: left;
 }
-.src-name:hover { color: var(--accent); }
+.src-name:hover { color: var(--accent-text); }
 .src-host { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .src-health { display: grid; gap: 5px; justify-items: end; }

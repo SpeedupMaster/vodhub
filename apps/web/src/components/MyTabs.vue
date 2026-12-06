@@ -70,10 +70,10 @@ const TABS = [
   white-space: nowrap;
   transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
-.tab:hover { color: var(--text); background: rgb(244 239 230 / 0.045); }
+.tab:hover { color: var(--text); background: rgb(var(--ink-rgb) / 0.045); }
 .tab.on {
   background: var(--surface-3);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
   box-shadow: var(--rim);
 }

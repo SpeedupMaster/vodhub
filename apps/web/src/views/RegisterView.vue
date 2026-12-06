@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { api, ApiError } from '../api.ts';
+import BrandMark from '../components/BrandMark.vue';
 import { loadMe } from '../lib/session.ts';
 
 const form = reactive({
@@ -65,7 +66,7 @@ async function submit() {
   <div class="login">
     <form class="panel card" @submit.prevent="submit">
       <div class="brand">
-        <span class="mark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z" /></svg></span>
+        <BrandMark :size="32" variant="surface" />
         <span class="brand-name title-serif">VodHub</span>
       </div>
 
@@ -150,7 +151,7 @@ async function submit() {
   display: grid;
   place-items: center;
   padding: 28px 20px;
-  background: radial-gradient(ellipse 64% 48% at 50% 0%, rgb(242 166 59 / 0.11), transparent 72%), var(--bg);
+  background: radial-gradient(ellipse 64% 48% at 50% 0%, rgb(var(--accent-rgb) / 0.11), transparent 72%), var(--bg);
 }
 .panel {
   width: min(420px, 100%);
@@ -161,17 +162,7 @@ async function submit() {
   gap: 18px;
 }
 .brand { display: inline-flex; align-items: center; gap: 10px; }
-.mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  display: grid;
-  place-items: center;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 4px 12px rgb(242 166 59 / 0.28);
-}
-.brand-name { font-size: 19px; color: var(--text); }
+.brand-name { font-size: 20px; color: var(--text); }
 .intro { display: grid; gap: 4px; }
 h1 { margin: 0; font-size: 26px; line-height: 1.25; color: var(--text); }
 p { margin: 0; }

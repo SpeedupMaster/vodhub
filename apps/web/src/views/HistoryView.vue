@@ -161,17 +161,17 @@ async function remove(videoId: number) {
 }
 .item:hover { border-color: var(--line-strong); transform: translateY(-2px); box-shadow: var(--shadow-md), var(--rim); }
 
-.cover { position: relative; display: block; aspect-ratio: 2 / 3; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); box-shadow: inset 0 0 0 1px rgb(255 248 235 / 0.08); }
+.cover { position: relative; display: block; aspect-ratio: 2 / 3; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.08); }
 .cover img { width: 100%; height: 100%; object-fit: cover; transition: transform 300ms var(--ease); }
-.ph { display: grid; place-items: center; height: 100%; font-size: 22px; color: var(--text-3); background: linear-gradient(155deg, #211d19, #13110f); }
-.play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgb(12 11 10 / 0.48); opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+.ph { display: grid; place-items: center; height: 100%; font-size: 22px; color: var(--text-3); background: linear-gradient(155deg, var(--surface-2), var(--surface-0)); }
+.play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgb(var(--bg-rgb) / 0.48); opacity: 0; transition: opacity var(--t-fast) var(--ease); }
 .cover:hover .play, .cover:focus-visible .play { opacity: 1; }
 .cover:hover img { transform: scale(1.05); }
 
 .body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .top { display: flex; align-items: flex-start; gap: 8px; }
 .name { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.name:hover { color: var(--accent); }
+.name:hover { color: var(--accent-text); }
 .del { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -4px 0 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-3); cursor: pointer; transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 .del:hover { background: var(--bad-soft); color: var(--bad-text); }
 .meta { font-size: 12px; }
@@ -181,7 +181,7 @@ async function remove(videoId: number) {
 .pline strong { color: var(--text); font-weight: 600; }
 .pline .mono { font-size: 12px; white-space: nowrap; }
 .bar { height: 4px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
-.bar i { display: block; height: 100%; min-width: 3px; border-radius: 99px; background: var(--accent); }
+.bar i { display: block; height: 100%; min-width: 3px; border-radius: 99px; background: var(--accent-text); }
 .bar i.done { background: var(--ok); }
 
 .foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }

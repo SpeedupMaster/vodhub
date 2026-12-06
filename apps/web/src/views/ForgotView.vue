@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { api, ApiError } from '../api.ts';
+import BrandMark from '../components/BrandMark.vue';
 import TwoFactorStep from '../components/TwoFactorStep.vue';
 import { loadMe } from '../lib/session.ts';
 
@@ -72,7 +73,7 @@ function goLogin() {
   <div class="login">
     <div class="panel card">
       <div class="brand">
-        <span class="mark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z" /></svg></span>
+        <BrandMark :size="32" variant="surface" />
         <span class="brand-name title-serif">VodHub</span>
       </div>
       <h1 class="title-serif">找回密码</h1>
@@ -133,7 +134,7 @@ function goLogin() {
   display: grid;
   place-items: center;
   padding: 28px 20px;
-  background: radial-gradient(ellipse 64% 48% at 50% 0%, rgb(242 166 59 / 0.11), transparent 72%), var(--bg);
+  background: radial-gradient(ellipse 64% 48% at 50% 0%, rgb(var(--accent-rgb) / 0.11), transparent 72%), var(--bg);
 }
 .panel {
   width: min(420px, 100%);
@@ -144,17 +145,7 @@ function goLogin() {
   gap: 18px;
 }
 .brand { display: inline-flex; align-items: center; gap: 10px; }
-.mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  display: grid;
-  place-items: center;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 4px 12px rgb(242 166 59 / 0.28);
-}
-.brand-name { font-size: 19px; color: var(--text); }
+.brand-name { font-size: 20px; color: var(--text); }
 .form { display: grid; gap: 16px; }
 h1 { margin: 0; font-size: 26px; line-height: 1.25; color: var(--text); }
 p { margin: 0; }

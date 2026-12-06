@@ -153,7 +153,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.sheet-close:hover { background: rgb(244 239 230 / 0.07); color: var(--text); }
+.sheet-close:hover { background: rgb(var(--ink-rgb) / 0.07); color: var(--text); }
 .sheet-body {
   flex: 1 1 auto;
   min-height: 0;

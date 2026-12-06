@@ -487,19 +487,19 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
 <style scoped>
 .search-form { display: flex; gap: 8px; flex: 0 1 320px; }
 .search-form .input { flex: 1; min-width: 180px; }
-.hot-cnt { color: var(--accent); opacity: 1; font-weight: 700; }
+.hot-cnt { color: var(--accent-text); opacity: 1; font-weight: 700; }
 .nowrap { white-space: nowrap; }
 
 .vt th:first-child, .vt td:first-child { padding-left: 20px; }
 .vt th:last-child, .vt td:last-child { padding-right: 20px; }
 .v-row { cursor: pointer; }
-.v-row:hover td { background: rgb(244 239 230 / 0.03); }
+.v-row:hover td { background: rgb(var(--ink-rgb) / 0.03); }
 .c-id { width: 72px; }
 .c-src { width: 64px; text-align: center; }
 .c-time { width: 120px; white-space: nowrap; }
 .c-act { width: 76px; text-align: right; }
 .vlink { background: none; border: 0; padding: 0; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
-.vlink:hover { color: var(--accent); }
+.vlink:hover { color: var(--accent-text); }
 .vmeta { margin-left: 8px; font-size: 12px; white-space: nowrap; }
 .pager { margin: 0; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
 
@@ -527,7 +527,7 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
   gap: 8px;
   flex-wrap: wrap;
   padding: 10px 14px;
-  background: rgb(242 166 59 / 0.08);
+  background: rgb(var(--accent-rgb) / 0.08);
   border-bottom: 1px solid var(--accent-border);
 }
 .batch-main { flex: 1; }
@@ -542,7 +542,7 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
   transition: background-color var(--t-fast) var(--ease);
 }
 .mq-item:hover { background: var(--surface-2); }
-.mq-item.on { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+.mq-item.on { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent-text); }
 .mq-chk-wrap {
   flex: none;
   display: grid;
@@ -589,20 +589,20 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
   padding: 9px 20px;
   font-size: 12.5px;
   color: var(--warn);
-  background: rgb(242 207 91 / 0.08);
-  border-bottom: 1px solid rgb(242 207 91 / 0.22);
+  background: rgb(234 185 73 / 0.08);
+  border-bottom: 1px solid rgb(234 185 73 / 0.22);
 }
 
 .cmp th[scope='row'] { width: 78px; font-weight: 400; color: var(--text-3); padding-left: 20px; white-space: nowrap; }
 .cmp td { width: 29%; vertical-align: top; }
 .cmp th.c-preview, .cmp td.preview-td {
   width: 33%;
-  background: rgb(242 166 59 / 0.035);
+  background: rgb(var(--accent-rgb) / 0.035);
   border-left: 1px solid var(--line-soft);
   padding-right: 18px;
 }
-.cmp tr.diff td { color: var(--warn); background: rgb(242 207 91 / 0.045); }
-.cmp tr.diff td.preview-td { color: var(--text); background: rgb(242 166 59 / 0.08); }
+.cmp tr.diff td { color: var(--warn); background: rgb(234 185 73 / 0.045); }
+.cmp tr.diff td.preview-td { color: var(--text); background: rgb(var(--accent-rgb) / 0.08); }
 .pv-val { word-break: break-word; }
 .pv-tag {
   display: inline-flex;
@@ -617,7 +617,7 @@ const differs = (i: MergeCandidateItem, key: keyof MergeSide) => key !== 'source
   white-space: nowrap;
 }
 .pv-tag.ok { background: var(--ok-soft); color: var(--ok-text); }
-.pv-tag.accent { background: var(--accent-soft); color: var(--accent); }
+.pv-tag.accent { background: var(--accent-soft); color: var(--accent-text); }
 
 .cmp-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
 .diff-note { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }

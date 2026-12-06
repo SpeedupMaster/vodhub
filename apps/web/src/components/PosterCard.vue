@@ -56,13 +56,13 @@ const status = computed(() => {
   border-radius: var(--radius);
   overflow: hidden;
   background: var(--surface-2);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.34), inset 0 0 0 1px rgb(255 248 235 / 0.08);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.34), inset 0 0 0 1px rgb(var(--ink-rgb) / 0.08);
   transition: transform var(--t-mid) var(--ease), box-shadow var(--t-mid) var(--ease);
 }
 .poster-card:hover .cover,
 .poster-card:focus-visible .cover {
   transform: translateY(-3px);
-  box-shadow: 0 14px 32px rgb(0 0 0 / 0.52), 0 0 0 1px rgb(242 166 59 / 0.35);
+  box-shadow: 0 14px 32px rgb(0 0 0 / 0.52), 0 0 0 1px rgb(var(--accent-rgb) / 0.35);
 }
 .cover img {
   width: 100%;
@@ -77,12 +77,12 @@ const status = computed(() => {
   height: 100%;
   font-size: 30px;
   color: var(--text-3);
-  background: linear-gradient(155deg, #211d19, #13110f);
+  background: linear-gradient(155deg, var(--surface-2), var(--surface-0));
 }
 .scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, transparent 58%, rgb(10 9 8 / 0.78) 100%);
+  background: linear-gradient(180deg, transparent 58%, rgb(var(--bg-rgb) / 0.78) 100%);
   pointer-events: none;
 }
 .hover-play {
@@ -92,8 +92,8 @@ const status = computed(() => {
   width: 42px;
   height: 42px;
   border-radius: 999px;
-  background: rgb(16 14 12 / 0.78);
-  border: 1px solid rgb(255 248 235 / 0.22);
+  background: rgb(var(--bg-rgb) / 0.78);
+  border: 1px solid rgb(var(--ink-rgb) / 0.22);
   backdrop-filter: blur(8px);
   color: var(--text);
   display: grid;
@@ -118,9 +118,9 @@ const status = computed(() => {
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   line-height: 1.45;
-  background: rgb(12 11 10 / 0.76);
+  background: rgb(var(--bg-rgb) / 0.76);
   backdrop-filter: blur(6px);
-  border: 1px solid rgb(255 248 235 / 0.08);
+  border: 1px solid rgb(var(--ink-rgb) / 0.08);
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -148,16 +148,16 @@ const status = computed(() => {
   font-size: 11px;
   font-weight: 600;
   line-height: 1.4;
-  background: rgb(12 11 10 / 0.76);
+  background: rgb(var(--bg-rgb) / 0.76);
   backdrop-filter: blur(6px);
-  border: 1px solid rgb(242 166 59 / 0.32);
-  color: var(--accent);
+  border: 1px solid rgb(var(--accent-rgb) / 0.32);
+  color: var(--accent-text);
 }
 @media (max-width: 420px) {
   .badge-new, .badge-score { padding: 1px 5px; font-size: 10px; }
 }
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgb(255 255 255 / 0.18); }
-.progress i { display: block; height: 100%; background: var(--accent); }
+.progress i { display: block; height: 100%; background: var(--accent-text); }
 .name {
   font-size: 14px;
   font-weight: 500;
@@ -167,7 +167,7 @@ const status = computed(() => {
   text-overflow: ellipsis;
   transition: color var(--t-fast) var(--ease);
 }
-.poster-card:hover .name { color: var(--accent); }
+.poster-card:hover .name { color: var(--accent-text); }
 .meta {
   font-size: 12px;
   margin-top: -4px;

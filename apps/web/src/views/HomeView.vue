@@ -230,7 +230,7 @@ const dayStart = (() => {
 .cat-pill.on {
   background: var(--accent-soft);
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .cat-pill .mono { font-size: 11.5px; opacity: 0.9; }
@@ -254,7 +254,7 @@ const dayStart = (() => {
 .mob-pill.on {
   background: var(--accent-soft);
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .mob-pill .cnt { font-size: 11px; opacity: 0.88; }

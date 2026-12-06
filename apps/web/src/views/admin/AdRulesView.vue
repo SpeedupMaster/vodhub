@@ -527,15 +527,15 @@ const pathOf = (g: AdGroupReport) => (g.isMainDir ? g.dir : `${g.host}${g.dir}`)
 .summary .main-dir .mono { font-size: 13px; font-weight: 400; color: var(--text-2); }
 .strip { display: flex; gap: 2px; height: 34px; border-radius: var(--r-sm); overflow: hidden; }
 .seg { display: flex; align-items: center; justify-content: center; min-width: 6px; flex-basis: 0; font-size: 11px; color: var(--text-2); background: #2e3a33; overflow: hidden; white-space: nowrap; }
-.seg.removed, .seg.partial { background: var(--ad); color: #0e0d0c; font-weight: 600; }
+.seg.removed, .seg.partial { background: var(--ad); color: var(--bg); font-weight: 600; }
 .seg.partial { background: repeating-linear-gradient(135deg, var(--ad) 0 6px, #4d5f9e 6px 12px); }
-.seg.edge { background: #3a352f; }
+.seg.edge { background: var(--line-strong); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .sw { width: 10px; height: 10px; border-radius: 2px; background: #2e3a33; }
 .sw.removed { background: var(--ad); }
 .sw.partial { background: repeating-linear-gradient(135deg, var(--ad) 0 3px, #4d5f9e 3px 6px); }
-.sw.edge { background: #3a352f; }
+.sw.edge { background: var(--line-strong); }
 .nowrap { white-space: nowrap; }
 .num { text-align: right; }
 .path { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }

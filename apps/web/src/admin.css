@@ -1,13 +1,13 @@
 /*
- * 管理中心共用样式：全面对齐「我的追剧 / 推送设置 / 账号」暖黑放映室单栏影院流。
+ * 管理中心共用样式：对齐「银幕极简」石墨暗室单栏影院流。
  * 只在 .admin-shell 内生效，不污染前台其他页面。
  */
 .admin-shell {
-  --row-line: rgb(244 239 230 / 0.06);
-  --tint-ok: rgb(77 199 141 / 0.13);
-  --tint-warn: rgb(242 207 91 / 0.13);
-  --tint-bad: rgb(234 111 94 / 0.14);
-  --tint-ad: rgb(130 159 255 / 0.14);
+  --row-line: rgb(var(--ink-rgb) / 0.06);
+  --tint-ok: rgb(71 201 134 / 0.14);
+  --tint-warn: rgb(234 185 73 / 0.14);
+  --tint-bad: rgb(240 110 110 / 0.14);
+  --tint-ad: rgb(143 168 255 / 0.14);
 }
 
 .admin-shell .a-stack {
@@ -25,7 +25,7 @@
   flex-wrap: wrap;
   padding: 15px 22px;
   border-radius: var(--r-lg);
-  background: linear-gradient(90deg, rgb(242 166 59 / 0.065), transparent 46%), var(--surface);
+  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.07), transparent 46%), var(--surface);
   border: 1px solid var(--line);
   box-shadow: var(--rim);
 }
@@ -94,12 +94,12 @@
   overflow: hidden;
 }
 .admin-shell .cinema-card.hot-accent {
-  border-color: rgb(242 166 59 / 0.3);
-  background: linear-gradient(90deg, rgb(242 166 59 / 0.05), transparent 40%), var(--surface);
+  border-color: rgb(var(--accent-rgb) / 0.3);
+  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.06), transparent 40%), var(--surface);
 }
 .admin-shell .cinema-card.hot-bad {
-  border-color: rgb(234 111 94 / 0.35);
-  background: linear-gradient(90deg, rgb(234 111 94 / 0.06), transparent 40%), var(--surface);
+  border-color: rgb(240 110 110 / 0.35);
+  background: linear-gradient(90deg, rgb(240 110 110 / 0.065), transparent 40%), var(--surface);
 }
 .admin-shell .card-h {
   display: flex;
@@ -130,10 +130,10 @@
 }
 .admin-shell .card-h a.more {
   font-size: 13px;
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
-.admin-shell .card-h a.more:hover { color: var(--accent-hover); }
+.admin-shell .card-h a.more:hover { color: var(--accent-text-hover); }
 .admin-shell .card-b { padding: 16px 20px 18px; }
 
 .admin-shell .c-list {
@@ -207,7 +207,7 @@
 }
 .admin-shell .cnt-pill.bad { background: var(--tint-bad); border-color: transparent; color: var(--bad-text); }
 .admin-shell .cnt-pill.warn { background: var(--tint-warn); border-color: transparent; color: var(--warn); }
-.admin-shell .cnt-pill.accent { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.admin-shell .cnt-pill.accent { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
 
 .admin-shell .badge {
   border-radius: 999px;
@@ -229,8 +229,8 @@
 .admin-shell .dot.ok { background: var(--ok); }
 .admin-shell .dot.warn { background: var(--warn); }
 .admin-shell .dot.bad { background: var(--bad); }
-.admin-shell .dot.off { background: #3c3630; }
-.admin-shell .dot.run { background: var(--accent); animation: admin-pulse 1.2s ease-in-out infinite; }
+.admin-shell .dot.off { background: #363c49; }
+.admin-shell .dot.run { background: var(--accent-text); animation: admin-pulse 1.2s ease-in-out infinite; }
 @keyframes admin-pulse { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .admin-shell .dot.run { animation: none; } }
 
@@ -281,14 +281,14 @@
   flex-wrap: wrap;
   padding: 10px 14px;
   border-radius: var(--radius);
-  background: rgb(234 111 94 / 0.1);
-  border: 1px solid rgb(234 111 94 / 0.3);
+  background: rgb(240 110 110 / 0.1);
+  border: 1px solid rgb(240 110 110 / 0.3);
   font-size: 13px;
   color: var(--bad-text);
 }
 .inline-confirm.warn {
-  background: rgb(242 207 91 / 0.09);
-  border-color: rgb(242 207 91 / 0.28);
+  background: rgb(234 185 73 / 0.1);
+  border-color: rgb(234 185 73 / 0.28);
   color: var(--warn);
 }
 .inline-confirm .ic-text { flex: 1 1 220px; min-width: 0; line-height: 1.48; }
@@ -304,8 +304,8 @@
   border-radius: var(--radius);
   font-size: 13px;
 }
-.admin-shell .notice.bad { background: rgb(234 111 94 / 0.09); border: 1px solid rgb(234 111 94 / 0.26); }
-.admin-shell .notice.warn { background: rgb(242 207 91 / 0.08); border: 1px solid rgb(242 207 91 / 0.24); }
+.admin-shell .notice.bad { background: rgb(240 110 110 / 0.1); border: 1px solid rgb(240 110 110 / 0.28); }
+.admin-shell .notice.warn { background: rgb(234 185 73 / 0.09); border: 1px solid rgb(234 185 73 / 0.25); }
 .admin-shell .notice strong { font-weight: 600; }
 
 .admin-shell .a-toast {
@@ -359,7 +359,7 @@
   background: var(--surface-0);
 }
 .admin-shell .btn.primary kbd {
-  border-color: rgb(23 16 5 / 0.3);
+  border-color: rgb(11 12 14 / 0.26);
   color: var(--accent-ink);
-  background: rgb(23 16 5 / 0.1);
+  background: rgb(11 12 14 / 0.09);
 }

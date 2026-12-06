@@ -80,11 +80,11 @@ watch(() => route.name, revealActive);
 }
 .tab:hover {
   color: var(--text);
-  background: rgb(244 239 230 / 0.045);
+  background: rgb(var(--ink-rgb) / 0.045);
 }
 .tab.on {
   background: var(--surface-3);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
   box-shadow: var(--rim);
 }
@@ -105,6 +105,6 @@ watch(() => route.name, revealActive);
 }
 .tbadge.warn {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 </style>

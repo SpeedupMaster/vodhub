@@ -311,7 +311,7 @@ const clock = (iso: string) => {
 }
 .ticon.bad { background: var(--tint-bad); color: var(--bad-text); }
 .ticon.warn { background: var(--tint-warn); color: var(--warn); }
-.ticon.accent { background: var(--accent-soft); color: var(--accent); }
+.ticon.accent { background: var(--accent-soft); color: var(--accent-text); }
 .ticon.ok { background: var(--tint-ok); color: var(--ok); }
 
 .all-clear {
@@ -346,7 +346,7 @@ const clock = (iso: string) => {
   flex: 1 1 130px;
   color: var(--text);
 }
-.u-name:hover { color: var(--accent); }
+.u-name:hover { color: var(--accent-text); }
 .u-name .nm { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pct { width: 42px; text-align: right; font-size: 13px; }
 .pct.ok { color: var(--ok-text); }

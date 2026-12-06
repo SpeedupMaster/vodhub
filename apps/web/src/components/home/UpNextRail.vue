@@ -199,7 +199,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   padding: 0 7px;
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11.5px;
   font-weight: 600;
 }
@@ -230,7 +230,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   white-space: nowrap;
   margin-left: 4px;
 }
-.more-link:hover { color: var(--accent); }
+.more-link:hover { color: var(--accent-text); }
 
 .upnext-grid {
   display: grid;
@@ -252,7 +252,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   border-color: var(--accent-border);
   box-shadow: var(--shadow-md);
 }
-.un-card.fresh { border-color: rgb(242 166 59 / 0.28); }
+.un-card.fresh { border-color: rgb(var(--accent-rgb) / 0.28); }
 
 .un-media {
   position: relative;
@@ -273,7 +273,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
 .still-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgb(12 11 10 / 0.08) 36%, rgb(12 11 10 / 0.82) 100%);
+  background: linear-gradient(180deg, rgb(var(--bg-rgb) / 0.08) 36%, rgb(var(--bg-rgb) / 0.82) 100%);
   pointer-events: none;
 }
 .corner-tag {
@@ -288,8 +288,8 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   font-weight: 600;
   display: inline-flex;
   align-items: center;
-  background: rgb(12 11 10 / 0.78);
-  border: 1px solid rgb(244 239 230 / 0.14);
+  background: rgb(var(--bg-rgb) / 0.78);
+  border: 1px solid rgb(var(--ink-rgb) / 0.14);
   color: var(--text);
 }
 .corner-tag.fresh {
@@ -305,7 +305,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
-  background: linear-gradient(135deg, var(--surface-2) 0%, #141210 100%);
+  background: linear-gradient(135deg, var(--surface-2) 0%, var(--surface-0) 100%);
 }
 .comp-poster {
   height: 100%;
@@ -314,7 +314,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   border-radius: var(--r-xs);
   overflow: hidden;
   background: var(--surface-3);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.45), inset 0 0 0 1px rgb(255 248 235 / 0.12);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.45), inset 0 0 0 1px rgb(var(--ink-rgb) / 0.12);
   display: grid;
   place-items: center;
 }
@@ -337,7 +337,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   font-weight: 600;
   display: inline-flex;
   align-items: center;
-  background: rgb(244 239 230 / 0.1);
+  background: rgb(var(--ink-rgb) / 0.1);
   color: var(--text-2);
 }
 .comp-pill.fresh {
@@ -370,8 +370,8 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   width: 34px;
   height: 34px;
   border-radius: 999px;
-  background: rgb(12 11 10 / 0.82);
-  border: 1px solid rgb(244 239 230 / 0.24);
+  background: rgb(var(--bg-rgb) / 0.82);
+  border: 1px solid rgb(var(--ink-rgb) / 0.24);
   color: var(--text);
   display: grid;
   place-items: center;
@@ -395,7 +395,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
 .edge-prog i {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--accent-text);
 }
 
 .un-body {
@@ -421,7 +421,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   text-overflow: ellipsis;
   transition: color var(--t-fast) var(--ease);
 }
-.un-card:hover .un-title { color: var(--accent); }
+.un-card:hover .un-title { color: var(--accent-text); }
 .un-sub {
   font-size: 12px;
   color: var(--text-2);
@@ -429,7 +429,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.un-sub.fresh { color: var(--accent); font-weight: 500; }
+.un-sub.fresh { color: var(--accent-text); font-weight: 500; }
 .un-info-btn {
   flex: none;
   width: 28px;
@@ -490,7 +490,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--surface-2);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 0.4), inset 0 0 0 1px rgb(255 248 235 / 0.1);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.4), inset 0 0 0 1px rgb(var(--ink-rgb) / 0.1);
   display: grid;
   place-items: center;
 }
@@ -525,7 +525,7 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.mob-sub.fresh { color: var(--accent); font-weight: 500; }
+.mob-sub.fresh { color: var(--accent-text); font-weight: 500; }
 
 @media (max-width: 1024px) {
   .upnext-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -450,7 +450,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   padding: 13px 14px;
   border-radius: var(--radius);
   background: var(--surface-0);
-  border: 1px solid rgb(77 199 141 / 0.28);
+  border: 1px solid rgb(71 201 134 / 0.28);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -467,7 +467,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   font-size: 11.5px;
   font-weight: 600;
 }
-.state-pill.ok { background: var(--ok-soft); border: 1px solid rgb(77 199 141 / 0.3); color: var(--ok-text); }
+.state-pill.ok { background: var(--ok-soft); border: 1px solid rgb(71 201 134 / 0.3); color: var(--ok-text); }
 
 .qr-card {
   display: flex;
@@ -492,7 +492,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 .qr-meta b { font-size: 14px; color: var(--text); }
 .qr-meta p { margin: 0; line-height: 1.5; }
 .secret-fold summary { cursor: pointer; color: var(--text-2); }
-.secret { margin: 6px 0 3px; word-break: break-all; font-size: 13.5px; color: var(--accent); letter-spacing: 0.04em; }
+.secret { margin: 6px 0 3px; word-break: break-all; font-size: 13.5px; color: var(--accent-text); letter-spacing: 0.04em; }
 
 .code-in { font-size: 17px; letter-spacing: 0.22em; }
 

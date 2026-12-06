@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
 import { stopWatchUnread, watchUnread } from '../lib/inbox.ts';
 import { isAdmin, me, user } from '../lib/session.ts';
+import BrandMark from './BrandMark.vue';
 import NotificationBell from './NotificationBell.vue';
 
 const props = defineProps<{
@@ -165,9 +166,7 @@ async function logout() {
   >
     <div class="container bar">
       <RouterLink to="/" class="logo" aria-label="VodHub 首页">
-        <span class="logo-mark" aria-hidden="true">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z" /></svg>
-        </span>
+        <BrandMark class="logo-mark" :size="26" variant="solid" />
         <span class="logo-text title-serif">VodHub</span>
       </RouterLink>
 
@@ -222,9 +221,7 @@ async function logout() {
     <div v-if="homeRoute" class="mobile-home-shell">
       <div class="mobile-home-bar">
         <RouterLink to="/" class="logo" aria-label="VodHub 首页">
-          <span class="logo-mark sm" aria-hidden="true">
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z" /></svg>
-          </span>
+          <BrandMark class="logo-mark" :size="24" variant="solid" />
           <span class="logo-text sm title-serif">VodHub</span>
         </RouterLink>
 
@@ -316,7 +313,7 @@ async function logout() {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgb(12 11 10 / 0.86);
+  background: rgb(var(--bg-rgb) / 0.86);
   backdrop-filter: blur(16px) saturate(1.2);
   -webkit-backdrop-filter: blur(16px) saturate(1.2);
   border-bottom: 1px solid var(--line-soft);
@@ -332,19 +329,19 @@ async function logout() {
   right: 0;
 }
 .header.home-overlay {
-  background: linear-gradient(180deg, rgb(12 11 10 / 0.84) 0%, rgb(12 11 10 / 0.34) 68%, transparent 100%);
+  background: linear-gradient(180deg, rgb(var(--bg-rgb) / 0.84) 0%, rgb(var(--bg-rgb) / 0.34) 68%, transparent 100%);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   border-bottom-color: transparent;
 }
 .header.home-overlay .search {
-  background: rgb(12 11 10 / 0.48);
-  border-color: rgb(244 239 230 / 0.16);
+  background: rgb(var(--bg-rgb) / 0.48);
+  border-color: rgb(var(--ink-rgb) / 0.16);
   backdrop-filter: blur(10px);
 }
 .header.home-overlay .search:focus-within {
   background: var(--surface-0);
-  border-color: var(--accent);
+  border-color: var(--accent-text);
 }
 
 .bar {
@@ -362,18 +359,6 @@ async function logout() {
   transition: opacity var(--t-fast) var(--ease);
 }
 .logo:hover { color: var(--text); opacity: 0.92; }
-.logo-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  display: grid;
-  place-items: center;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 2px 8px rgb(242 166 59 / 0.25);
-  transition: transform var(--t-fast) var(--ease);
-}
-.logo-mark.sm { width: 24px; height: 24px; border-radius: 6px; }
 .logo:hover .logo-mark { transform: scale(1.05); }
 .logo-text { font-size: 20px; color: var(--text); letter-spacing: -0.015em; }
 .logo-text.sm { font-size: 18px; }
@@ -390,8 +375,8 @@ async function logout() {
   font-size: 14px;
   transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
-.nav-link:hover { color: var(--text); background: rgb(244 239 230 / 0.055); }
-.nav-link.on { color: var(--text); font-weight: 600; background: rgb(244 239 230 / 0.075); }
+.nav-link:hover { color: var(--text); background: rgb(var(--ink-rgb) / 0.055); }
+.nav-link.on { color: var(--text); font-weight: 600; background: rgb(var(--ink-rgb) / 0.075); }
 .nav-link.on::after {
   content: '';
   position: absolute;
@@ -400,7 +385,7 @@ async function logout() {
   bottom: 2px;
   height: 2px;
   border-radius: 99px;
-  background: var(--accent);
+  background: var(--accent-text);
 }
 
 .plain { background: none; border: 0; cursor: pointer; }
@@ -413,7 +398,7 @@ async function logout() {
   place-items: center;
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11.5px;
   font-weight: 700;
   flex: none;
@@ -440,13 +425,13 @@ async function logout() {
 }
 .search:hover { border-color: var(--line-strong); }
 .search:focus-within {
-  border-color: var(--accent);
+  border-color: var(--accent-text);
   background: var(--surface-0);
-  box-shadow: 0 0 0 3px rgb(242 166 59 / 0.14);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.16);
   color: var(--text-2);
 }
 .search-ico { flex: none; transition: color var(--t-fast) var(--ease); }
-.search:focus-within .search-ico { color: var(--accent); }
+.search:focus-within .search-ico { color: var(--accent-text); }
 .search input {
   flex: 1;
   min-width: 0;
@@ -508,8 +493,8 @@ async function logout() {
 .mobile-home-actions :deep(.bell-btn) {
   width: 40px;
   height: 40px;
-  border-color: rgb(244 239 230 / 0.16);
-  background: rgb(12 11 10 / 0.56);
+  border-color: rgb(var(--ink-rgb) / 0.16);
+  background: rgb(var(--bg-rgb) / 0.56);
   backdrop-filter: blur(10px);
   color: var(--text);
 }
@@ -517,14 +502,14 @@ async function logout() {
 .mobile-home-actions :deep(.bell-btn.open) {
   border-color: var(--accent-border);
   background: var(--surface-2);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .mob-circle-btn {
   width: 40px;
   height: 40px;
   border-radius: 999px;
-  border: 1px solid rgb(244 239 230 / 0.16);
-  background: rgb(12 11 10 / 0.56);
+  border: 1px solid rgb(var(--ink-rgb) / 0.16);
+  background: rgb(var(--bg-rgb) / 0.56);
   backdrop-filter: blur(10px);
   color: var(--text);
   display: grid;
@@ -537,12 +522,12 @@ async function logout() {
 .mob-circle-btn:hover {
   border-color: var(--accent-border);
   background: var(--surface-2);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .mob-avatar {
   font-size: 13px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .mob-menu-wrap { position: relative; }
 .mob-menu {

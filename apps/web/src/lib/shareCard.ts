@@ -10,13 +10,13 @@ function tokens() {
   const css = getComputedStyle(document.documentElement);
   const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
   return {
-    bg: v('--bg', '#0e0d0c'),
-    surface: v('--surface', '#171513'),
-    line: v('--line', '#2c2824'),
-    text: v('--text', '#f2eee8'),
-    text2: v('--text-2', '#b5ada3'),
-    text3: v('--text-3', '#8f877d'),
-    accent: v('--accent', '#f3a73c'),
+    bg: v('--bg', '#0b0c0e'),
+    surface: v('--surface', '#14171c'),
+    line: v('--line', '#272c37'),
+    text: v('--text', '#f2f4f8'),
+    text2: v('--text-2', '#a9b0be'),
+    text3: v('--text-3', '#858d9e'),
+    accent: v('--accent-text', '#b8cdf8'),
     serif: v('--serif', 'serif'),
     sans: v('--sans', 'sans-serif'),
     mono: v('--mono', 'monospace'),

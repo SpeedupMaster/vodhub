@@ -71,7 +71,7 @@ const progressPct = computed(() => ((props.totalSec - props.countdown) / props.t
 }
 .next-text { display: flex; flex-direction: column; min-width: 0; }
 .next-sub { font-size: 13px; color: var(--text-2); }
-.next-sub b { color: var(--accent); }
+.next-sub b { color: var(--accent-text); }
 .next-bar { height: 3px; border-radius: 999px; background: rgb(255 255 255 / 0.12); overflow: hidden; }
 .next-bar i { display: block; height: 100%; background: var(--accent); transition: width 1s linear; }
 .next-actions { display: flex; gap: 8px; }

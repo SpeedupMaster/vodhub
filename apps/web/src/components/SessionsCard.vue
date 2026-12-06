@@ -172,7 +172,7 @@ const when = (iso: string) =>
   font-weight: 600;
   white-space: nowrap;
 }
-.state-pill.ok { background: var(--ok-soft); border: 1px solid rgb(77 199 141 / 0.3); color: var(--ok-text); }
+.state-pill.ok { background: var(--ok-soft); border: 1px solid rgb(71 201 134 / 0.3); color: var(--ok-text); }
 .state-pill.muted { background: var(--surface-2); border: 1px solid var(--line); color: var(--text-3); }
 
 .devices { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -184,7 +184,7 @@ const when = (iso: string) =>
   display: grid;
   gap: 8px;
 }
-.dev.cur { border-color: rgb(77 199 141 / 0.32); }
+.dev.cur { border-color: rgb(71 201 134 / 0.32); }
 .dev-main { display: flex; align-items: center; gap: 12px; }
 .dev-ico {
   width: 38px;
@@ -197,7 +197,7 @@ const when = (iso: string) =>
   display: grid;
   place-items: center;
 }
-.dev-ico.ok { background: var(--ok-soft); border-color: rgb(77 199 141 / 0.3); color: var(--ok-text); }
+.dev-ico.ok { background: var(--ok-soft); border-color: rgb(71 201 134 / 0.3); color: var(--ok-text); }
 .info { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .name-row { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
 .name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -207,7 +207,7 @@ const when = (iso: string) =>
   padding: 9px 11px;
   border-radius: var(--r-xs);
   background: var(--bad-soft);
-  border: 1px solid rgb(234 111 94 / 0.34);
+  border: 1px solid rgb(240 110 110 / 0.34);
   color: var(--bad-text);
   font-size: 12.5px;
   display: flex;

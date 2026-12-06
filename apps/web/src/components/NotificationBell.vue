@@ -235,7 +235,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 700;
 }
@@ -258,9 +258,9 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: background-color var(--t-fast) var(--ease);
 }
-.note-btn:hover { background: rgb(244 239 230 / 0.045); }
-.note-btn.unread { background: rgb(242 166 59 / 0.045); }
-.note-btn.unread:hover { background: rgb(242 166 59 / 0.085); }
+.note-btn:hover { background: rgb(var(--ink-rgb) / 0.045); }
+.note-btn.unread { background: rgb(var(--accent-rgb) / 0.045); }
+.note-btn.unread:hover { background: rgb(var(--accent-rgb) / 0.085); }
 .note-dot {
   width: 7px;
   height: 7px;
@@ -287,7 +287,7 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: flex-end;
 }
-.foot-link { font-size: 12.5px; color: var(--accent); }
+.foot-link { font-size: 12.5px; color: var(--accent-text); }
 .foot-link:hover { color: var(--accent-hover); }
 
 .sheet-backdrop {

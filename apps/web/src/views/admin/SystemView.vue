@@ -216,14 +216,14 @@ const imgPct = computed(() => {
   transition: border-color var(--t-fast) var(--ease);
 }
 .sys-card:hover { border-color: var(--line-strong); }
-.sys-card.on { border-color: rgb(242 166 59 / 0.24); }
+.sys-card.on { border-color: rgb(var(--accent-rgb) / 0.24); }
 .sys-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .sys-ico {
   width: 36px;
   height: 36px;
   border-radius: 10px;
   background: var(--surface-2);
-  color: var(--accent);
+  color: var(--accent-text);
   display: grid;
   place-items: center;
 }

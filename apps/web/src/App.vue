@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import AppHeader from './components/AppHeader.vue';
+import BrandMark from './components/BrandMark.vue';
 
 const route = useRoute();
 // 首次导航完成前 route 还是初始位置（没有 meta）：先不渲染顶栏，免得登录页上也去请求未读数
@@ -22,9 +23,7 @@ const showFooter = computed(() => !bare.value && route.name !== 'play');
     <footer v-if="showFooter" class="site-footer">
       <div class="container foot-inner">
         <span class="foot-brand">
-          <span class="foot-mark" aria-hidden="true">
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z" /></svg>
-          </span>
+          <BrandMark :size="20" variant="subtle" />
           <span class="title-serif">VodHub</span>
           <span class="faint">私人影视放映室</span>
         </span>
@@ -66,15 +65,6 @@ const showFooter = computed(() => !bare.value && route.name !== 'play');
   align-items: center;
   gap: 8px;
   color: var(--text-2);
-}
-.foot-mark {
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  display: grid;
-  place-items: center;
 }
 .foot-links {
   display: flex;

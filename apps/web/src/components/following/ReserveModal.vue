@@ -141,7 +141,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   padding: 9px 12px;
   border-radius: var(--r-sm);
   background: var(--bad-soft);
-  border: 1px solid rgb(234 111 94 / 0.35);
+  border: 1px solid rgb(240 110 110 / 0.35);
   color: var(--bad-text);
   font-size: 13px;
 }
@@ -171,7 +171,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   font-weight: 600;
 }
 .status-pill.wait { background: var(--ad-soft); border: 1px solid rgb(130 159 255 / 0.32); color: var(--ad-text); }
-.status-pill.ok { background: var(--ok-soft); border: 1px solid rgb(77 199 141 / 0.32); color: var(--ok-text); }
+.status-pill.ok { background: var(--ok-soft); border: 1px solid rgb(71 201 134 / 0.32); color: var(--ok-text); }
 .rm-empty { margin: 0; font-size: 13px; color: var(--text-3); text-align: center; padding: 14px 8px; }
 
 @media (max-width: 640px) {

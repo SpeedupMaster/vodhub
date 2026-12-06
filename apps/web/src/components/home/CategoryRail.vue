@@ -131,7 +131,7 @@ const updatedToday = (v: VideoCard) => Boolean(props.showTodayBadge && Date.pars
   border-radius: 999px;
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
@@ -168,7 +168,7 @@ const updatedToday = (v: VideoCard) => Boolean(props.showTodayBadge && Date.pars
   white-space: nowrap;
   margin-left: 4px;
 }
-.more-link:hover { color: var(--accent); }
+.more-link:hover { color: var(--accent-text); }
 
 .rail-grid {
   display: grid;

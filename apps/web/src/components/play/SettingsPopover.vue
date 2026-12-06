@@ -269,7 +269,7 @@ function mark(kind: Kind) {
   transition: left var(--t-fast) var(--ease);
 }
 .sp-switch:checked { background: var(--accent); }
-.sp-switch:checked::after { left: 19px; }
+.sp-switch:checked::after { left: 19px; background: var(--accent-ink); }
 
 .sp-skip-box {
   border-top: 1px solid var(--line-soft);
@@ -340,7 +340,7 @@ function mark(kind: Kind) {
 }
 .m-sheet .sp-stepper input { width: 60px; font-size: 13px; }
 .sp-stepper input::placeholder { color: var(--text-3); font-family: var(--sans); font-size: 11px; }
-.intro.set .sp-stepper input { color: var(--accent); font-weight: 600; }
+.intro.set .sp-stepper input { color: var(--accent-text); font-weight: 600; }
 .outro.set .sp-stepper input { color: var(--ad-text); font-weight: 600; }
 
 .sp-mark {

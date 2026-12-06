@@ -162,8 +162,8 @@ function jumpLatest() {
   overflow: hidden;
 }
 .dual-track i { position: absolute; top: 0; bottom: 0; border-radius: 999px; }
-.t-aired { left: 0; background: rgb(244 239 230 / 0.22); }
-.t-fresh { background: rgb(242 166 59 / 0.58); }
+.t-aired { left: 0; background: rgb(var(--ink-rgb) / 0.22); }
+.t-fresh { background: rgb(var(--accent-rgb) / 0.58); }
 .t-seen { left: 0; background: var(--accent); }
 .ew-ratio { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
 
@@ -199,7 +199,7 @@ function jumpLatest() {
 }
 .ep-cell.wide { min-width: 31px; }
 .ep-cell.seen { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
-.ep-cell.fresh { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.ep-cell.fresh { background: var(--accent-soft); border-color: var(--accent-text); color: var(--accent-text); font-weight: 600; }
 .ep-cell.aired { background: var(--surface-2); border-color: var(--line); color: var(--text-2); }
 .ep-cell.future { background: transparent; border: 1px dashed var(--line); color: var(--text-3); cursor: default; }
 .ep-cell:not(:disabled):hover { transform: translateY(-1px); border-color: var(--text); }
@@ -225,7 +225,7 @@ function jumpLatest() {
   font-size: 12px;
   cursor: pointer;
 }
-.range-pill.on { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+.range-pill.on { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); font-weight: 600; }
 .ew-ranges-arrows { display: inline-flex; gap: 4px; margin-left: auto; flex: none; }
 .ew-ranges-arrows .win-btn { height: 30px; min-width: 30px; font-size: 14px; }
 

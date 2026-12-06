@@ -368,7 +368,7 @@ div.cat-parent { display: flex; gap: 10px; }
 .collected.warn { color: var(--warn); }
 .skip .cat-name strong, .skip .cat-name .nm, .skip select { color: var(--text-3); }
 .cat-cell.skip { border-style: dashed; }
-.dirty { box-shadow: inset 3px 0 0 var(--accent); }
+.dirty { box-shadow: inset 3px 0 0 var(--accent-text); }
 @media (max-width: 640px) {
   .cat-search { flex: 1 1 100%; }
   .reload-btn { margin-left: 0; }

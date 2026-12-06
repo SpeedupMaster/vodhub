@@ -184,7 +184,7 @@ function epAria(x: { ep: EpisodeRef; n: number }) {
   transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 .range:hover { color: var(--text); border-color: var(--line-strong); }
-.range.on { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.range.on { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .order {
   flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 9px; margin-left: auto;
   border: 1px solid transparent; border-radius: var(--r-xs); background: none; color: var(--text-2); font-size: 12px; cursor: pointer;
@@ -201,10 +201,10 @@ function epAria(x: { ep: EpisodeRef; n: number }) {
 }
 .ep:hover { border-color: var(--accent-border); background: var(--surface-2); color: var(--text); }
 .ep:active { transform: scale(0.96); }
-.ep.seen { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.ep.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; box-shadow: 0 2px 10px rgb(242 166 59 / 0.25); }
+.ep.seen { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.ep.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; box-shadow: 0 2px 10px rgb(var(--accent-rgb) / 0.25); }
 .ep.watched { color: var(--text-3); background: var(--surface-0); }
-.ep.watched::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgb(244 239 230 / 0.22); }
+.ep.watched::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgb(var(--ink-rgb) / 0.22); }
 .ep-bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent-ink); }
 
 /* 播放页侧栏：分组一行四个，选集一行五个；选集在栏里滚动，标题和分组不动 */
@@ -241,11 +241,11 @@ function epAria(x: { ep: EpisodeRef; n: number }) {
   color: var(--text);
   box-shadow: none;
 }
-.l-list .ep.on .ep-num { color: var(--accent); font-weight: 700; }
+.l-list .ep.on .ep-num { color: var(--accent-text); font-weight: 700; }
 .l-list .ep.on .ep-bar { background: var(--accent); }
 .ep-num { flex: none; font-size: 12px; color: var(--text-3); min-width: 24px; }
 .ep-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ep-now { flex: none; font-size: 11px; color: var(--accent); font-weight: 600; }
+.ep-now { flex: none; font-size: 11px; color: var(--accent-text); font-weight: 600; }
 
 /* 移动端单行横向滚动选集带 */
 .l-strip .epg-grid {

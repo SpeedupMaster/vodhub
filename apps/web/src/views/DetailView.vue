@@ -284,10 +284,10 @@ const playTo = computed(() => {
   border-radius: var(--r-md);
   overflow: hidden;
   background: var(--surface-2);
-  box-shadow: var(--shadow-lg), 0 0 0 1px rgb(255 248 235 / 0.12);
+  box-shadow: var(--shadow-lg), 0 0 0 1px rgb(var(--ink-rgb) / 0.12);
 }
 .poster img { width: 100%; height: 100%; object-fit: cover; }
-.ph { display: grid; place-items: center; height: 100%; font-size: 48px; color: var(--text-3); background: linear-gradient(155deg, #211d19, #13110f); }
+.ph { display: grid; place-items: center; height: 100%; font-size: 48px; color: var(--text-3); background: linear-gradient(155deg, var(--surface-2), var(--surface-0)); }
 .info { display: grid; align-content: start; gap: 15px; min-width: 0; }
 h1 { margin: 0; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.22; letter-spacing: -0.015em; }
 .tags { gap: 6px; }
@@ -309,11 +309,11 @@ h1 { margin: 0; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.22; letter-s
 .actions { margin-top: 6px; gap: 10px; }
 .actions .btn.primary { min-height: 44px; padding: 0 22px; border-radius: 999px; font-size: 15px; }
 .actions .btn:not(.primary) { min-height: 44px; border-radius: 999px; }
-.following { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.following { color: var(--accent-text); border-color: var(--accent-border); background: var(--accent-soft); }
 .bell { width: 44px; padding: 0; color: var(--text-3); }
-.bell.on { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.bell.on { color: var(--accent-text); border-color: var(--accent-border); background: var(--accent-soft); }
 .hint { margin: 0; font-size: 13px; }
-.hint a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.hint a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
 .eps { margin-top: 8px; }
 .lines { gap: 6px; margin-bottom: 16px; }
 .similar { margin-top: 12px; }

@@ -26,12 +26,12 @@
   display: grid;
   justify-items: center;
   gap: 10px;
-  background: radial-gradient(ellipse 70% 60% at 50% 0%, rgb(242 166 59 / 0.1), transparent 72%), var(--surface);
+  background: radial-gradient(ellipse 70% 60% at 50% 0%, rgb(var(--accent-rgb) / 0.1), transparent 72%), var(--surface);
 }
 .nf-code {
   font-size: 72px;
   line-height: 1;
-  color: var(--accent);
+  color: var(--accent-text);
   opacity: 0.9;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;

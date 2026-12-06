@@ -200,16 +200,16 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse 56% 62% at 74% 36%, rgb(242 166 59 / 0.16), transparent 64%),
+    radial-gradient(ellipse 56% 62% at 74% 36%, rgb(var(--accent-rgb) / 0.16), transparent 64%),
     radial-gradient(ellipse 44% 54% at 28% 70%, rgb(130 159 255 / 0.08), transparent 60%),
-    linear-gradient(128deg, #0d0b0a 0%, #171310 48%, #1e1813 84%, #0c0b0a 100%);
+    linear-gradient(128deg, var(--bg) 0%, var(--surface) 48%, var(--surface-2) 84%, var(--bg) 100%);
 }
 .stage-shade {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, #0c0b0a 0%, rgb(12 11 10 / 0.88) 34%, rgb(12 11 10 / 0.38) 64%, rgb(12 11 10 / 0.14) 100%),
-    linear-gradient(0deg, #0c0b0a 0%, rgb(12 11 10 / 0.72) 24%, transparent 56%);
+    linear-gradient(90deg, var(--bg) 0%, rgb(var(--bg-rgb) / 0.88) 34%, rgb(var(--bg-rgb) / 0.38) 64%, rgb(var(--bg-rgb) / 0.14) 100%),
+    linear-gradient(0deg, var(--bg) 0%, rgb(var(--bg-rgb) / 0.72) 24%, transparent 56%);
   pointer-events: none;
 }
 
@@ -238,8 +238,8 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
-  background: rgb(244 239 230 / 0.12);
-  border: 1px solid rgb(244 239 230 / 0.14);
+  background: rgb(var(--ink-rgb) / 0.12);
+  border: 1px solid rgb(var(--ink-rgb) / 0.14);
   backdrop-filter: blur(8px);
   color: var(--text);
   font-size: 12px;
@@ -266,16 +266,16 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   flex-wrap: wrap;
   gap: 8px;
   font-size: 14px;
-  color: #d6cec3;
+  color: #c5ccd8;
   font-variant-numeric: tabular-nums;
 }
 .hero-meta .sep { color: var(--text-3); }
-.hero-rating { color: var(--accent); font-weight: 600; }
+.hero-rating { color: var(--accent-text); font-weight: 600; }
 .hero-overview {
   margin: 0;
   font-size: 14px;
   line-height: 1.6;
-  color: #ccc3b7;
+  color: #b7bfcd;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -293,19 +293,19 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   justify-content: space-between;
   gap: 12px;
   font-size: 12.5px;
-  color: #d6cec3;
+  color: #c5ccd8;
 }
 .bar {
   display: block;
   height: 4px;
   border-radius: 999px;
-  background: rgb(244 239 230 / 0.18);
+  background: rgb(var(--ink-rgb) / 0.18);
   overflow: hidden;
 }
 .bar i {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--accent-text);
   border-radius: 999px;
   transition: width var(--t-slow) var(--ease);
 }
@@ -323,15 +323,15 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   font-size: 15px;
 }
 .btn.glass {
-  background: rgb(255 248 235 / 0.1);
-  border-color: rgb(255 248 235 / 0.16);
+  background: rgb(var(--ink-rgb) / 0.1);
+  border-color: rgb(var(--ink-rgb) / 0.16);
   backdrop-filter: blur(12px);
   box-shadow: none;
   color: var(--text);
 }
 .btn.glass:hover {
-  background: rgb(255 248 235 / 0.18);
-  border-color: rgb(255 248 235 / 0.26);
+  background: rgb(var(--ink-rgb) / 0.18);
+  border-color: rgb(var(--ink-rgb) / 0.26);
 }
 
 .stage-side {
@@ -347,7 +347,7 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   border-radius: var(--r-md);
   overflow: hidden;
   background: var(--surface-2);
-  box-shadow: 0 24px 60px rgb(0 0 0 / 0.62), 0 0 0 1px rgb(244 239 230 / 0.16);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.62), 0 0 0 1px rgb(var(--ink-rgb) / 0.16);
 }
 .stage-poster-card img {
   width: 100%;
@@ -361,7 +361,7 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   gap: 4px;
   padding: 5px;
   border-radius: 999px;
-  background: rgb(12 11 10 / 0.68);
+  background: rgb(var(--bg-rgb) / 0.68);
   border: 1px solid var(--line);
   backdrop-filter: blur(12px);
 }
@@ -450,7 +450,7 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   }
   .stage-shade {
     background:
-      linear-gradient(180deg, rgb(12 11 10 / 0.7) 0%, transparent 28%, rgb(12 11 10 / 0.48) 58%, #0c0b0a 100%);
+      linear-gradient(180deg, rgb(var(--bg-rgb) / 0.7) 0%, transparent 28%, rgb(var(--bg-rgb) / 0.48) 58%, var(--bg) 100%);
   }
   .stage-inner {
     padding-top: 76px;
