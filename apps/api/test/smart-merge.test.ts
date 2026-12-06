@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
+import type { CmsVod } from '../src/collector/applecms.ts';
 import { Collector, type Logger } from '../src/collector/collector.ts';
 import { openDb, type DbHandle } from '../src/db/client.ts';
 import { categories, mergeCandidates, sources, videoSources, videos } from '../src/db/schema.ts';
@@ -525,5 +526,119 @@ describe('Admin merge API integration — live rescore, smart fusion & batch res
 
     const [kept] = await handle.db.select().from(videos).where(eq(videos.id, m1!.id));
     expect(kept?.categoryId).toBe(catBySlug.get('movie'));
+  });
+});
+
+describe('Collector — cross-category safe auto-merge & placeholder complement', () => {
+  const quiet: Logger = { info() {}, warn() {}, error() {} };
+  let handle: DbHandle;
+  let collector: Collector;
+  let catBySlug: Map<string, number>;
+  let srcA: typeof sources.$inferSelect;
+  let srcB: typeof sources.$inferSelect;
+
+  beforeAll(async () => {
+    handle = await openDb('memory:');
+    await handle.migrate();
+    await seed(handle.db);
+    collector = new Collector(handle.db, quiet);
+    const cats = await handle.db.select().from(categories);
+    catBySlug = new Map(cats.map((c) => [c.slug, c.id]));
+    const rows = await handle.db
+      .insert(sources)
+      .values([
+        { name: '魔都源', apiUrl: 'http://m.test/api', format: 'json', enabled: true, weight: 80 },
+        { name: 'ikun源', apiUrl: 'http://i.test/api', format: 'json', enabled: true, weight: 40 },
+      ])
+      .returning();
+    srcA = rows[0]!;
+    srcB = rows[1]!;
+  });
+
+  afterAll(async () => {
+    await handle?.close();
+  });
+
+  const vod = (overrides: Partial<CmsVod>): CmsVod => ({
+    remoteId: 'r1',
+    remoteTypeId: 1,
+    typeName: '电影',
+    title: '苗寨秘事—1935',
+    aliases: [],
+    year: 2026,
+    area: '中国大陆',
+    lang: '国语',
+    genres: null,
+    director: null,
+    actors: null,
+    description: null,
+    poster: null,
+    remarks: 'HD',
+    isEnd: true,
+    totalEps: 1,
+    doubanId: null,
+    playFrom: 'm3u8',
+    playUrl: '正片$http://cdn.test/1.m3u8',
+    updatedAt: new Date('2026-12-06T00:00:00Z'),
+    ...overrides,
+  });
+
+  it('auto-merges cross-category exact-title exact-year videos and replaces 暂无 placeholders', async () => {
+    await collector.upsertVod(srcA, vod({ remoteId: 'mz-a', director: '暂无', doubanId: null }), catBySlug.get('movie')!);
+    await collector.upsertVod(srcB, vod({ remoteId: 'mz-b', director: '王导', doubanId: '12345678' }), catBySlug.get('tv')!);
+
+    const all = await handle.db.select().from(videos).where(eq(videos.titleNorm, '苗寨秘事1935'));
+    expect(all).toHaveLength(1);
+    expect(all[0]?.director).toBe('王导');
+    expect(all[0]?.doubanId).toBe('12345678');
+    expect(all[0]?.categoryId).toBe(catBySlug.get('movie'));
+  });
+
+  it('upgrades category from movie to tv when cross-category source brings multiple episodes', async () => {
+    await collector.upsertVod(
+      srcA,
+      vod({ remoteId: 'ag-a', title: '双面特工', year: 2025, remarks: 'HD', totalEps: 1 }),
+      catBySlug.get('movie')!,
+    );
+    await collector.upsertVod(
+      srcB,
+      vod({
+        remoteId: 'ag-b',
+        title: '双面特工',
+        year: 2025,
+        remarks: '更新至12集',
+        isEnd: false,
+        totalEps: 24,
+        playUrl: Array.from({ length: 12 }, (_, idx) => `第${idx + 1}集$http://cdn.test/ep${idx + 1}.m3u8`).join('#'),
+      }),
+      catBySlug.get('tv')!,
+    );
+
+    const all = await handle.db.select().from(videos).where(eq(videos.titleNorm, '双面特工'));
+    expect(all).toHaveLength(1);
+    expect(all[0]?.categoryId).toBe(catBySlug.get('tv'));
+    expect(all[0]?.latestEp).toBe(12);
+  });
+
+  it('does NOT cross-category auto-merge when year differs, year is missing, crew conflicts, or from same source', async () => {
+    // Different years
+    await collector.upsertVod(srcA, vod({ remoteId: 'dy-a', title: '光影迷城', year: 2025 }), catBySlug.get('movie')!);
+    await collector.upsertVod(srcB, vod({ remoteId: 'dy-b', title: '光影迷城', year: 2024 }), catBySlug.get('tv')!);
+    expect((await handle.db.select().from(videos).where(eq(videos.titleNorm, '光影迷城'))).length).toBe(2);
+
+    // Missing year
+    await collector.upsertVod(srcA, vod({ remoteId: 'ny-a', title: '无年影片', year: null }), catBySlug.get('movie')!);
+    await collector.upsertVod(srcB, vod({ remoteId: 'ny-b', title: '无年影片', year: 2025 }), catBySlug.get('tv')!);
+    expect((await handle.db.select().from(videos).where(eq(videos.titleNorm, '无年影片'))).length).toBe(2);
+
+    // Crew conflict
+    await collector.upsertVod(srcA, vod({ remoteId: 'cc-a', title: '同名异剧', year: 2025, actors: '张三,李四' }), catBySlug.get('movie')!);
+    await collector.upsertVod(srcB, vod({ remoteId: 'cc-b', title: '同名异剧', year: 2025, actors: '王五,赵六' }), catBySlug.get('tv')!);
+    expect((await handle.db.select().from(videos).where(eq(videos.titleNorm, '同名异剧'))).length).toBe(2);
+
+    // Same source
+    await collector.upsertVod(srcA, vod({ remoteId: 'ss-a', title: '同源双条', year: 2025 }), catBySlug.get('movie')!);
+    await collector.upsertVod(srcA, vod({ remoteId: 'ss-b', title: '同源双条', year: 2025 }), catBySlug.get('tv')!);
+    expect((await handle.db.select().from(videos).where(eq(videos.titleNorm, '同源双条'))).length).toBe(2);
   });
 });

@@ -1,8 +1,9 @@
-import { normalizeTitle, parsePlayData, stripVersionSuffix } from '@vodhub/shared';
-import { and, arrayOverlaps, eq, gte, lt, notInArray, or, sql } from 'drizzle-orm';
+import { normalizeTitle, parsePlayData, seasonOf, stripVersionSuffix } from '@vodhub/shared';
+import { and, arrayOverlaps, eq, gte, inArray, lt, ne, notInArray, or, sql } from 'drizzle-orm';
 import { pinyin } from 'pinyin-pro';
 import type { Db } from '../db/client.ts';
 import { categories, collectRuns, episodes, episodeUpdates, playLines, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
+import { cleanDoubanId, cleanMetaValue, extractPeopleSet, pickBestCategory } from '../services/video-merge-plan.ts';
 import { AppleCmsClient, CmsError, MIN_YEAR, type CmsVod, type FetchLike } from './applecms.ts';
 import { normalizeArea } from './area.ts';
 import { guessCategory } from './category-guess.ts';
@@ -334,6 +335,7 @@ export class Collector {
 
       let videoId: number;
       let createdVideo = false;
+      let attachedNewSource = false;
       let videoSourceId: number;
       const vsValues = {
         remoteTitle: vod.title,
@@ -348,9 +350,10 @@ export class Collector {
         videoSourceId = existing.id;
         await tx.update(videoSources).set(vsValues).where(eq(videoSources.id, existing.id));
       } else {
-        const match = await this.findSameVideo(tx as unknown as Db, vod, categoryId);
+        const match = await this.findSameVideo(tx as unknown as Db, vod, categoryId, source.id);
         if (match) {
           videoId = match;
+          attachedNewSource = true;
         } else {
           const py = titlePinyin(vod.title);
           const [row] = await tx
@@ -362,15 +365,15 @@ export class Collector {
               titleInitials: py.initials,
               aliases: vod.aliases,
               year: vod.year,
-              area: vod.area,
-              lang: vod.lang,
+              area: cleanMetaValue(vod.area),
+              lang: cleanMetaValue(vod.lang),
               categoryId,
-              genres: vod.genres,
-              director: vod.director,
-              actors: vod.actors,
-              description: vod.description,
-              poster: vod.poster,
-              doubanId: vod.doubanId,
+              genres: cleanMetaValue(vod.genres),
+              director: cleanMetaValue(vod.director),
+              actors: cleanMetaValue(vod.actors),
+              description: cleanMetaValue(vod.description),
+              poster: cleanMetaValue(vod.poster),
+              doubanId: cleanDoubanId(vod.doubanId),
             })
             .returning({ id: videos.id });
           videoId = row!.id;
@@ -436,7 +439,12 @@ export class Collector {
         }
       }
 
-      await this.refreshAggregate(tx as unknown as Db, videoId, vod);
+      await this.refreshAggregate(tx as unknown as Db, videoId, vod, {
+        categoryId,
+        sourceId: source.id,
+        sourceWeight: source.weight,
+        attachedNewSource,
+      });
       return createdVideo ? 'added' : 'updated';
     });
 
@@ -447,19 +455,20 @@ export class Collector {
   /**
    * 判断是不是已经有的同一部剧：
    *   1. 豆瓣 ID 相同；
-   *   2. 同分类、规范化片名相同（或等于某部影片的别名——合并过的影片会记下被合并者的片名），
-   *      且年份相同 / 相差 1 年 / 有一方缺年份。
-   * 片名相似但不完全一样的，由“疑似重复扫描”放进待确认队列，管理员确认后合并。
+   *   2. 同分类、规范化片名相同（或等于某部影片的别名），且年份相同 / 相差 1 年 / 有一方缺年份；
+   *   3. 跨分类安全自动合并：规范化片名完全一致 + 双方年份严格相等 + 季数/豆瓣/演职员无冲突 + 非同一采集源。
+   * 其余片名相似但不完全一样、年份差得多或存在冲突的条目，交给待确认合并队列处理。
    */
-  private async findSameVideo(db: Db, vod: CmsVod, categoryId: number): Promise<number | null> {
-    if (vod.doubanId && /^\d{5,}$/.test(vod.doubanId)) {
-      const [byDouban] = await db.select({ id: videos.id }).from(videos).where(eq(videos.doubanId, vod.doubanId)).limit(1);
+  private async findSameVideo(db: Db, vod: CmsVod, categoryId: number, sourceId: number): Promise<number | null> {
+    const vodDouban = cleanDoubanId(vod.doubanId);
+    if (vodDouban) {
+      const [byDouban] = await db.select({ id: videos.id }).from(videos).where(eq(videos.doubanId, vodDouban)).limit(1);
       if (byDouban) return byDouban.id;
     }
     const norm = normalizeTitle(vod.title);
     if (!norm) return null;
     const names = [...new Set([vod.title.trim(), stripVersionSuffix(vod.title)])].filter(Boolean);
-    const rows = await db
+    const sameCatRows = await db
       .select({ id: videos.id, year: videos.year })
       .from(videos)
       .where(
@@ -468,15 +477,59 @@ export class Collector {
           or(eq(videos.titleNorm, norm), arrayOverlaps(videos.aliases, names)),
         ),
       );
-    if (rows.length === 0) return null;
-    const exact = rows.find((r) => r.year != null && r.year === vod.year);
-    if (exact) return exact.id;
-    const near = rows.find((r) => r.year == null || vod.year == null || Math.abs(r.year - vod.year) <= 1);
-    return near?.id ?? null;
+    if (sameCatRows.length > 0) {
+      const exact = sameCatRows.find((r) => r.year != null && r.year === vod.year);
+      if (exact) return exact.id;
+      const near = sameCatRows.find((r) => r.year == null || vod.year == null || Math.abs(r.year - vod.year) <= 1);
+      if (near) return near.id;
+    }
+
+    // 规则 3：跨分类严格同名 + 严格同年份 + 无冲突 + 不同源自动合并
+    if (vod.year == null) return null;
+    const crossRows = await db
+      .select({
+        id: videos.id,
+        titleNorm: videos.titleNorm,
+        year: videos.year,
+        director: videos.director,
+        actors: videos.actors,
+        doubanId: videos.doubanId,
+      })
+      .from(videos)
+      .where(and(eq(videos.titleNorm, norm), eq(videos.year, vod.year)));
+    if (crossRows.length === 0) return null;
+
+    const existingSameSrc = await db
+      .select({ videoId: videoSources.videoId })
+      .from(videoSources)
+      .where(and(inArray(videoSources.videoId, crossRows.map((r) => r.id)), eq(videoSources.sourceId, sourceId)));
+    const sameSrcIds = new Set(existingSameSrc.map((r) => r.videoId));
+
+    const vodSeason = seasonOf(norm);
+    const vodPeople = new Set([...extractPeopleSet(vod.director), ...extractPeopleSet(vod.actors)]);
+
+    for (const row of crossRows) {
+      if (sameSrcIds.has(row.id)) continue;
+      const rowSeason = seasonOf(row.titleNorm);
+      if (vodSeason !== rowSeason) continue;
+      const rowDouban = cleanDoubanId(row.doubanId);
+      if (vodDouban && rowDouban && vodDouban !== rowDouban) continue;
+      if (vodPeople.size > 0) {
+        const rowPeople = new Set([...extractPeopleSet(row.director), ...extractPeopleSet(row.actors)]);
+        if (rowPeople.size > 0 && ![...vodPeople].some((p) => rowPeople.has(p))) continue;
+      }
+      return row.id;
+    }
+    return null;
   }
 
   /** 重新计算这部剧的最新集数等汇总字段；最新集数变大时刷新 updatedAt（“有更新”） */
-  private async refreshAggregate(db: Db, videoId: number, vod: CmsVod) {
+  private async refreshAggregate(
+    db: Db,
+    videoId: number,
+    vod: CmsVod,
+    attach: { categoryId: number; sourceId: number; sourceWeight: number; attachedNewSource: boolean },
+  ) {
     const [agg] = (await db
       .select({ latest: sql<number | null>`max(coalesce(${episodes.epNo}, ${episodes.sort} + 1))::int` })
       .from(episodes)
@@ -488,23 +541,51 @@ export class Collector {
 
     const latest = agg.latest ?? null;
     const grew = latest != null && (cur.latestEp == null || latest > cur.latestEp);
+
+    let nextCategoryId = cur.categoryId;
+    const curTmdbMatched = (cur.tmdbStatus === 'matched' || cur.tmdbStatus === 'manual') && cur.tmdbId != null;
+    if (attach.attachedNewSource && cur.categoryId !== attach.categoryId && !curTmdbMatched) {
+      const [cats, [otherWeight]] = await Promise.all([
+        db.select({ id: categories.id, slug: categories.slug }).from(categories),
+        db
+          .select({ maxWeight: sql<number>`coalesce(max(${sources.weight}), 0)::int` })
+          .from(videoSources)
+          .innerJoin(sources, eq(sources.id, videoSources.sourceId))
+          .where(and(eq(videoSources.videoId, videoId), ne(videoSources.sourceId, attach.sourceId))),
+      ]);
+      const pick = pickBestCategory({
+        targetCatId: cur.categoryId,
+        fromCatId: attach.categoryId,
+        targetTmdbType: null,
+        fromTmdbType: null,
+        maxLatestEp: latest,
+        targetRemarks: cur.remarks,
+        fromRemarks: vod.remarks,
+        targetWeight: otherWeight?.maxWeight ?? 0,
+        fromWeight: attach.sourceWeight,
+        slugById: new Map(cats.map((c) => [c.id, c.slug])),
+      });
+      nextCategoryId = pick.categoryId;
+    }
+
     await db
       .update(videos)
       .set({
         latestEp: latest,
+        categoryId: nextCategoryId,
         remarks: vod.remarks ?? cur.remarks,
         isFinished: inferFinished(vod) || cur.isFinished,
         totalEps: vod.totalEps ?? cur.totalEps,
-        // 只补空缺，不覆盖已有元数据（M5 会接入 TMDB 统一补全）
-        poster: cur.poster ?? vod.poster,
-        description: cur.description ?? vod.description,
-        director: cur.director ?? vod.director,
-        actors: cur.actors ?? vod.actors,
+        // 清洗占位词（如“暂无”“未知”“内详”）后互补补全，不覆盖已有有效元数据
+        poster: cleanMetaValue(cur.poster) ?? cleanMetaValue(vod.poster),
+        description: cleanMetaValue(cur.description) ?? cleanMetaValue(vod.description),
+        director: cleanMetaValue(cur.director) ?? cleanMetaValue(vod.director),
+        actors: cleanMetaValue(cur.actors) ?? cleanMetaValue(vod.actors),
         year: cur.year ?? vod.year,
-        area: cur.area ?? vod.area,
-        lang: cur.lang ?? vod.lang,
-        genres: cur.genres ?? vod.genres,
-        doubanId: cur.doubanId ?? vod.doubanId,
+        area: cleanMetaValue(cur.area) ?? cleanMetaValue(vod.area),
+        lang: cleanMetaValue(cur.lang) ?? cleanMetaValue(vod.lang),
+        genres: cleanMetaValue(cur.genres) ?? cleanMetaValue(vod.genres),
+        doubanId: cleanDoubanId(cur.doubanId) ?? cleanDoubanId(vod.doubanId),
         ...(grew ? { updatedAt: new Date() } : {}),
       })
       .where(eq(videos.id, videoId));
