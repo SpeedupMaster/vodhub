@@ -1,0 +1,476 @@
+<doc>
+  <h1 id="r9IoK1RB">VodHub 管理页面彻底重构与精简技术设计规格书</h1>
+  <p id="QaLq6lJ8">本文档固化 VodHub 后台管理中心（<code>/admin/*</code> 全部 6 个视图、外框、配套抽屉弹窗以及新增「站点用户注册开关」的前后端全栈改动）的最终设计规格，使其彻底告别老式 238px 左侧企业后台壳子、跨页重复模块与 754 行裸露长表单墙，全面对齐「我的追剧 / 收藏 / 更新日历 / 观看统计 / 推送设置 / 账号」六页的暖黑放映室单栏影院流语言。</p>
+  <alert id="a2XNrg3D" type="important">
+    <p><b>核心架构红线</b>：1）<b>彻底融入全站暖黑放映室单栏影院流</b>，取消独立 238px 左侧边栏、二级面包屑顶栏与 <code>Ctrl K</code> 命令面板，直接复用全站 <code>AppHeader</code> + <code>.container.page</code> + 与 <code>MyTabs.vue</code> 1:1 同构的 <code>AdminTabs.vue</code>；2）<b>按已确认清单深度精简</b>，管理界面彻底移除「异地备份」「TMDB 手动关联」「去广告指纹库（R6）」「用户邀请码」，后台任务唯一归口「概览」页，全站清零全部浏览器原生 <code>confirm()</code> / <code>prompt()</code>；3）<b>新增「站点用户注册开关」</b>，依托既有 <code>settings</code> 键值表持久化（<b>零数据库 Schema 迁移</b>），并同步联动 <code>/login</code> 与 <code>/register</code> 开放注册体验，同时保持后端既有邀请码/指纹/异地备份接口与存量测试零破坏。</p>
+  </alert>
+  <h2 id="W9B3WcYc">1. 重构意图与已定稿决策（Settled）</h2>
+  <p id="0i4KA9tU">当前后台 6 个页面累计 3,471 行前端代码，视觉与交互明显停留在早期重型 SaaS 后台风格：外框与前台割裂、三类监控信息（24h 可用性、采集日志、后台定时任务）在多页重复堆叠、低频配置全部裸露展开、散布 13 处浏览器原生确认框，且包含站长个人影院场景用不到的重型模块（异地备份、TMDB 手动指定、广告指纹库、邀请码体系）。本次重构旨在以「私人影院控制台」的克制信噪比重建整个管理中心，并用更轻量的「开放注册开关」替代邀请码流程。</p>
+  <p id="EXNfN1iX">全部 7 项核心决策均已在第一轮评审文档及配套画板 <ref artboard="admin-pages-redesign" to="rguhFBc3UNlinFC9m4XRe">VodHub 管理页面彻底重构对比草图</ref>（<code>.artideck/artifacts/artboard/admin-pages-redesign/canvas.json</code>）中经确认定稿：</p>
+  <table id="HYCBw-j8">
+    <tr>
+      <th>
+        <p>维度</p>
+      </th>
+      <th>
+        <p>定稿决策</p>
+      </th>
+      <th>
+        <p>来源与核心要点</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>整体外框与首屏结构</b></p>
+      </td>
+      <td>
+        <p><ref artboard="admin-pages-redesign" to="rguhFBc3UNlinFC9m4XRe" board="shell-a-cinema">A · 复用全站顶栏 + 追剧同款单栏影院流</ref></p>
+      </td>
+      <td>
+        <p>画板选定（<code>shell-a-cinema</code>）：移除 <code>AdminLayout</code> 238px 左侧栏、重复顶栏面包屑与 <code>Ctrl K</code> 面板；复用全站 <code>AppHeader</code>（高亮「管理」）+ <code>.container.page</code> + 30px 衬线页头 + <code>AdminTabs.vue</code> + 单行运行状态带。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>一级导航栏目</b></p>
+      </td>
+      <td>
+        <p>保留 6 项短标签胶囊（<code>keep-6-short</code>）</p>
+      </td>
+      <td>
+        <p>文档确认：<code>概览 / 采集源 / 影片 / 去广告 / 用户 / 系统</code>，总宽比追剧 <code>MyTabs</code> 更紧凑，保持 <code>/admin</code> 及全部 5 个子路由地址零破坏，采集源/影片/系统角标仅在存在待处理项时浮出。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>采集源与系统交互范式</b></p>
+      </td>
+      <td>
+        <p><ref artboard="admin-pages-redesign" to="rguhFBc3UNlinFC9m4XRe" board="manage-a-cards">A · 单栏影院卡 + 统一暖黑详情/配置弹窗</ref></p>
+      </td>
+      <td>
+        <p>画板选定（<code>manage-a-cards</code>）：采集源采用追剧同款单栏横卡（迷你 24h 刻度条 + 高频动作），详情/日志/测试收进 600px 暖黑弹窗；系统页改为 2×2 等高服务状态卡，点击在 520px 暖黑弹窗内编辑。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>移动端竖屏（≤ 640px）</b></p>
+      </td>
+      <td>
+        <p><ref artboard="admin-pages-redesign" to="rguhFBc3UNlinFC9m4XRe" board="mob-a-sheet">A · 横滑 AdminTabs + 半屏底部抽屉</ref></p>
+      </td>
+      <td>
+        <p>画板选定（<code>mob-a-sheet</code>）：与追剧 <code>FollowBottomSheet</code>、推送设置及账号页 100% 同源，顶部自动居中横滑胶囊 + 单列精简卡 + 触控热区 ≥ 44px 的统一贴底半屏抽屉。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>全站瘦身力度</b></p>
+      </td>
+      <td>
+        <p>按瘦身清单全部精简（<code>slim-all</code>）</p>
+      </td>
+      <td>
+        <p>文档确认：去重跨页重复面板、砍掉采集源底部 10 列大表/公式脚注、取消影片页 <code>100dvh</code> 双滚动与空右栏引导墙、去广告调试器改为二级分段按需切换、清零全部 13 处原生 <code>confirm()</code> / <code>prompt()</code>。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>后台定时任务归口</b></p>
+      </td>
+      <td>
+        <p>统一归口「概览」页（<code>overview-only</code>）</p>
+      </td>
+      <td>
+        <p>文档确认：「后台任务」列表与手动触发按钮只在「概览」页展示一处，从「系统」页彻底删除重复区块。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>额外移除项与新增能力</b></p>
+      </td>
+      <td>
+        <p>移除 4 项重型模块 + 新增「站点用户注册开关」</p>
+      </td>
+      <td>
+        <p>用户明确指定：管理 UI 彻底移除 <b>异地备份</b>、<b>TMDB 手动关联</b>、<b>去广告指纹库（R6）</b>、<b>用户邀请码</b>；在用户页与登录/注册流新增 <b>站点用户注册开关</b>（默认关闭，站长/管理员可随时开合）。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="4PFRo6_M">2. 目标、非目标、反目标与技术约束</h2>
+  <table id="FdLmaZk-">
+    <tr>
+      <th>
+        <p>维度</p>
+      </th>
+      <th>
+        <p>明确边界</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>目标（Goals）</b></p>
+      </td>
+      <td>
+        <p>1）全站管理页统一为 <code>AppHeader</code> + <code>.container.page</code> 单栏暖黑放映室布局，桌面端与移动端交互语言与追剧/推送设置/账号完全一致；<br />
+        2）精简全部 6 个后台视图，彻底移除跨页重复内容及用户指定砍掉的 4 个模块（异地备份、TMDB 手动关联、去广告指纹库、用户邀请码）；<br />
+        3）全端实现「站点用户注册开关」（默认关闭、开启后 <code>/login</code> 展示注册入口、<code>/register</code> 免邀请码直接注册普通成员账号）；<br />
+        4）清零管理端全部 13 处浏览器原生 <code>confirm()</code> / <code>prompt()</code>，统一替换为内联二次确认条或暖黑确认弹窗。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>非目标（Non-Goals）</b></p>
+      </td>
+      <td>
+        <p>不删除数据库既有表结构（<code>invites</code>、<code>ad_fingerprints</code> 等表保持不动，<b>零数据库迁移</b>）；不删除后端既有异地备份 / 邀请码 / 指纹库路由与服务代码（<b>我的默认工程裁定</b>：异地备份与 <code>R6</code> 指纹库采取「管理 UI 彻底移除、后端默认逻辑与存量测试零破坏」策略，未配置异地备份时定时任务自动跳过且前端过滤 <code>task === &apos;offsite&apos;</code>，<code>R6</code> 自动去广告静默运行而不暴露人工维护界面）；不改动前台非登录/注册页面（首页、追剧、播放、收藏、日历、统计、推送设置、账号）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>反目标（Anti-Goals）</b></p>
+      </td>
+      <td>
+        <p>不恢复 238px 左侧导航栏或独立二级面包屑顶栏；不在页面首屏铺满 5 格大 KPI 墙或常驻裸露多段长表单；不在两页重复展示同一份任务列表或日志表；不新增任何浏览器原生 <code>window.confirm</code> / <code>window.prompt</code> / <code>window.alert</code>。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>技术约束</b></p>
+      </td>
+      <td>
+        <p>Vue 3 + TypeScript + 现有 <code>apps/web/src/styles.css</code> 设计令牌；Fastify + Drizzle ORM + Zod；<code>packages/shared</code> 统一类型契约；尊重 <code>prefers-reduced-motion</code>；保持全部 <code>/admin/*</code> 路由路径与 <code>?id=</code> / <code>?cat=1</code> / <code>?tab=merge</code> / <code>?q=</code> 查询参数兼容；通过 <code>pnpm -r test</code>、<code>pnpm -r typecheck</code> 与 <code>pnpm build</code>。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="2DwZ4mUl">3. 视觉方向与设计系统（Interface Craft）</h2>
+  <ul id="JDdxQ0NE">
+    <li><b>Product</b>：VodHub 私人影视放映室的管理控制台，服务站长与管理员快速巡检采集源、处理疑似重复影片、开关去广告规则、管理家庭成员与本地备份/外部元数据服务。</li>
+    <li><b>Character</b>：轻盈、聚焦、放映室同源——用高信噪比单栏流与按需抽屉替代重型企业后台的表格与侧边栏堆砌。</li>
+    <li><b>World</b>：严格复用 <code>apps/web/src/styles.css</code> 暖黑放映室令牌（<code>--bg: #0c0b0a</code>、<code>--surface-0: #11100e</code>、<code>--surface: #161412</code>、<code>--surface-2: #201d1a</code>、<code>--surface-3: #2a2622</code>、<code>--accent: #f2a63b</code>、<code>--ok: #4dc78d</code>、<code>--warn: #f2cf5b</code>、<code>--bad: #ea6f5e</code>、<code>--ad: #829fff</code>）；页面主标题 30px <code>--serif</code>（移动端 24px），延迟/数量/评分/时间严格使用 <code>--mono</code>（<code>tabular-nums</code>）。</li>
+    <li><b>Moments</b>：1）概览页顶部单行运行脉冲带 + 琥珀描边「需要处理」聚焦卡；2）采集源横卡的 24 小时迷你胶片刻度条与异常源暖红底高亮；3）统一暖黑居中弹窗（桌面 520–600px）与贴底半屏抽屉（移动 ≤ 640px，顶部抓手条 + <code>safe-area-inset-bottom</code> 适配）。</li>
+    <li><b>Signature</b>：延续追剧页的胶片刻度语言（24h 紧凑刻度条）、琥珀激活胶囊 <code>AdminTabs</code> 与无打断内联红色二次确认条。</li>
+  </ul>
+  <h2 id="h2gwQh1d">4. 前端外框与 6 个管理页面重构规格</h2>
+  <h3 id="hgYCfh-D">4.1 统一外框与胶囊导航（<code>App.vue</code> / <code>router.ts</code> / <code>AdminLayout.vue</code> / <code>AdminTabs.vue</code>）</h3>
+  <ul id="PikD7ys0">
+    <li><b>融入全站壳子</b>：在 <code>apps/web/src/router.ts</code> 中移除 <code>/admin</code> 路由的 <code>meta.bare = true</code>（保留 <code>meta.admin = true</code> 供路由守卫校验管理员权限）；在 <code>apps/web/src/App.vue</code> 中移除 <code>adminShell</code> 分支，使 <code>/admin/*</code> 与追剧/账号/推送设置一样渲染在 <code>AppHeader</code> + <code>&lt;main class=&quot;app-main&quot;&gt;</code> + <code>site-footer</code> 内。<code>AppHeader</code> 右侧既有「管理」入口自动保持激活下划线，无需任何「返回前台」重复链接。</li>
+    <li><b>极简 <code>AdminLayout.vue</code></b>：移除原 238px 侧边栏、二级顶栏面包屑与 <code>Ctrl K</code> 命令面板；保留每 60 秒及路由切换时的 <code>refreshAdminStatus()</code> 轮询；内部仅渲染 <code>&lt;div class=&quot;container page admin-shell&quot;&gt;</code> 与统一页头（左侧：当前页 30px <code>title-serif</code> 标题 + 子页通过插槽或共享状态提供的单行精简摘要；右侧：<code>AdminTabs.vue</code>）+ <code>&lt;RouterView /&gt;</code>。</li>
+    <li><b><code>AdminTabs.vue</code>（与 <code>MyTabs.vue</code> 1:1 同构）</b>：6 项短标签胶囊：<code>概览</code>（<code>/admin</code>，绑定 <code>navBadges.overview</code> 失败后台任务红角标）、<code>采集源</code>（<code>/admin/sources</code>，绑定 <code>navBadges.sources</code> 红/黄计数角标）、<code>影片</code>（<code>/admin/videos</code>，绑定 <code>navBadges.videos</code> 琥珀计数角标）、<code>去广告</code>（<code>/admin/ad-rules</code>）、<code>用户</code>（<code>/admin/users</code>）、<code>系统</code>（<code>/admin/system</code>，绑定 <code>navBadges.system</code> 本地备份提醒红/黄角标）。移动端自动横向滚动并将当前激活标签 <code>scrollIntoView({ inline: &apos;center&apos; })</code>。</li>
+    <li><b>清理 <code>admin.css</code>、<code>adminStatus.ts</code> 与后端任务跳转链</b>：精简 <code>apps/web/src/admin.css</code>，仅保留公共的暖黑状态圆点、胶囊徽章、内联确认条与浮动 toast 样式；在 <code>adminStatus.ts</code> 中统一过滤 <code>t.task === &apos;offsite&apos;</code>，将 <code>kind === &apos;task&apos;</code> 失败计数归入 <code>navBadges.overview</code>、将 <code>kind === &apos;backup&apos;</code>（本地数据库备份）保留在 <code>navBadges.system</code>；同步更新后端 <code>apps/api/src/services/dashboard.ts</code> 与 <code>apps/api/src/jobs/polish.ts</code>，使后台任务失败 <code>todo</code> 与系统告警站内信的 <code>href</code> 指向 <code>/admin</code>（而非已移除任务区的 <code>/admin/system</code>，<b>我的默认工程裁定</b>）。</li>
+  </ul>
+  <h3 id="C9kAZQE2">4.2 概览页（<code>DashboardView.vue</code> · <code>/admin</code>）</h3>
+  <ul id="FsErBNQ_">
+    <li><b>顶部单行运行状态带（<code>status-ribbon</code>）</b>：以微弱暖金渐变底 + 1px 边框承接 5 项核心数字（<code>影片总数</code> / <code>今日更新</code> / <code>可用采集源</code> / <code>24h 播放失败率</code> / <code>今日去广告</code>），最右侧放 2 颗主操作按钮（次按钮「全部健康检测」、琥珀主按钮「立即增量采集」）。移动端折叠为 3+2 紧凑格 + 底部全宽双按钮。</li>
+    <li><b>需要处理聚焦卡（<code>todo-card</code>）</b>：有待处理项时以琥珀描边置顶展示（前端过滤 <code>task === &apos;offsite&apos;</code>），每行保留一键快捷操作（熔断源「立即探测 / 查看源」、失败任务「重试」——无需再放跳转到 <code>/admin/system</code> 的「查看任务」链接、待合并「去合并」、未绑定分类「绑定分类」、本地备份提醒「去备份」）；当可见 <code>todos.length === 0</code> 时收拢为一行安静的绿勾提示条，不占大块高度。</li>
+    <li>
+      <b>等高双卡区（<code>1.25fr : 1fr</code>，≤ 900px 自动单列）</b>：
+      <ul>
+        <li><b>左卡 · 采集源健康与近期采集</b>：仅突出显示 24h 可用率 &lt; 100% 或熔断/降级的异常源（带 24h 迷你刻度条与百分比），其余正常源收拢为底部一行绿勾汇总（不在此页铺开全量矩阵）；紧接下方展示最近 <b>5 条</b>采集记录（时间 / 状态点 / 源名·模式 / 新增与更新数），右上角「全部采集源 →」跳转 <code>/admin/sources</code>。</li>
+        <li><b>右卡 · 后台任务（全站唯一归口）</b>：展示定时任务运行状态、频率、上次结果/报错、下次运行倒计时及每行轻量运行按钮（<code>▶</code>）。过滤掉 <code>offsite</code> 异地上传任务行（若有），其余任务（增量采集、接口健康探测、播放抽检、TMDB 元数据、本地备份等）保持可一键手动触发；页面在有任务运行期间自动 3 秒轮询，平时 30 秒轮询。</li>
+      </ul>
+    </li>
+  </ul>
+  <h3 id="Gvvfgy8F">4.3 采集源页（<code>SourcesView.vue</code> + <code>SourceDetailSheet.vue</code> · <code>/admin/sources</code>）</h3>
+  <ul id="YY1EZKsU">
+    <li><b>彻底瘦身</b>：删除底部常驻 10 列「采集日志」大表、删除「健康分加权数学公式脚注」、删除右侧常驻 3-Tab 粘性详情面板与 8 颗拥挤按钮。</li>
+    <li>
+      <b>单栏影院控制栏 + 源横卡流</b>：控制栏左侧为状态筛选胶囊（<code>全部 / 有问题 / 已停用</code>），右侧为紧凑搜索框 + 「全部探测」 + 琥珀主按钮「+ 添加采集源」。每条采集源渲染为一张暖黑横卡（熔断/异常源叠暖红描边与左侧微弱渐变底）：
+      <ul>
+        <li>左侧：状态圆点 + 源名 + 状态胶囊（熔断/采集中/停更/已停用/未绑定分类）+ 权重标签 + 域名与上次采集时间；</li>
+        <li>中部：24h 迷你胶片刻度条 + 可用率/响应延迟 + 影片数与分类绑定比（如 <code>18/22</code>）；</li>
+        <li>右侧：最多 3 颗高频按钮——异常源优先显示「详情与恢复」+「分类绑定」，正常源显示「增量采集」+「分类绑定」+「详情」。</li>
+      </ul>
+    </li>
+    <li>
+      <b>统一源详情弹窗 / 移动半屏抽屉（<code>SourceDetailSheet.vue</code>）</b>：点击任意源的「详情」或从概览 <code>?id=</code> 跳转自动打开（桌面 600px 居中弹窗，移动 ≤ 640px 贴底半屏抽屉），内含 3 个轻量内部分段：
+      <ul>
+        <li><b>概览与操作</b>：健康分与响应/连续失败/冷却状态卡、熔断警告条（含「手动恢复」按钮）、操作按钮组（立即探测 / 测试连接及实时结果展示 / 全量采集 / 编辑源 / 启停切换）、备用地址列表以及<b>内联红色二次确认删除条</b>（替代原生 <code>confirm()</code>）；</li>
+        <li><b>健康明细</b>：接口层 / 播放层 / 用户层三行状态摘要与最近检测记录日志；</li>
+        <li><b>采集记录</b>：仅展示当前源的最近采集记录列表（时间、模式、新增/更新、耗时与报错）。</li>
+      </ul>
+    </li>
+    <li><b>配套弹窗升级</b>：<code>SourceFormModal.vue</code> 对齐暖黑弹窗/移动半屏抽屉样式（补齐 <code>Escape</code> 关闭）；<code>SourceCategoryModal.vue</code> 移除全部 3 处原生 <code>confirm()</code>（未保存关闭、重新拉取、保存后是否清理已取消分类的旧片源均改为弹窗底部内联确认条）。</li>
+  </ul>
+  <h3 id="gQuu5bF4">4.4 影片与合并页（<code>VideosView.vue</code> + <code>VideoDetailSheet.vue</code> · <code>/admin/videos</code>）</h3>
+  <ul id="zD7rmj69">
+    <li><b>彻底瘦身</b>：取消 <code>height: calc(100dvh - 52px)</code> 内部嵌套滚动壳；彻底删除未选影片时占 40% 宽度的右侧「可以在这里做的事」引导墙和重复「本页多片源」清单；<b>彻底移除 TMDB 手动指定表单</b>（不再允许手填 type / TMDB ID / 季数）。</li>
+    <li><b>单栏影院流 + 双模式分段</b>：顶部控制栏左侧为胶囊分段（<code>全部影片 N</code> / <code>待确认合并 M</code>，兼容 <code>?tab=merge</code>），右侧为影片搜索框（支持片名、拼音首字母、ID，兼容 <code>?q=</code>）。</li>
+    <li>
+      <b>模式一 · 全部影片</b>：整洁的全宽单栏暖黑卡片表（ID / 片名与年份·最新集 / 分类 / 合并片源数胶囊 / 更新时间 + 底部 <code>PagerNav</code>）。点击任意影片行打开 <code>VideoDetailSheet.vue</code>（桌面 560px 弹窗，移动半屏抽屉），内含：
+      <ul>
+        <li>影片头信息 + 「前台查看 →」直链；</li>
+        <li><b>片源列表与拆分</b>：展示每个采集源条目及线路/集数，多片源时支持点击「拆分」并在行内展开二次确认条（替代原生 <code>confirm()</code>）；</li>
+        <li><b>TMDB 自动匹配状态</b>：展示当前自动匹配标题、评分、外链与同步时间；仅提供「重新匹配」与「取消关联」两颗按钮，无手动输入表单；</li>
+        <li><b>手动并入另一部影片</b>：保留按影片 ID 预览并确认合并的紧凑表单（方便修正漏合并）。</li>
+      </ul>
+    </li>
+    <li><b>模式二 · 待确认合并</b>：保留轻量顶部说明与「立即扫描」按钮；主区采用精简的「左侧候选列表（紧凑）+ 右侧逐字段差异对比卡（差异行琥珀高亮）」，保留 4 颗明确动作按钮（<code>跳过</code> / <code>不是同一部</code> / <code>保留新信息合并</code> / <code>合并到已有</code>）与 <code>J / N / S / M</code> 静默快捷键（移动端自动转为顶部候选切换 + 纵向对比卡）。</li>
+  </ul>
+  <h3 id="8Mv6Y4DL">4.5 去广告页（<code>AdRulesView.vue</code> · <code>/admin/ad-rules</code>）</h3>
+  <ul id="94NRtadb">
+    <li><b>彻底瘦身与模块移除</b>：<b>完全移除整个指纹库（R6）面板、顶部指纹计数、全局设置弹窗里的指纹开关与影片数门槛、以及调试器表格里的「加入指纹库」按钮</b>；移除顶部 5 格大 KPI 墙；不再默认把 60% 视口留给空白 m3u8 调试器。</li>
+    <li><b>顶部控制带（<code>status-ribbon</code>）</b>：左侧展示去广告运行状态胶囊（运行中 / 已暂停）+ 核心摘要（移除阈值 <code>60</code> · 单集上限 <code>10%</code> · 启用规则 <code>N</code> 条 · 7 天命中 <code>X</code> 次）；右侧提供「暂停/开启去广告」与「参数设置」（打开精简 440px 暖黑弹窗，仅保留开关、移除阈值、单集上限三项）。</li>
+    <li>
+      <b>二级分段切换</b>：
+      <ul>
+        <li><b>规则管理（默认视图）</b>：上方为「自定义规则」单栏影院卡（支持「+ 新增规则」暖黑弹窗、行内启停、编辑与<b>内联红色二次确认删除</b>）；下方为默认折叠的「内置打分规则（R1–R5）」<code>&lt;details&gt;</code> 紧凑列表（前端过滤掉 <code>R6</code> 条目，7 天总命中与展示规则保持一致，展开即可查看分值与命中数）。</li>
+        <li><b>m3u8 调试器（按需切换）</b>：保留输入 m3u8 地址或剧集 ID、选择采集源规则、阈值步进器、可视化广告时间轴条、分段打分表（无「加入指纹库」列）与 m3u8 原文对比视图，仅在点击切入时渲染，不占用默认首屏。</li>
+      </ul>
+    </li>
+  </ul>
+  <h3 id="V0gjX8eX">4.6 用户页（<code>UsersView.vue</code> · <code>/admin/users</code>）与登录/注册页联动</h3>
+  <ul id="5OoHuunG">
+    <li><b>彻底移除邀请码体系 UI</b>：删除原右侧全部「邀请码生成表单、邀请码列表、显示已失效复选框、注册链接复制」；删除页面顶部 5 格过度设计的 KPI 墙（关键汇总直接放进页头一行：<code>共 N 位成员 · M 位管理员 · X 位已开 2FA</code>）。</li>
+    <li>
+      <b>顶部「站点用户注册开关」控制带（<code>status-ribbon</code>）</b>：
+      <ul>
+        <li><b>免密码模式（<code>!data.authRequired</code>）</b>：显示琥珀提示条——「当前为免密码模式，所有访问者均为站长；给站长设置密码后即可开启多用户与开放注册」+ 「去设置密码 →」直达 <code>/account</code>。</li>
+        <li><b>登录模式（<code>data.authRequired</code>）</b>：左侧显示当前注册状态圆点与说明（<code>开放新用户注册</code>：任何人可通过注册页创建普通成员账号；<code>已关闭注册</code>：仅现有账号可登录）；右侧提供即时生效的暖黑开关按钮（调用 <code>PUT /api/admin/users/registration</code>）；当处于开放状态时，旁侧出现「复制注册链接」按钮（复制 <code>location.origin + &apos;/register&apos;</code>，失败时展示可一键全选的暖黑复制框而非原生 <code>prompt()</code>）。</li>
+      </ul>
+    </li>
+    <li>
+      <b>单栏成员卡片流</b>：每行展示首字母头像、显示名、<code>@username</code>、角色胶囊（站长/管理员/成员）、状态胶囊（已停用 / 两步验证）、精简活动数据（近 30 天观看时长 · 追剧数 · 登录设备数 · 最近登录时间）；右侧展示紧凑操作按钮（受权限守卫 <code>editable(u)</code> 控制：设为/取消管理员、重置密码、关闭 2FA、停用/启用、删除）：
+      <ul>
+        <li>「停用 / 重置密码 / 关闭两步验证」均改为行内红色/琥珀二次确认条（彻底删除 3 处原生 <code>confirm()</code>）；</li>
+        <li>「删除账号」打开 440px 暖黑确认弹窗，要求输入目标用户名 <code>@username</code> 后激活红色「永久删除」按钮（彻底删除原生 <code>prompt()</code>）；</li>
+        <li>「重置密码」成功后的临时密码展示沿用暖黑弹窗，保留一键复制按钮。</li>
+      </ul>
+    </li>
+  </ul>
+  <h3 id="u5F7ZKNF">4.7 系统页（<code>SystemView.vue</code> + <code>SystemConfigSheet.vue</code> · <code>/admin/system</code>）</h3>
+  <ul id="2qClt1sP">
+    <li><b>彻底瘦身与模块移除</b>：<b>完全移除「异地备份（S3 / WebDAV / 加密 / 重新加密 / 恢复教程）」</b>；<b>完全移除重复的「后台任务」区块</b>（已归口概览页）；删除顶部 6 格锚点跳转条和 754 行裸露长表单墙。</li>
+    <li>
+      <b>2×2 等高服务状态卡网格（≤ 760px 单列）</b>：每张卡片呈现图标、状态胶囊、核心摘要与底部操作按钮，点击「管理 / 配置」打开统一的 <code>SystemConfigSheet.vue</code>（桌面 520px 居中暖黑弹窗，移动 ≤ 640px 贴底半屏抽屉）：
+      <ul>
+        <li><b>数据库备份</b>：卡片展示当前数据库类型、已有份数与最近备份时间/体积，直接提供「立即备份」与「管理备份」；抽屉内列出备份文件（支持下载与<b>内联二次确认删除</b>）及保留策略说明。</li>
+        <li><b>TMDB 元数据</b>：卡片展示已配置/未配置状态、已匹配/待匹配数量及报错摘要；抽屉内提供 API Key、API 代理地址、语言表单与<b>内联二次确认移除密钥</b>。</li>
+        <li><b>邮件服务（SMTP）</b>：卡片展示已配置服务器或未配置提示及最近发信报错；抽屉内提供服务器/端口/加密方式/账号密码/发件人配置、发测试邮件表单与<b>内联二次确认移除配置</b>。</li>
+        <li><b>海报缓存</b>：卡片展示代理状态、WebP 支持情况、当前占用容量与进度条；抽屉（或卡内直接展开内联确认条）支持查看文件数/目录并<b>内联二次确认清空缓存</b>。</li>
+      </ul>
+    </li>
+  </ul>
+  <h2 id="dvCwByl-">5. 新增能力：站点用户注册开关（后端与全栈契约）</h2>
+  <p id="RATkpkYS">为配合移除邀请码体系，新增轻量、零数据库迁移的站点开放注册开关，完整打通后台设置、注册接口与登录/注册页面。</p>
+  <mermaid id="X-K6bAhg">sequenceDiagram
+    participant Admin as 管理员 (UsersView)
+    participant API as Fastify API
+    participant Set as SettingsService (settings表)
+    participant Guest as 访客 (LoginView / RegisterView)
+
+    Admin-&gt;&gt;API: PUT /api/admin/users/registration { enabled: true }
+    API-&gt;&gt;Set: setRegistration(true)
+    Set--&gt;&gt;API: { enabled: true }
+    API--&gt;&gt;Admin: 200 { enabled: true }
+
+    Guest-&gt;&gt;API: GET /api/auth/me
+    API-&gt;&gt;Set: registration()
+    API--&gt;&gt;Guest: { authenticated: false, authRequired: true, registrationOpen: true, ... }
+    Note over Guest: LoginView 显示「注册账号」链接&lt;br/&gt;RegisterView 展示无邀请码注册表单
+
+    Guest-&gt;&gt;API: POST /api/auth/register { username, password, displayName }
+    API-&gt;&gt;API: 检查 IP 限流 + authRequired + registration.enabled
+    API-&gt;&gt;API: 创建 role=&apos;user&apos; 账号并签发 vh_session
+    API--&gt;&gt;Guest: 201 { ok: true }</mermaid>
+  <h3 id="av95vKvJ">5.1 存储与共享类型变更（零 Schema Migration）</h3>
+  <table id="C7vfFZDN">
+    <tr>
+      <th>
+        <p>变更点</p>
+      </th>
+      <th>
+        <p>具体规格</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>持久化存储（<code>SettingsService</code>）</b></p>
+      </td>
+      <td>
+        <p>复用现有 <code>settings</code> 表（<code>key = &apos;registration&apos;</code>，值 <code>{ enabled: boolean }</code>，默认 <code>{ enabled: false }</code>）。在 <code>apps/api/src/services/settings.ts</code> 新增 <code>registration()</code> 与 <code>setRegistration(enabled: boolean)</code>。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>共享类型（<code>packages/shared/src/types.ts</code>）</b></p>
+      </td>
+      <td>
+        <p>1）<code>AuthMe</code> 新增 <code>registrationOpen: boolean</code>（仅当 <code>authRequired &amp;&amp; settings.registration.enabled</code> 为真时返回 <code>true</code>）；<br />2）<code>UsersOverview</code> 新增 <code>registrationOpen: boolean</code>（返回持久化开关当前值，与 <code>authRequired</code> 配合由前端展示状态）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>新增管理接口</b></p>
+      </td>
+      <td>
+        <p><code>PUT /api/admin/users/registration</code>（位于 <code>admin-system.ts</code>，受既有 <code>/api/admin/*</code> 管理员鉴权保护）。入参 Zod：<code>{ enabled: z.boolean() }</code>；响应 <code>200 OK</code>：<code>{ enabled: boolean }</code>。<b>免密码模式守卫（我的默认工程裁定）</b>：当 <code>authRequired === false</code> 且请求 <code>enabled: true</code> 时返回 <code>400</code>（「免密码模式下不能开启注册：请先给站长设置密码」），与既有 <code>createInvite</code> 保持一致，避免站长日后设密码瞬间意外暴露开放注册；<code>enabled: false</code> 在免密码模式下幂等返回 <code>200</code>。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>升级 <code>POST /api/auth/register</code></b></p>
+      </td>
+      <td>
+        <p>入参 <code>code</code> 改为可选：<code>code: z.string().trim().max(40).optional()</code>。<br />
+        1）当请求携带非空 <code>code</code> 时：沿用既有 <code>users.register()</code> 邀请码校验与名额扣减逻辑（保证所有既有后端邀请码测试 100% 通过）；<br />
+        2）当请求未携带 <code>code</code>（或为空串）时：调用 <code>users.registerOpen({ username, password, displayName })</code>——校验 <code>authRequired === true</code>（否则 400「站点处于免密码模式，不需要注册」）且 <code>registration.enabled === true</code>（否则 403「站点当前未开放注册」）；校验用户名格式/唯一性与密码 ≥ 8 位后，以 <code>role: &apos;user&apos;</code>、<code>inviteId: null</code>、<code>invitedBy: null</code> 创建账号并签发登录会话；开放注册请求同样受 <code>ipFails</code> 防滥用限流保护（拒绝或重复失败计入限流；成功注册也受同 IP 独立注册频率限制，例如单 IP 每 15 分钟最多成功注册 5 个账号，防止开启注册期间被脚本刷号）。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>登录与注册页联动</b></p>
+      </td>
+      <td>
+        <p>1）<code>LoginView.vue</code>：通过 <code>loadMe()</code> 读取 <code>registrationOpen</code>；仅当 <code>registrationOpen === true</code> 时，在底部显示「还没有账号？<code>注册账号</code>」链接；关闭时完全隐藏注册入口。<br />
+        2）<code>RegisterView.vue</code>：挂载时读取 <code>loadMe()</code>；免密码模式提示无需注册并提供「进入首页」；<code>!registrationOpen</code> 时展示暖黑锁定提示「站点当前未开放新用户注册，请联系站长开启」+「返回登录」；<code>registrationOpen === true</code> 时直接呈现简洁「创建账号」表单（用户名、显示名可选、密码、确认密码，<b>彻底去除邀请码输入与验证步骤</b>），提交调用 <code>api.register({ username, password, displayName })</code>，成功后写 <code>vodhub:lastUser</code> 并跳转 <code>/</code>。</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="i9WqPuLO">6. 模块拆分、改动清单与实现者裁量边界</h2>
+  <mermaid id="oWPyHyyK">flowchart TD
+    shared[&quot;packages/shared · AuthMe / UsersOverview 新增 registrationOpen&quot;]
+    apiSet[&quot;apps/api · SettingsService / UsersService / auth.ts / admin-system.ts&quot;]
+    helper[&quot;apps/web/src/lib/adminHelpers.ts · 过滤/格式化/权限纯逻辑&quot;]
+    shell[&quot;App.vue + router.ts + AdminLayout.vue + AdminTabs.vue&quot;]
+    vDash[&quot;DashboardView.vue · 状态带+待办+双卡&quot;]
+    vSrc[&quot;SourcesView.vue + SourceDetailSheet + SourceFormModal + SourceCategoryModal&quot;]
+    vVid[&quot;VideosView.vue + VideoDetailSheet&quot;]
+    vAd[&quot;AdRulesView.vue · 无指纹库+按需调试器&quot;]
+    vUsr[&quot;UsersView.vue + LoginView + RegisterView&quot;]
+    vSys[&quot;SystemView.vue + SystemConfigSheet&quot;]
+
+    shared --&gt; apiSet
+    shared --&gt; shell
+    helper --&gt; vDash
+    helper --&gt; vSrc
+    helper --&gt; vUsr
+    helper --&gt; vSys
+    shell --&gt; vDash
+    shell --&gt; vSrc
+    shell --&gt; vVid
+    shell --&gt; vAd
+    shell --&gt; vUsr
+    shell --&gt; vSys</mermaid>
+  <table id="3Wb5Gu5-">
+    <tr>
+      <th>
+        <p>文件路径</p>
+      </th>
+      <th>
+        <p>变更类型</p>
+      </th>
+      <th>
+        <p>职责说明</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><code>packages/shared/src/types.ts</code></p>
+      </td>
+      <td>
+        <p>修改</p>
+      </td>
+      <td>
+        <p><code>AuthMe</code> 与 <code>UsersOverview</code> 补充 <code>registrationOpen: boolean</code>。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/api/src/services/settings.ts</code>、<code>users.ts</code>、<code>dashboard.ts</code>、<code>jobs/polish.ts</code>、<code>context.ts</code>、<code>auth.ts</code>、<code>routes/admin-system.ts</code></p>
+      </td>
+      <td>
+        <p>修改</p>
+      </td>
+      <td>
+        <p>新增 <code>registration</code> 设置读写、<code>PUT /api/admin/users/registration</code>（含免密码模式守卫）、<code>users.registerOpen()</code> 与 <code>POST /api/auth/register</code> 免邀请码开放注册分支及防刷限流；将失败任务 <code>todo</code> 与系统告警 <code>href</code> 统一改为 <code>/admin</code>。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/api.ts</code>、<code>lib/adminStatus.ts</code>、<code>lib/adminHelpers.ts</code></p>
+      </td>
+      <td>
+        <p>修改 / 新增</p>
+      </td>
+      <td>
+        <p><code>api.register</code> 支持无 <code>code</code> 入参；新增 <code>api.admin.setRegistration(enabled)</code>；新增无副作用纯函数模块 <code>adminHelpers.ts</code> 供单测覆盖。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/App.vue</code>、<code>router.ts</code>、<code>admin.css</code></p>
+      </td>
+      <td>
+        <p>修改</p>
+      </td>
+      <td>
+        <p><code>/admin</code> 接入全站 <code>AppHeader</code> 外框；精简 <code>admin.css</code> 仅留通用状态与内联确认样式。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/admin/AdminTabs.vue</code>、<code>SourceDetailSheet.vue</code>、<code>VideoDetailSheet.vue</code>、<code>SystemConfigSheet.vue</code></p>
+      </td>
+      <td>
+        <p>新增</p>
+      </td>
+      <td>
+        <p>与 <code>MyTabs.vue</code> 同构的后台胶囊导航，以及 3 个统一暖黑弹窗 / 移动半屏抽屉组件。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/components/admin/SourceFormModal.vue</code>、<code>SourceCategoryModal.vue</code></p>
+      </td>
+      <td>
+        <p>修改</p>
+      </td>
+      <td>
+        <p>对齐暖黑弹窗/移动半屏抽屉，彻底消除 <code>SourceCategoryModal</code> 中的 3 处原生 <code>confirm()</code>。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/views/admin/*.vue</code>（全部 6 个视图）</p>
+      </td>
+      <td>
+        <p>重构</p>
+      </td>
+      <td>
+        <p>全面落地暖黑放映室单栏影院流、去重与精简、移除 4 项非必要模块、加入注册开关与全量内联确认。</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><code>apps/web/src/views/LoginView.vue</code>、<code>RegisterView.vue</code></p>
+      </td>
+      <td>
+        <p>修改</p>
+      </td>
+      <td>
+        <p>按 <code>registrationOpen</code> 动态展示注册入口，移除邀请码校验步骤，提供开放注册或关闭锁定提示。</p>
+      </td>
+    </tr>
+  </table>
+  <h3 id="oXlMXRYs">留给实现者的裁量项（Builder&apos;s Discretion）</h3>
+  <ul id="kWtNf9-V">
+    <li>公共抽屉外壳是否抽成一个通用 <code>AdminSheet.vue</code> 组件（统一处理 <code>Escape</code> 关闭、遮罩点击、<code>≤ 640px</code> 半屏底部滑入与焦点恢复），由实现者按代码复用度决定。</li>
+    <li><code>RegisterView.vue</code> 若用户带着历史 <code>?code=xxx</code> 链接打开页面时，可静默忽略或保留兼容；推荐在开放注册开启时直接走免邀请码表单，关闭时展示「未开放注册」锁定页，保持界面极简。</li>
+    <li>单栏列表的空态文案、加载骨架屏高度、微动效时长沿用 <code>styles.css</code> 既有 <code>--t-fast</code> / <code>--t-mid</code> / <code>--ease</code> 令牌。</li>
+  </ul>
+  <h2 id="WeI4HypX">7. 测试与验收计划</h2>
+  <steps id="5XY1OcCq">
+    <step id="s_hwpgrkkq" title="后端开放注册开关与接口 TDD">
+      <p>在 <code>apps/api/test/</code> 新增测试用例覆盖：默认关闭状态（<code>registrationOpen: false</code>）、未开放时免邀请码注册返回 <code>403</code>、管理员开启后免邀请码注册成功创建 <code>user</code> 角色并自动登录、免密码模式下拒绝开放注册、同 IP 刷号限流生效、既有邀请码注册测试继续 100% 通过。</p>
+    </step>
+    <step id="s_ax8wn3or" title="前端纯逻辑单测与全量组件重构">
+      <p>新建 <code>apps/web/test/adminHelpers.test.ts</code> 覆盖状态归类、任务/异地过滤、删除确认用户名匹配与时间/容量格式化；按规格完成 <code>AdminLayout</code>、<code>AdminTabs</code>、6 个管理视图、3 个抽屉组件与 <code>LoginView</code> / <code>RegisterView</code> 重构，静态扫描确认 <code>apps/web/src/views/admin</code> 与 <code>components/admin</code> 内零 <code>confirm(</code> / <code>prompt(</code> 调用。</p>
+    </step>
+    <step id="s_i8vbcova" title="全量回归、构建与双端真机验收">
+      <p>运行 <code>pnpm -r test</code>、<code>pnpm -r typecheck</code> 与 <code>pnpm build</code> 全部通过；启动本地开发服务，在真实浏览器以桌面 <code>1440×900</code> 与移动 <code>390×844</code> 逐页验收 <code>/admin</code> 全部 6 个子页、暖黑弹窗/半屏抽屉、内联二次确认，以及切换注册开关后 <code>/login</code> 与 <code>/register</code> 的端到端真实流程。</p>
+    </step>
+  </steps>
+  <p id="Y48rMxTF">如以上技术设计规格书与补充的 3 项工程裁定无异议，请点选并提交确认，我将据此直接进入代码实现与双端验收：<ask id="approve"><option value="approve">确认定稿，开始实施</option><option value="revise">需要调整（请在对应段落批注或回复）</option></ask></p>
+</doc>
+
