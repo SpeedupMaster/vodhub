@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import type { CollectRun, HealthCheckRow, SourceHealth, SourceHealthDetail, SourceSummary, SourceTestResult } from '@vodhub/shared';
+import type {
+  CollectRun,
+  HealthCheckRow,
+  SourceHealth,
+  SourceHealthDetail,
+  SourceSummary,
+  SourceTestResult,
+} from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
 import { api } from '../../api.ts';
 import { ago } from '../../lib/adminStatus.ts';
@@ -77,7 +84,15 @@ async function testConn() {
   try {
     testResult.value = await api.admin.testSource(props.source.id);
   } catch (e) {
-    testResult.value = { ok: false, latencyMs: 0, categories: 0, total: 0, pageCount: 0, sample: [], error: (e as Error).message };
+    testResult.value = {
+      ok: false,
+      latencyMs: 0,
+      categories: 0,
+      total: 0,
+      pageCount: 0,
+      sample: [],
+      error: (e as Error).message,
+    };
   } finally {
     busy.value = null;
   }
@@ -145,21 +160,35 @@ async function doDelete() {
   }
 }
 
-const STATUS_TEXT: Record<SourceHealth['status'], string> = { healthy: '健康', degraded: '降级', down: '不可用', unknown: '未检测' };
-const STATUS_CLASS: Record<SourceHealth['status'], string> = { healthy: 'ok', degraded: 'warn', down: 'bad', unknown: '' };
-const statusText = (h: SourceHealth) => (h.breaker === 'open' ? '熔断中' : h.breaker === 'half_open' ? '半开' : STATUS_TEXT[h.status]);
+const STATUS_TEXT: Record<SourceHealth['status'], string> = {
+  healthy: '健康',
+  degraded: '降级',
+  down: '不可用',
+  unknown: '未检测',
+};
+const STATUS_CLASS: Record<SourceHealth['status'], string> = {
+  healthy: 'ok',
+  degraded: 'warn',
+  down: 'bad',
+  unknown: '',
+};
+const statusText = (h: SourceHealth) =>
+  h.breaker === 'open' ? '熔断中' : h.breaker === 'half_open' ? '半开' : STATUS_TEXT[h.status];
 const statusClass = (h: SourceHealth) => (h.breaker !== 'closed' ? 'bad' : STATUS_CLASS[h.status]);
 const cooldownOf = (openCount: number) => Math.min(10 * 2 ** Math.max(0, openCount - 1), 360);
-const minutesUntil = (iso: string | null) => (iso ? Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 60000)) : 0);
+const minutesUntil = (iso: string | null) =>
+  iso ? Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 60000)) : 0;
 const CELL_TEXT = { ok: '全部正常', warn: '部分失败', bad: '大部分失败', none: '无检测' } as const;
 const LAYER_TAG: Record<HealthCheckRow['layer'], string> = { api: 'API ', play: 'PLAY', breaker: 'BRKR' };
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('zh-CN', { hour12: false });
-const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const time = (iso: string) =>
+  new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const duration = (r: CollectRun) => {
   const end = r.finishedAt ? new Date(r.finishedAt).getTime() : Date.now();
   return `${Math.max(0, Math.round((end - new Date(r.startedAt).getTime()) / 1000))}s`;
 };
-const playDot = (p: SourceHealthDetail['layers']['play']) => (!p.total ? 'off' : p.ok === p.total ? 'ok' : p.ok ? 'warn' : 'bad');
+const playDot = (p: SourceHealthDetail['layers']['play']) =>
+  !p.total ? 'off' : p.ok === p.total ? 'ok' : p.ok ? 'warn' : 'bad';
 const userDot = (u: SourceHealthDetail['layers']['user']) => (u.demotedLines ? 'bad' : u.fails24h ? 'warn' : 'ok');
 </script>
 

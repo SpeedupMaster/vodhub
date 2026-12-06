@@ -1,16 +1,17 @@
 <script setup lang="ts">
+import type { TwoFactorLoginResult } from '@vodhub/shared';
 import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import type { TwoFactorLoginResult } from '@vodhub/shared';
-import { api, ApiError } from '../api.ts';
+import { ApiError, api } from '../api.ts';
 import BrandMark from '../components/BrandMark.vue';
 import TwoFactorStep from '../components/TwoFactorStep.vue';
 import { loadMe } from '../lib/session.ts';
+import { storageGet, storageRemove, storageSet } from '../lib/storage.ts';
 
 const LAST_USER = 'vodhub:lastUser';
 
 const route = useRoute();
-const username = ref(localStorage.getItem(LAST_USER) ?? '');
+const username = ref(storageGet(LAST_USER) ?? '');
 const password = ref('');
 const error = ref('');
 const busy = ref(false);
@@ -36,8 +37,8 @@ async function submit() {
   error.value = '';
   try {
     const r = await api.login(username.value.trim(), password.value);
-    if (username.value.trim()) localStorage.setItem(LAST_USER, username.value.trim().toLowerCase());
-    else localStorage.removeItem(LAST_USER);
+    if (username.value.trim()) storageSet(LAST_USER, username.value.trim().toLowerCase());
+    else storageRemove(LAST_USER);
     if (r.twoFactor) {
       needCode.value = true;
       password.value = '';
@@ -52,7 +53,7 @@ async function submit() {
 }
 
 function afterCode(r: TwoFactorLoginResult) {
-  if (r.usedRecovery) sessionStorage.setItem('vodhub:recoveryLeft', String(r.recoveryLeft));
+  if (r.usedRecovery) storageSet('vodhub:recoveryLeft', String(r.recoveryLeft), 'session');
   location.assign(r.usedRecovery ? '/account#two-factor' : safeNext(route.query.next));
 }
 </script>

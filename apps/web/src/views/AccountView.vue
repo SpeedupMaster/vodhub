@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { Category, TwoFactorStatus } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { api, ApiError } from '../api.ts';
+import { useRoute } from 'vue-router';
+import { ApiError, api } from '../api.ts';
 import AccountSecuritySheet, { type SecuritySheetMode } from '../components/account/AccountSecuritySheet.vue';
 import MyTabs from '../components/MyTabs.vue';
 import SessionsCard from '../components/SessionsCard.vue';
+import { useMediaQuery } from '../composables/useMediaQuery.ts';
 import {
   avatarInitial,
   formatClockInZone,
@@ -13,7 +15,9 @@ import {
   utcOffsetLabel,
 } from '../lib/accountSettings.ts';
 import { browserTimeZone, me, setUser, user } from '../lib/session.ts';
+import { storageGet, storageRemove } from '../lib/storage.ts';
 
+const route = useRoute();
 type Note = { ok: boolean; text: string } | null;
 const notes = reactive<Record<'profile' | 'tz' | 'security', Note>>({ profile: null, tz: null, security: null });
 const busy = reactive({ profile: false, tz: false });
@@ -27,11 +31,7 @@ const tz = ref('');
 /** 移动端双段切换（≤ 640px，对应 mob-a-seg） */
 type MobileTab = 'profile' | 'security';
 const mobTab = ref<MobileTab>('profile');
-const isMobile = ref(false);
-
-function updateViewport() {
-  isMobile.value = window.matchMedia('(max-width: 640px)').matches;
-}
+const isMobile = useMediaQuery('(max-width: 640px)');
 
 watch(
   user,
@@ -65,10 +65,14 @@ const initial = computed(() => (user.value ? avatarInitial(user.value.displayNam
 const profileDirty = computed(() => {
   const u = user.value;
   if (!u) return false;
-  return profile.username.trim().toLowerCase() !== u.username || (profile.displayName.trim() || u.username) !== u.displayName;
+  return (
+    profile.username.trim().toLowerCase() !== u.username || (profile.displayName.trim() || u.username) !== u.displayName
+  );
 });
 
-const libDirty = computed(() => [...hidden.value].sort().join() !== [...(user.value?.hiddenCategories ?? [])].sort().join());
+const libDirty = computed(
+  () => [...hidden.value].sort().join() !== [...(user.value?.hiddenCategories ?? [])].sort().join(),
+);
 const prefDirty = computed(() => profileDirty.value || libDirty.value);
 
 const allCatSlugs = computed(() => cats.value.map((c) => c.slug));
@@ -106,6 +110,7 @@ const zones = (() => {
   if (user.value?.timezone) set.add(user.value.timezone);
   return [...set].sort();
 })();
+const zoneOptions = zones.map((z) => ({ value: z, label: `${z} · ${utcOffsetLabel(z)}` }));
 
 const serverTz = computed(() => (user.value && !user.value.timezoneSet ? user.value.timezone : null));
 const pickedTz = computed(() => tz.value || serverTz.value || user.value?.timezone || 'UTC');
@@ -155,21 +160,35 @@ function onTfaUpdated(status: TwoFactorStatus | null) {
   recoveryHint.value = null;
 }
 
+function onTfaNotice(message: string) {
+  notes.security = { ok: true, text: message };
+}
+
+function openHashTarget() {
+  if (route.hash === '#two-factor' && !openMode.value) {
+    if (isMobile.value) mobTab.value = 'security';
+    securitySheet.value = 'tfa';
+  }
+}
+
+watch(
+  () => route.hash,
+  () => openHashTarget(),
+);
+
 onMounted(async () => {
-  updateViewport();
-  window.addEventListener('resize', updateViewport);
-  const left = sessionStorage.getItem('vodhub:recoveryLeft');
+  const left = storageGet('vodhub:recoveryLeft', 'session');
   if (left != null) {
     recoveryHint.value = Number(left);
-    sessionStorage.removeItem('vodhub:recoveryLeft');
+    storageRemove('vodhub:recoveryLeft', 'session');
   }
   cats.value = await api.categories().catch(() => []);
   await loadTfa();
+  openHashTarget();
 });
 
 onBeforeUnmount(() => {
   clearInterval(clock);
-  window.removeEventListener('resize', updateViewport);
 });
 </script>
 
@@ -313,7 +332,7 @@ onBeforeUnmount(() => {
                 选择时区
                 <select v-model="tz" class="input">
                   <option value="">跟随服务器{{ serverTz ? `（${serverTz}）` : '' }}</option>
-                  <option v-for="z in zones" :key="z" :value="z">{{ z }} · {{ utcOffsetLabel(z) }}</option>
+                  <option v-for="z in zoneOptions" :key="z.value" :value="z.value">{{ z.label }}</option>
                 </select>
               </label>
             </div>
@@ -423,7 +442,7 @@ onBeforeUnmount(() => {
               <ul class="guide-list">
                 <li>登录鉴权与会话隔离，支持随时踢出陌生或丢失的设备</li>
                 <li>TOTP 两步验证与 10 组一次性应急恢复码</li>
-                <li>后台「用户管理」与邀请码注册，可安全分享给家人或朋友</li>
+                <li>后台「用户管理」与手动添加成员，可安全分享给家人或朋友</li>
               </ul>
             </div>
             <div class="panel-foot">
@@ -444,6 +463,7 @@ onBeforeUnmount(() => {
         @close="securitySheet = null"
         @password-saved="onPasswordSaved"
         @tfa-updated="onTfaUpdated"
+        @tfa-notice="onTfaNotice"
       />
     </template>
   </div>

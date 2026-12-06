@@ -1,26 +1,22 @@
-import type { BackupFile } from '@vodhub/shared';
+import { randomBytes } from 'node:crypto';
 import { deviceLabel } from '@vodhub/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer, type IncomingMessage, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { Readable, type Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
-import { categories, sources, users, userSessions, videos, videoSources } from '../src/db/schema.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
+import { categories, sources, userSessions, users, videoSources, videos } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
-import { CHUNK, createEncryptStream, DecryptStream, HEADER_LEN, opensWith, PROBE_LEN } from '../src/services/backup-crypto.ts';
-import type { BackupService } from '../src/services/backups.ts';
-import { OffsiteService } from '../src/services/offsite.ts';
-import { features, MIN_SIMILARITY, rankForYou, similarity, stemOf, tokens, withoutCommonPeople } from '../src/services/recommend.ts';
+import {
+  features,
+  MIN_SIMILARITY,
+  rankForYou,
+  similarity,
+  stemOf,
+  tokens,
+  withoutCommonPeople,
+} from '../src/services/recommend.ts';
 import { SessionsService } from '../src/services/sessions.ts';
-import { SettingsService } from '../src/services/settings.ts';
 import { base32Decode, base32Encode, hotp, stepAt, verifyTotp } from '../src/services/totp.ts';
 
 // ---------------------------------------------------------------- TOTP
@@ -64,18 +60,26 @@ describe('TOTP', () => {
 
 describe('设备名', () => {
   it('从 User-Agent 认出浏览器和系统', () => {
-    expect(deviceLabel('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')).toBe(
-      'Chrome · Windows',
-    );
     expect(
-      deviceLabel('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'),
+      deviceLabel(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      ),
+    ).toBe('Chrome · Windows');
+    expect(
+      deviceLabel(
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+      ),
     ).toBe('Safari · iPhone');
-    expect(deviceLabel('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0')).toMatch(
-      /^Edge/,
-    );
-    expect(deviceLabel('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 MicroMessenger/8.0')).toMatch(
-      /^微信.*Android/,
-    );
+    expect(
+      deviceLabel(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+      ),
+    ).toMatch(/^Edge/);
+    expect(
+      deviceLabel(
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 MicroMessenger/8.0',
+      ),
+    ).toMatch(/^微信.*Android/);
     expect(deviceLabel('')).toBeTruthy();
   });
 });
@@ -104,16 +108,28 @@ async function call(
     remoteAddress: opts.ip ?? '127.0.0.1',
   });
   const get = (name: string) => res.cookies.find((c) => c.name === name)?.value as string | undefined;
-  return { status: res.statusCode, body: res.body ? res.json() : null, cookie: get('vh_session'), pending: get('vh_2fa') };
+  return {
+    status: res.statusCode,
+    body: res.body ? res.json() : null,
+    cookie: get('vh_session'),
+    pending: get('vh_2fa'),
+  };
 }
 
-const ownerVersion = async () => (await handle.db.select({ v: users.sessionVersion }).from(users).where(eq(users.key, 'owner')))[0]!.v;
+const ownerVersion = async () =>
+  (await handle.db.select({ v: users.sessionVersion }).from(users).where(eq(users.key, 'owner')))[0]!.v;
 
 beforeAll(async () => {
   handle = await openDb('memory:');
   await handle.migrate();
   await seed(handle.db);
-  app = await buildApp({ db: handle.db, sitePassword: '', cookieSecret: 'x'.repeat(32), cookieSecure: false, now: () => now });
+  app = await buildApp({
+    db: handle.db,
+    sitePassword: '',
+    cookieSecret: 'x'.repeat(32),
+    cookieSecure: false,
+    now: () => now,
+  });
 });
 
 afterAll(async () => {
@@ -127,11 +143,19 @@ describe('登录设备', () => {
   it('列出每台设备，可以单独退出一台', async () => {
     // 免密码模式下没有设备列表
     expect((await call('GET', '/api/account/sessions')).body).toEqual([]);
-    a = (await call('POST', '/api/account/password', { body: { next: 'owner-pass-1' }, ua: 'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36' })).cookie!;
+    a = (
+      await call('POST', '/api/account/password', {
+        body: { next: 'owner-pass-1' },
+        ua: 'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36',
+      })
+    ).cookie!;
     expect(a.split('.').length).toBeGreaterThanOrEqual(4);
 
-    const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
-    const b = (await call('POST', '/api/auth/login', { body: { password: 'owner-pass-1' }, ua: iphone, ip: '10.0.0.2' })).cookie!;
+    const iphone =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
+    const b = (
+      await call('POST', '/api/auth/login', { body: { password: 'owner-pass-1' }, ua: iphone, ip: '10.0.0.2' })
+    ).cookie!;
     const list = (await call('GET', '/api/account/sessions', { cookie: a })).body;
     expect(list).toHaveLength(2);
     const phone = list.find((s: { current: boolean }) => !s.current);
@@ -167,7 +191,12 @@ describe('登录设备', () => {
     expect(list[0].current).toBe(true);
 
     const d = (await call('POST', '/api/auth/login', { body: { password: 'owner-pass-1' } })).cookie!;
-    a = (await call('POST', '/api/account/password', { cookie: a, body: { current: 'owner-pass-1', next: 'owner-pass-2' } })).cookie!;
+    a = (
+      await call('POST', '/api/account/password', {
+        cookie: a,
+        body: { current: 'owner-pass-1', next: 'owner-pass-2' },
+      })
+    ).cookie!;
     expect((await call('GET', '/api/auth/me', { cookie: d })).body.authenticated).toBe(false);
     expect((await call('GET', '/api/account/sessions', { cookie: a })).body).toHaveLength(1);
   });
@@ -214,13 +243,23 @@ describe('两步验证', () => {
     // 还没确认：登录不需要验证码
     expect((await call('GET', '/api/account/2fa', { cookie: a })).body.enabled).toBe(false);
 
-    expect((await call('POST', '/api/account/2fa/enable', { cookie: a, body: { code: String((Number(code()) + 1) % 1e6).padStart(6, '0') } })).status).toBe(400);
+    expect(
+      (
+        await call('POST', '/api/account/2fa/enable', {
+          cookie: a,
+          body: { code: String((Number(code()) + 1) % 1e6).padStart(6, '0') },
+        })
+      ).status,
+    ).toBe(400);
     const on = await call('POST', '/api/account/2fa/enable', { cookie: a, body: { code: code() } });
     codes = on.body.codes;
     expect(codes).toHaveLength(10);
     expect(new Set(codes).size).toBe(10);
     expect(codes[0]).toMatch(/^[a-z0-9]{5}-[a-z0-9]{5}$/);
-    expect((await call('GET', '/api/account/2fa', { cookie: a })).body).toMatchObject({ enabled: true, recoveryLeft: 10 });
+    expect((await call('GET', '/api/account/2fa', { cookie: a })).body).toMatchObject({
+      enabled: true,
+      recoveryLeft: 10,
+    });
     expect((await call('GET', '/api/auth/me', { cookie: a })).body.user.twoFactor).toBe(true);
     // 恢复码和密钥都不明文存库
     const [row] = await handle.db.select().from(users).where(eq(users.key, 'owner'));
@@ -237,7 +276,9 @@ describe('两步验证', () => {
     // 没有临时凭证
     expect((await call('POST', '/api/auth/login/2fa', { body: { code: code() } })).status).toBe(401);
     // 开启时用过的那一步不能再用（防重放）
-    expect((await call('POST', '/api/auth/login/2fa', { pending: step1.pending, body: { code: code() } })).status).toBe(401);
+    expect((await call('POST', '/api/auth/login/2fa', { pending: step1.pending, body: { code: code() } })).status).toBe(
+      401,
+    );
     now += 30_000;
     const ok = await call('POST', '/api/auth/login/2fa', { pending: step1.pending, body: { code: code() } });
     expect(ok.body).toEqual({ ok: true, usedRecovery: false, recoveryLeft: 10 });
@@ -245,48 +286,98 @@ describe('两步验证', () => {
     expect((await call('GET', '/api/auth/me', { cookie: ok.cookie })).body.authenticated).toBe(true);
     // 同一个验证码再登录一次也不行
     const again = await call('POST', '/api/auth/login', { body: { password: 'owner-pass-2' } });
-    expect((await call('POST', '/api/auth/login/2fa', { pending: again.pending, body: { code: code() } })).status).toBe(401);
+    expect((await call('POST', '/api/auth/login/2fa', { pending: again.pending, body: { code: code() } })).status).toBe(
+      401,
+    );
   });
 
   it('恢复码：用一次就作废', async () => {
     const step1 = await call('POST', '/api/auth/login', { body: { password: 'owner-pass-2' } });
-    const ok = await call('POST', '/api/auth/login/2fa', { pending: step1.pending, body: { code: codes[3]!.toUpperCase().replace('-', ' ') } });
+    const ok = await call('POST', '/api/auth/login/2fa', {
+      pending: step1.pending,
+      body: { code: codes[3]!.toUpperCase().replace('-', ' ') },
+    });
     expect(ok.body).toEqual({ ok: true, usedRecovery: true, recoveryLeft: 9 });
     const step2 = await call('POST', '/api/auth/login', { body: { password: 'owner-pass-2' } });
-    expect((await call('POST', '/api/auth/login/2fa', { pending: step2.pending, body: { code: codes[3]! } })).status).toBe(401);
+    expect(
+      (await call('POST', '/api/auth/login/2fa', { pending: step2.pending, body: { code: codes[3]! } })).status,
+    ).toBe(401);
   });
 
   it('临时凭证 5 分钟后失效；输错验证码计入失败次数', async () => {
     const step1 = await call('POST', '/api/auth/login', { body: { password: 'owner-pass-2' }, ip: '10.9.9.9' });
     for (let i = 0; i < 4; i++) {
-      expect((await call('POST', '/api/auth/login/2fa', { pending: step1.pending, body: { code: '000000' }, ip: '10.9.9.9' })).status).toBe(401);
+      expect(
+        (
+          await call('POST', '/api/auth/login/2fa', {
+            pending: step1.pending,
+            body: { code: '000000' },
+            ip: '10.9.9.9',
+          })
+        ).status,
+      ).toBe(401);
     }
     // 第 5 次错误之后锁定，正确的也不行
-    expect((await call('POST', '/api/auth/login/2fa', { pending: step1.pending, body: { code: '000001' }, ip: '10.9.9.9' })).status).toBe(401);
+    expect(
+      (await call('POST', '/api/auth/login/2fa', { pending: step1.pending, body: { code: '000001' }, ip: '10.9.9.9' }))
+        .status,
+    ).toBe(401);
     now += 30_000;
-    expect((await call('POST', '/api/auth/login/2fa', { pending: step1.pending, body: { code: code() }, ip: '10.9.9.9' })).status).toBe(429);
+    expect(
+      (await call('POST', '/api/auth/login/2fa', { pending: step1.pending, body: { code: code() }, ip: '10.9.9.9' }))
+        .status,
+    ).toBe(429);
   });
 
   it('重新生成恢复码要验证码（不能用恢复码）；关闭要密码和验证码', async () => {
     now += 30_000;
-    expect((await call('POST', '/api/account/2fa/recovery', { cookie: a, body: { code: codes[5]! } })).status).toBe(400);
+    expect((await call('POST', '/api/account/2fa/recovery', { cookie: a, body: { code: codes[5]! } })).status).toBe(
+      400,
+    );
     const regen = await call('POST', '/api/account/2fa/recovery', { cookie: a, body: { code: code() } });
     expect(regen.body.codes).toHaveLength(10);
     expect((await call('GET', '/api/account/2fa', { cookie: a })).body.recoveryLeft).toBe(10);
 
     now += 30_000;
-    expect((await call('POST', '/api/account/2fa/disable', { cookie: a, body: { password: 'wrong', code: code() } })).status).toBe(400);
-    expect((await call('POST', '/api/account/2fa/disable', { cookie: a, body: { password: 'owner-pass-2', code: regen.body.codes[0] } })).status).toBe(200);
-    expect((await call('GET', '/api/account/2fa', { cookie: a })).body).toMatchObject({ enabled: false, recoveryLeft: 0 });
+    expect(
+      (await call('POST', '/api/account/2fa/disable', { cookie: a, body: { password: 'wrong', code: code() } })).status,
+    ).toBe(400);
+    expect(
+      (
+        await call('POST', '/api/account/2fa/disable', {
+          cookie: a,
+          body: { password: 'owner-pass-2', code: regen.body.codes[0] },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await call('GET', '/api/account/2fa', { cookie: a })).body).toMatchObject({
+      enabled: false,
+      recoveryLeft: 0,
+    });
     expect((await call('POST', '/api/auth/login', { body: { password: 'owner-pass-2' } })).body).toEqual({ ok: true });
   });
 
   it('站长可以关闭成员的两步验证（成员所有设备退出）', async () => {
-    const inv = (await call('POST', '/api/admin/invites', { cookie: a, body: {} })).body.code;
-    const alice = (await call('POST', '/api/auth/register', { body: { code: inv, username: 'alice', password: 'alice-pass-1' } })).cookie!;
-    const s = (await call('POST', '/api/account/2fa/setup', { cookie: alice, body: { password: 'alice-pass-1' } })).body.secret as string;
-    expect((await call('POST', '/api/account/2fa/enable', { cookie: alice, body: { code: hotp(base32Decode(s), stepAt(now)) } })).status).toBe(200);
-    expect((await call('POST', '/api/auth/login', { body: { username: 'alice', password: 'alice-pass-1' } })).body.twoFactor).toBe(true);
+    const created = await call('POST', '/api/admin/users', {
+      cookie: a,
+      body: { username: 'alice', password: 'alice-pass-1' },
+    });
+    expect(created.status).toBe(201);
+    const alice = (await call('POST', '/api/auth/login', { body: { username: 'alice', password: 'alice-pass-1' } }))
+      .cookie!;
+    const s = (await call('POST', '/api/account/2fa/setup', { cookie: alice, body: { password: 'alice-pass-1' } })).body
+      .secret as string;
+    expect(
+      (
+        await call('POST', '/api/account/2fa/enable', {
+          cookie: alice,
+          body: { code: hotp(base32Decode(s), stepAt(now)) },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await call('POST', '/api/auth/login', { body: { username: 'alice', password: 'alice-pass-1' } })).body.twoFactor,
+    ).toBe(true);
 
     const overview = (await call('GET', '/api/admin/users', { cookie: a })).body;
     const row = overview.users.find((u: { username: string }) => u.username === 'alice');
@@ -295,15 +386,38 @@ describe('两步验证', () => {
     expect((await call('POST', `/api/admin/users/${row.key}/2fa/reset`, { cookie: alice })).status).toBe(403);
     expect((await call('POST', `/api/admin/users/${row.key}/2fa/reset`, { cookie: a })).status).toBe(200);
     expect((await call('GET', '/api/auth/me', { cookie: alice })).body.authenticated).toBe(false);
-    expect((await call('POST', '/api/auth/login', { body: { username: 'alice', password: 'alice-pass-1' } })).body).toEqual({ ok: true });
+    expect(
+      (await call('POST', '/api/auth/login', { body: { username: 'alice', password: 'alice-pass-1' } })).body,
+    ).toEqual({ ok: true });
   });
 });
 
 // ---------------------------------------------------------------- 推荐
 
 describe('推荐打分', () => {
-  const f = (id: number, o: Partial<{ title: string; genres: string; actors: string; director: string; area: string; year: number; categoryId: number }>) =>
-    features({ id, title: o.title ?? `片${id}`, categoryId: o.categoryId ?? 1, genres: o.genres ?? null, actors: o.actors ?? null, director: o.director ?? null, area: o.area ?? null, year: o.year ?? null, rating: null });
+  const f = (
+    id: number,
+    o: Partial<{
+      title: string;
+      genres: string;
+      actors: string;
+      director: string;
+      area: string;
+      year: number;
+      categoryId: number;
+    }>,
+  ) =>
+    features({
+      id,
+      title: o.title ?? `片${id}`,
+      categoryId: o.categoryId ?? 1,
+      genres: o.genres ?? null,
+      actors: o.actors ?? null,
+      director: o.director ?? null,
+      area: o.area ?? null,
+      year: o.year ?? null,
+      rating: null,
+    });
 
   it('拆分类型和人名，去掉“内详”之类的噪音；认出同一部剧的不同季', () => {
     expect([...tokens('剧情,悬疑 / 犯罪')]).toEqual(['剧情', '悬疑', '犯罪']);
@@ -315,7 +429,14 @@ describe('推荐打分', () => {
   });
 
   it('类型、主创、系列越接近越像；只有同分类不够', () => {
-    const a = f(1, { title: '雾港来信', genres: '悬疑,犯罪', actors: '张三,李四', director: '王导', area: '大陆', year: 2024 });
+    const a = f(1, {
+      title: '雾港来信',
+      genres: '悬疑,犯罪',
+      actors: '张三,李四',
+      director: '王导',
+      area: '大陆',
+      year: 2024,
+    });
     const s2 = f(2, { title: '雾港来信 第二季', genres: '悬疑', actors: '张三', area: '大陆', year: 2025 });
     const b = f(3, { genres: '悬疑,犯罪', actors: '李四', director: '赵导', area: '大陆', year: 2023 });
     const c = f(4, { genres: '爱情,喜剧', actors: '某某', area: '大陆', year: 2024 });
@@ -363,14 +484,24 @@ describe('相似影片和为你推荐（接口）', () => {
   beforeAll(async () => {
     cookie = (await call('POST', '/api/auth/login', { body: { username: 'alice', password: 'alice-pass-1' } })).cookie!;
     const [tv] = await handle.db.select({ id: categories.id }).from(categories).where(eq(categories.slug, 'tv'));
-    const [src] = await handle.db.insert(sources).values({ name: '测试源', apiUrl: 'http://example.invalid/api' }).returning({ id: sources.id });
-    const add = async (key: string, v: { title: string; genres: string; actors: string; director?: string; year: number }, withSource = true) => {
+    const [src] = await handle.db
+      .insert(sources)
+      .values({ name: '测试源', apiUrl: 'http://example.invalid/api' })
+      .returning({ id: sources.id });
+    const add = async (
+      key: string,
+      v: { title: string; genres: string; actors: string; director?: string; year: number },
+      withSource = true,
+    ) => {
       const [row] = await handle.db
         .insert(videos)
         .values({ ...v, titleNorm: v.title.replace(/\s+/g, ''), area: '大陆', categoryId: tv!.id, latestEp: 10 })
         .returning({ id: videos.id });
       ids[key] = row!.id;
-      if (withSource) await handle.db.insert(videoSources).values({ videoId: row!.id, sourceId: src!.id, remoteVodId: key, remoteTitle: v.title });
+      if (withSource)
+        await handle.db
+          .insert(videoSources)
+          .values({ videoId: row!.id, sourceId: src!.id, remoteVodId: key, remoteTitle: v.title });
     };
     await add('a', { title: '雾港来信', genres: '悬疑,犯罪', actors: '张三,李四', director: '王导', year: 2024 });
     await add('a2', { title: '雾港来信 第二季', genres: '悬疑', actors: '张三', year: 2025 });
@@ -400,201 +531,15 @@ describe('相似影片和为你推荐（接口）', () => {
     expect(r.map((x: { video: { id: number } }) => x.video.id)).not.toContain(ids.a);
 
     // 看过的不再推荐（保存进度后缓存失效）
-    expect((await call('POST', '/api/history', { cookie, body: { videoId: ids.b, epKey: 'n1', epLabel: '第1集', lineId: null, positionSec: 1200, durationSec: 2400 } })).status).toBe(200);
+    expect(
+      (
+        await call('POST', '/api/history', {
+          cookie,
+          body: { videoId: ids.b, epKey: 'n1', epLabel: '第1集', lineId: null, positionSec: 1200, durationSec: 2400 },
+        })
+      ).status,
+    ).toBe(200);
     const r2 = (await call('GET', '/api/recommend', { cookie })).body;
     expect(r2.map((x: { video: { id: number } }) => x.video.id)).not.toContain(ids.b);
-  });
-});
-
-// ---------------------------------------------------------------- 用新口令重新加密远端旧备份
-
-const PASS_A = 'first passphrase 111';
-const PASS_B = 'second passphrase 222';
-
-async function run(stream: Transform, buf: Buffer): Promise<Buffer> {
-  const parts: Buffer[] = [];
-  await pipeline(Readable.from([buf]), stream, async (src: AsyncIterable<Buffer>) => {
-    for await (const c of src) parts.push(c);
-  });
-  return Buffer.concat(parts);
-}
-const encrypt = async (buf: Buffer, pass: string) => run(await createEncryptStream(pass), buf);
-const decrypt = (buf: Buffer, pass: string) => run(new DecryptStream(pass), buf);
-
-/** 支持 GET（含 Range）、PUT、DELETE、MOVE、PROPFIND 的假 WebDAV */
-function fakeDav() {
-  const files = new Map<string, Buffer>();
-  const seen: string[] = [];
-  const body = (req: IncomingMessage) =>
-    new Promise<Buffer | null>((ok) => {
-      const parts: Buffer[] = [];
-      req.on('data', (c: Buffer) => parts.push(c));
-      req.on('end', () => ok(Buffer.concat(parts)));
-      req.on('error', () => ok(null));
-      req.on('aborted', () => ok(null));
-    });
-  const server: Server = createServer(async (req, res) => {
-    const key = decodeURIComponent(new URL(req.url!, 'http://x').pathname);
-    seen.push(`${req.method} ${key}`);
-    const data = await body(req);
-    if (req.method === 'PUT') {
-      // 请求体不完整（上传中途出错）就不保存
-      if (!data || data.length !== Number(req.headers['content-length'])) return res.writeHead(400).end();
-      files.set(key, data);
-      return res.writeHead(201).end();
-    }
-    if (req.method === 'GET') {
-      const f = files.get(key);
-      if (!f) return res.writeHead(404).end();
-      const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? '');
-      if (m) {
-        const part = f.subarray(Number(m[1]), Number(m[2]) + 1);
-        return res.writeHead(206, { 'content-length': part.length, 'content-range': `bytes ${m[1]}-${Number(m[1]) + part.length - 1}/${f.length}` }).end(part);
-      }
-      return res.writeHead(200, { 'content-length': f.length }).end(f);
-    }
-    if (req.method === 'MOVE') {
-      const f = files.get(key);
-      const dest = decodeURIComponent(new URL(String(req.headers.destination)).pathname);
-      if (!f) return res.writeHead(404).end();
-      if (files.has(dest) && req.headers.overwrite !== 'T') return res.writeHead(412).end();
-      files.delete(key);
-      files.set(dest, f);
-      return res.writeHead(204).end();
-    }
-    if (req.method === 'DELETE') return res.writeHead(files.delete(key) ? 204 : 404).end();
-    if (req.method === 'MKCOL') return res.writeHead(405).end();
-    if (req.method === 'PROPFIND') {
-      const dir = key.endsWith('/') ? key : `${key}/`;
-      const hrefs = [dir, ...[...files.keys()].filter((k) => k.startsWith(dir))].map((k) => `<d:response><d:href>${encodeURI(k)}</d:href></d:response>`);
-      return res.writeHead(207).end(`<d:multistatus xmlns:d="DAV:">${hrefs.join('')}</d:multistatus>`);
-    }
-    res.writeHead(400).end();
-  });
-  return {
-    files,
-    seen,
-    async start() {
-      await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    },
-    close: () => new Promise<void>((ok) => server.close(() => ok())),
-  };
-}
-
-describe('探测口令', () => {
-  it('只看开头一块就能判断口令对不对', async () => {
-    for (const size of [0, 100, CHUNK, CHUNK + 1, CHUNK * 3]) {
-      const enc = await encrypt(randomBytes(size), PASS_A);
-      const head = enc.subarray(0, Math.min(PROBE_LEN, enc.length));
-      expect(await opensWith(head, enc.length, PASS_A)).toBe(true);
-      expect(await opensWith(head, enc.length, PASS_B)).toBe(false);
-    }
-    expect(await opensWith(Buffer.alloc(HEADER_LEN + 16), HEADER_LEN + 16, PASS_A)).toBe(false);
-  });
-});
-
-describe('重新加密远端旧备份', () => {
-  let dir: string;
-  let origin: string;
-  const dav = fakeDav();
-  const local: BackupFile[] = [];
-  const backups = {
-    list: async () => [...local].sort((a, b) => b.name.localeCompare(a.name)),
-    path: (name: string) => join(dir, name),
-  } as unknown as BackupService;
-  const P = '/dav/vh/';
-
-  beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'vodhub-m10-'));
-    origin = await dav.start();
-  });
-
-  afterAll(async () => {
-    await dav.close();
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  const addLocal = async (name: string, data: Buffer) => {
-    await writeFile(join(dir, name), data);
-    local.push({ name, size: data.length, createdAt: new Date().toISOString() });
-  };
-
-  it('换口令后把旧口令加密的、没加密的都换成新口令；解不开和损坏的原样保留', async () => {
-    const settings = new SettingsService(handle.db);
-    const svc = new OffsiteService(settings, backups, { secretKey: 'k'.repeat(32) });
-    const webdav = { url: `${origin}/dav/vh`, user: 'me', password: 'pw' };
-
-    // 用口令 A 上传第一份
-    await svc.save({ kind: 'webdav', keep: 10, webdav, encrypt: true, passphrase: PASS_A });
-    const p1 = randomBytes(CHUNK + 777);
-    await addLocal('vodhub-20261120-040000.tar.gz', p1);
-    await svc.upload();
-    expect((await svc.info()).staleCount).toBe(0);
-
-    // 远端另有：M10 之前用 A 加密的、没加密的、别的口令加密的、用 A 加密但第二块坏了的
-    const p0 = randomBytes(5000);
-    const pPlain = randomBytes(3000);
-    const pBroken = randomBytes(CHUNK * 2);
-    dav.files.set(`${P}vodhub-20261118-040000.dump.enc`, await encrypt(p0, PASS_A));
-    dav.files.set(`${P}vodhub-20261117-040000.tar.gz`, pPlain);
-    dav.files.set(`${P}vodhub-20261116-040000.dump.enc`, await encrypt(randomBytes(100), 'somebody else entirely'));
-    const broken = await encrypt(pBroken, PASS_A);
-    broken[broken.length - 100]! ^= 1;
-    dav.files.set(`${P}vodhub-20261115-040000.dump.enc`, broken);
-    const brokenCopy = Buffer.from(broken);
-
-    // 换成口令 B，再上传一份
-    const info = await svc.save({ kind: 'webdav', keep: 10, webdav, passphrase: PASS_B });
-    expect(info.staleCount).toBe(1); // 只知道第一份用的是旧口令
-    expect(JSON.stringify(await settings.offsite())).not.toContain(PASS_A);
-    const p2 = randomBytes(2000);
-    await addLocal('vodhub-20261121-040000.tar.gz', p2);
-    await svc.upload();
-    // 上传后列出了远端：旧口令 1 份 + 不确定 3 份 + 明文 1 份
-    expect((await svc.info()).staleCount).toBe(5);
-
-    const msg = await svc.rekey();
-    expect(msg).toMatch('重新加密 2 份');
-    expect(msg).toMatch('加密了 1 份原来没加密的');
-    expect(msg).toMatch('1 份本来就是当前口令');
-    expect(msg).toMatch(/1 份用现有的口令都解不开（vodhub-20261116-040000\.dump\.enc）/);
-    expect(msg).toMatch(/1 份没处理成功.*vodhub-20261115-040000\.dump\.enc/);
-
-    expect((await decrypt(dav.files.get(`${P}vodhub-20261120-040000.tar.gz.enc`)!, PASS_B)).equals(p1)).toBe(true);
-    expect((await decrypt(dav.files.get(`${P}vodhub-20261121-040000.tar.gz.enc`)!, PASS_B)).equals(p2)).toBe(true);
-    expect((await decrypt(dav.files.get(`${P}vodhub-20261118-040000.dump.enc`)!, PASS_B)).equals(p0)).toBe(true);
-    expect((await decrypt(dav.files.get(`${P}vodhub-20261117-040000.tar.gz.enc`)!, PASS_B)).equals(pPlain)).toBe(true);
-    expect(dav.files.has(`${P}vodhub-20261117-040000.tar.gz`)).toBe(false);
-    // 损坏的文件原样还在，临时文件也清掉了
-    expect(dav.files.get(`${P}vodhub-20261115-040000.dump.enc`)!.equals(brokenCopy)).toBe(true);
-    expect([...dav.files.keys()].some((k) => k.endsWith('.part'))).toBe(false);
-    // 解不开的那份用的哪个口令还是不知道；损坏的那份还是旧口令
-    const after = await svc.info();
-    expect(after.staleCount).toBe(2);
-    expect(after.lastRekey).toMatchObject({ ok: false });
-    // 还有用得上旧口令的文件，旧口令留着
-    expect((await settings.offsite()).oldPasses).toHaveLength(1);
-
-    // 删掉这两份后再跑一次：全部是当前口令，旧口令也忘掉
-    dav.files.delete(`${P}vodhub-20261115-040000.dump.enc`);
-    dav.files.delete(`${P}vodhub-20261116-040000.dump.enc`);
-    expect(await svc.rekey()).toBe('4 份本来就是当前口令');
-    expect((await svc.info()).staleCount).toBe(0);
-    expect((await svc.info()).lastRekey).toMatchObject({ ok: true });
-    expect((await settings.offsite()).oldPasses).toHaveLength(0);
-
-    // 重新输入同一个口令不算换口令
-    const cur = (await settings.offsite()).passId;
-    await svc.save({ kind: 'webdav', keep: 10, webdav, passphrase: PASS_B });
-    expect((await settings.offsite()).passId).toBe(cur);
-  });
-
-  it('没开加密时不能重新加密', async () => {
-    const settings = new SettingsService(handle.db);
-    const svc = new OffsiteService(settings, backups, { secretKey: 'k'.repeat(32) });
-    await svc.save({ kind: 'webdav', keep: 10, webdav: { url: `${origin}/dav/vh`, user: 'me' }, encrypt: false });
-    await expect(svc.rekey()).rejects.toThrow('先开启加密并设置口令');
-    expect((await svc.info()).staleCount).toBe(0);
   });
 });

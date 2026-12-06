@@ -1,4 +1,13 @@
-import type { BreakerState, HealthCheckRow, HealthLayer, HealthParts, HealthStatus, PlayReportInput, SourceHealth, SourceHealthDetail } from '@vodhub/shared';
+import type {
+  BreakerState,
+  HealthCheckRow,
+  HealthLayer,
+  HealthParts,
+  HealthStatus,
+  PlayReportInput,
+  SourceHealth,
+  SourceHealthDetail,
+} from '@vodhub/shared';
 import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { AppleCmsClient, type FetchLike } from '../collector/applecms.ts';
 import type { Collector, Logger } from '../collector/collector.ts';
@@ -24,7 +33,8 @@ const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const linear = (x: number, good: number, bad: number) => clamp01((bad - x) / (bad - good));
 
 /** 熔断冷却时长：第 n 次熔断 10 × 2^(n-1) 分钟，最长 6 小时 */
-export const cooldownMin = (openCount: number) => Math.min(BASE_COOLDOWN_MIN * 2 ** Math.max(0, openCount - 1), MAX_COOLDOWN_MIN);
+export const cooldownMin = (openCount: number) =>
+  Math.min(BASE_COOLDOWN_MIN * 2 ** Math.max(0, openCount - 1), MAX_COOLDOWN_MIN);
 
 export interface ScoreInput {
   checks: { ok: boolean; layer: HealthLayer; latencyMs: number | null; speedKBps: number | null }[];
@@ -46,7 +56,12 @@ export function computeScore(input: ScoreInput): { score: number; parts: HealthP
   const plays = checks.filter((c) => c.layer === 'play');
   const speeds = plays.filter((c) => c.ok && c.speedKBps != null).map((c) => c.speedKBps!);
   // 没有播放层样本时给中性分；有样本但全失败为 0；2MB/s 及以上满分
-  const speed = plays.length === 0 ? 0.6 : speeds.length === 0 ? 0 : clamp01(speeds.reduce((a, b) => a + b, 0) / speeds.length / 2048);
+  const speed =
+    plays.length === 0
+      ? 0.6
+      : speeds.length === 0
+        ? 0
+        : clamp01(speeds.reduce((a, b) => a + b, 0) / speeds.length / 2048);
 
   const apiOk = checks.filter((c) => c.layer === 'api' && c.ok && c.latencyMs != null).map((c) => c.latencyMs!);
   const latency = apiOk.length === 0 ? 0 : linear(apiOk.reduce((a, b) => a + b, 0) / apiOk.length, 300, 5000);
@@ -57,12 +72,22 @@ export function computeScore(input: ScoreInput): { score: number; parts: HealthP
   const userFail = reports === 0 ? 0 : input.userFail / reports;
 
   const parts = { availability, speed, latency, freshness, userFail };
-  const score = Math.round(100 * (0.4 * availability + 0.25 * speed + 0.15 * latency + 0.1 * freshness + 0.1 * (1 - userFail)));
+  const score = Math.round(
+    100 * (0.4 * availability + 0.25 * speed + 0.15 * latency + 0.1 * freshness + 0.1 * (1 - userFail)),
+  );
   return { score, parts };
 }
 
 export const statusFor = (score: number | null, breaker: BreakerState): HealthStatus =>
-  breaker !== 'closed' ? 'down' : score == null ? 'unknown' : score >= 70 ? 'healthy' : score >= 40 ? 'degraded' : 'down';
+  breaker !== 'closed'
+    ? 'down'
+    : score == null
+      ? 'unknown'
+      : score >= 70
+        ? 'healthy'
+        : score >= 40
+          ? 'degraded'
+          : 'down';
 
 type HealthRow = typeof sourceHealth.$inferSelect;
 
@@ -202,10 +227,22 @@ export class HealthService {
     return !r || this.breakerOf(r) !== 'open';
   }
 
-  private async addCheck(sourceId: number, layer: HealthLayer, c: { ok: boolean; latencyMs?: number | null; speedKBps?: number | null; detail: string }) {
+  private async addCheck(
+    sourceId: number,
+    layer: HealthLayer,
+    c: { ok: boolean; latencyMs?: number | null; speedKBps?: number | null; detail: string },
+  ) {
     const [row] = await this.db
       .insert(healthChecks)
-      .values({ sourceId, layer, ok: c.ok, latencyMs: c.latencyMs ?? null, speedKBps: c.speedKBps ?? null, detail: c.detail.slice(0, 500), checkedAt: new Date(this.now()) })
+      .values({
+        sourceId,
+        layer,
+        ok: c.ok,
+        latencyMs: c.latencyMs ?? null,
+        speedKBps: c.speedKBps ?? null,
+        detail: c.detail.slice(0, 500),
+        checkedAt: new Date(this.now()),
+      })
       .returning();
     return toCheckRow(row!);
   }
@@ -233,7 +270,14 @@ export class HealthService {
           .where(eq(sourceHealth.sourceId, sourceId));
         await this.recompute(sourceId);
       }
-      if (recovered) await this.emitBreaker({ sourceId, kind: 'recovered', openCount: r.openCount, cooldownMin: 0, detail: '探测成功，熔断已解除' });
+      if (recovered)
+        await this.emitBreaker({
+          sourceId,
+          kind: 'recovered',
+          openCount: r.openCount,
+          cooldownMin: 0,
+          detail: '探测成功，熔断已解除',
+        });
       return;
     }
 
@@ -243,7 +287,13 @@ export class HealthService {
       const minutes = cooldownMin(openCount);
       await this.db
         .update(sourceHealth)
-        .set({ breaker: 'open', consecutiveFails: fails, openCount, openUntil: new Date(now + minutes * 60_000), updatedAt: new Date(now) })
+        .set({
+          breaker: 'open',
+          consecutiveFails: fails,
+          openCount,
+          openUntil: new Date(now + minutes * 60_000),
+          updatedAt: new Date(now),
+        })
         .where(eq(sourceHealth.sourceId, sourceId));
       const detail =
         r.breaker === 'open'
@@ -254,7 +304,10 @@ export class HealthService {
       await this.recompute(sourceId);
       await this.emitBreaker({ sourceId, kind: 'open', openCount, cooldownMin: minutes, detail: why || detail });
     } else {
-      await this.db.update(sourceHealth).set({ consecutiveFails: fails, updatedAt: new Date(now) }).where(eq(sourceHealth.sourceId, sourceId));
+      await this.db
+        .update(sourceHealth)
+        .set({ consecutiveFails: fails, updatedAt: new Date(now) })
+        .where(eq(sourceHealth.sourceId, sourceId));
     }
   }
 
@@ -288,6 +341,7 @@ export class HealthService {
         timeoutMs: API_TIMEOUT_MS,
         retries: 0,
         fetch: this.fetchImpl,
+        allowPrivate: this.allowPrivate,
       });
       const t0 = performance.now();
       let check: HealthCheckRow;
@@ -311,7 +365,10 @@ export class HealthService {
       } catch (err) {
         why = err instanceof Error ? err.message : String(err);
         check = await this.addCheck(sourceId, 'api', { ok: false, detail: why });
-        await this.db.update(sourceHealth).set({ apiLatencyMs: null, lastCheckAt: new Date(this.now()) }).where(eq(sourceHealth.sourceId, sourceId));
+        await this.db
+          .update(sourceHealth)
+          .set({ apiLatencyMs: null, lastCheckAt: new Date(this.now()) })
+          .where(eq(sourceHealth.sourceId, sourceId));
       }
       await this.recordOutcome(sourceId, ok, why);
       await this.recompute(sourceId);
@@ -348,7 +405,10 @@ export class HealthService {
         const r = await probeEpisode(this.fetchImpl, ep.url, source.headers, probeOpts);
         rows.push(await this.addCheck(sourceId, 'play', { ...r, detail: `ep#${ep.id} ${r.detail}` }));
       }
-      await this.db.update(sourceHealth).set({ lastCheckAt: new Date(this.now()) }).where(eq(sourceHealth.sourceId, sourceId));
+      await this.db
+        .update(sourceHealth)
+        .set({ lastCheckAt: new Date(this.now()) })
+        .where(eq(sourceHealth.sourceId, sourceId));
       await this.recompute(sourceId);
       return rows;
     } finally {
@@ -404,7 +464,12 @@ export class HealthService {
     const [r] = await this.db.select().from(sourceHealth).where(eq(sourceHealth.sourceId, sourceId));
     if (!r) return;
     const checks = await this.db
-      .select({ ok: healthChecks.ok, layer: healthChecks.layer, latencyMs: healthChecks.latencyMs, speedKBps: healthChecks.speedKBps })
+      .select({
+        ok: healthChecks.ok,
+        layer: healthChecks.layer,
+        latencyMs: healthChecks.latencyMs,
+        speedKBps: healthChecks.speedKBps,
+      })
       .from(healthChecks)
       .where(and(eq(healthChecks.sourceId, sourceId), gte(healthChecks.checkedAt, since)));
     const reports = await this.db
@@ -413,10 +478,21 @@ export class HealthService {
       .where(and(eq(playReports.sourceId, sourceId), gte(playReports.createdAt, since)))
       .groupBy(playReports.kind);
     const count = (k: string) => reports.find((x) => x.kind === k)?.n ?? 0;
-    const result = computeScore({ checks, latestDataAt: r.latestDataAt, userOk: count('ok'), userFail: count('fail'), now });
+    const result = computeScore({
+      checks,
+      latestDataAt: r.latestDataAt,
+      userOk: count('ok'),
+      userFail: count('fail'),
+      now,
+    });
     await this.db
       .update(sourceHealth)
-      .set({ score: result?.score ?? null, parts: result?.parts ?? null, status: statusFor(result?.score ?? null, r.breaker), updatedAt: new Date(now) })
+      .set({
+        score: result?.score ?? null,
+        parts: result?.parts ?? null,
+        status: statusFor(result?.score ?? null, r.breaker),
+        updatedAt: new Date(now),
+      })
       .where(eq(sourceHealth.sourceId, sourceId));
   }
 
@@ -426,7 +502,12 @@ export class HealthService {
     const now = this.now();
     const health = await this.get(sourceId);
     const log = (
-      await this.db.select().from(healthChecks).where(eq(healthChecks.sourceId, sourceId)).orderBy(desc(healthChecks.checkedAt), desc(healthChecks.id)).limit(40)
+      await this.db
+        .select()
+        .from(healthChecks)
+        .where(eq(healthChecks.sourceId, sourceId))
+        .orderBy(desc(healthChecks.checkedAt), desc(healthChecks.id))
+        .limit(40)
     ).map(toCheckRow);
     const api = log.find((c) => c.layer === 'api') ?? null;
     // 最近一轮播放层检测（同一轮的样本时间相近）
@@ -439,26 +520,30 @@ export class HealthService {
       const [x] = await this.db
         .select({ n: sql<number>`count(*)::int` })
         .from(playReports)
-        .where(and(eq(playReports.sourceId, sourceId), eq(playReports.kind, kind), gte(playReports.createdAt, new Date(now - sinceMs))));
+        .where(
+          and(
+            eq(playReports.sourceId, sourceId),
+            eq(playReports.kind, kind),
+            gte(playReports.createdAt, new Date(now - sinceMs)),
+          ),
+        );
       return x?.n ?? 0;
     };
-    const [demoted] = await this.db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(
-        this.db
-          .select({ lineId: playReports.lineId })
-          .from(playReports)
-          .where(
-            and(
-              eq(playReports.sourceId, sourceId),
-              eq(playReports.kind, 'fail'),
-              gte(playReports.createdAt, new Date(now - USER_WINDOW_MIN * 60_000)),
-            ),
-          )
-          .groupBy(playReports.lineId)
-          .having(sql`count(*) >= ${USER_FAIL_LIMIT}`)
-          .as('d'),
-      );
+    const [demoted] = await this.db.select({ n: sql<number>`count(*)::int` }).from(
+      this.db
+        .select({ lineId: playReports.lineId })
+        .from(playReports)
+        .where(
+          and(
+            eq(playReports.sourceId, sourceId),
+            eq(playReports.kind, 'fail'),
+            gte(playReports.createdAt, new Date(now - USER_WINDOW_MIN * 60_000)),
+          ),
+        )
+        .groupBy(playReports.lineId)
+        .having(sql`count(*) >= ${USER_FAIL_LIMIT}`)
+        .as('d'),
+    );
 
     return {
       health,

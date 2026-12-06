@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import type { FavoriteFolder, FavoriteItem, VideoCard } from '@vodhub/shared';
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
+import BaseSheet from '../components/BaseSheet.vue';
 import FavoriteEditSheet from '../components/favorites/FavoriteEditSheet.vue';
 import MyTabs from '../components/MyTabs.vue';
+import { useMediaQuery } from '../composables/useMediaQuery.ts';
 import {
+  countFavoriteStatuses,
   type FavoriteFolderFilter,
   type FavoriteSortKey,
   type FavoriteStatusFilter,
-  countFavoriteStatuses,
   filterFavorites,
 } from '../lib/myPages.ts';
+import { storageGet, storageSet } from '../lib/storage.ts';
 import { ago } from '../lib/time.ts';
 
 const route = useRoute();
@@ -24,13 +27,10 @@ const sort = ref<FavoriteSortKey>('added');
 const status = ref<FavoriteStatusFilter>('all');
 
 const VIEW_KEY = 'vodhub.favView';
-const view = ref<'grid' | 'list'>(localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid');
-watch(view, (v) => localStorage.setItem(VIEW_KEY, v));
+const view = ref<'grid' | 'list'>(storageGet(VIEW_KEY) === 'list' ? 'list' : 'grid');
+watch(view, (v) => storageSet(VIEW_KEY, v));
 
-const isMobile = ref(false);
-function updateViewport() {
-  isMobile.value = window.matchMedia('(max-width: 640px)').matches;
-}
+const isMobile = useMediaQuery('(max-width: 640px)');
 
 const undo = ref<FavoriteItem | null>(null);
 const broken = reactive(new Set<number>());
@@ -47,11 +47,8 @@ async function load() {
 }
 
 onMounted(() => {
-  updateViewport();
-  window.addEventListener('resize', updateViewport);
   void load();
 });
-onBeforeUnmount(() => window.removeEventListener('resize', updateViewport));
 
 // ---------------------------------------------------------------- 片单筛选（同步到地址栏）
 
@@ -61,8 +58,7 @@ const folder = computed<FavoriteFolderFilter>(() => {
   const n = Number(f);
   return Number.isInteger(n) && folders.value.some((x) => x.id === n) ? n : 'all';
 });
-const setFolder = (f: FavoriteFolderFilter) =>
-  void router.replace({ query: f === 'all' ? {} : { folder: String(f) } });
+const setFolder = (f: FavoriteFolderFilter) => void router.replace({ query: f === 'all' ? {} : { folder: String(f) } });
 
 const currentFolder = computed(() =>
   typeof folder.value === 'number' ? folders.value.find((f) => f.id === folder.value) : undefined,
@@ -517,41 +513,44 @@ async function submitFolderDialog() {
       @remove="removeFromSheet"
     />
 
-    <!-- Inline Folder Create / Rename / Delete Dialog (replaces browser prompt/confirm) -->
-    <Teleport to="body">
-      <div v-if="folderDialog" class="fd-backdrop" @click.self="folderDialog = null">
-        <form class="fd-card" role="dialog" aria-modal="true" @submit.prevent="submitFolderDialog">
-          <h2 class="title-serif">
-            {{ folderDialog === 'create' ? '新建片单' : folderDialog === 'rename' ? '重命名片单' : `删除片单「${currentFolder?.name}」` }}
-          </h2>
-          <template v-if="folderDialog !== 'delete'">
-            <input
-              v-model="folderNameInput"
-              class="input"
-              maxlength="20"
-              autofocus
-              placeholder="输入片单名称（最多 20 字）"
-              :disabled="folderBusy"
-            />
-          </template>
-          <p v-else class="faint small" style="margin: 0">
-            里面的 {{ currentFolder?.count ?? 0 }} 部收藏会移入「未分组」，不会取消收藏。
-          </p>
-          <p v-if="folderDialogErr" class="fd-err" role="alert">{{ folderDialogErr }}</p>
-          <div class="fd-ops">
-            <button type="button" class="btn ghost small" :disabled="folderBusy" @click="folderDialog = null">取消</button>
-            <button
-              type="submit"
-              class="btn small"
-              :class="folderDialog === 'delete' ? 'danger' : 'primary'"
-              :disabled="folderBusy || (folderDialog !== 'delete' && !folderNameInput.trim())"
-            >
-              {{ folderDialog === 'delete' ? '确认删除' : '确定' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </Teleport>
+    <!-- Inline Folder Create / Rename / Delete Dialog -->
+    <BaseSheet
+      :open="!!folderDialog"
+      :title="folderDialog === 'create' ? '新建片单' : folderDialog === 'rename' ? '重命名片单' : `删除片单「${currentFolder?.name ?? ''}」`"
+      :width="400"
+      :dismissible="!folderBusy"
+      @close="folderDialog = null"
+    >
+      <form id="folder-dialog-form" class="fd-form" @submit.prevent="submitFolderDialog">
+        <template v-if="folderDialog !== 'delete'">
+          <input
+            v-model="folderNameInput"
+            class="input"
+            maxlength="20"
+            autofocus
+            placeholder="输入片单名称（最多 20 字）"
+            :disabled="folderBusy"
+          />
+        </template>
+        <p v-else class="faint small" style="margin: 0">
+          里面的 {{ currentFolder?.count ?? 0 }} 部收藏会移入「未分组」，不会取消收藏。
+        </p>
+        <p v-if="folderDialogErr" class="fd-err" role="alert">{{ folderDialogErr }}</p>
+      </form>
+      <template #footer>
+        <span class="grow" />
+        <button type="button" class="btn ghost small" :disabled="folderBusy" @click="folderDialog = null">取消</button>
+        <button
+          type="submit"
+          form="folder-dialog-form"
+          class="btn small"
+          :class="folderDialog === 'delete' ? 'danger' : 'primary'"
+          :disabled="folderBusy || (folderDialog !== 'delete' && !folderNameInput.trim())"
+        >
+          {{ folderDialog === 'delete' ? '确认删除' : '确定' }}
+        </button>
+      </template>
+    </BaseSheet>
   </div>
 </template>
 
@@ -896,30 +895,8 @@ h1 { margin: 0; font-size: 30px; }
 .mob-ops { display: flex; align-items: center; gap: 7px; margin-top: 4px; }
 .mob-play { flex: 1; min-height: 36px; }
 
-/* Inline Folder Dialog */
-.fd-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 95;
-  background: rgb(var(--bg-rgb) / 0.72);
-  backdrop-filter: blur(6px);
-  display: grid;
-  place-items: center;
-  padding: 20px;
-}
-.fd-card {
-  width: min(380px, 100%);
-  padding: 20px 22px;
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow-lg), var(--rim);
-  display: grid;
-  gap: 14px;
-}
-.fd-card h2 { margin: 0; font-size: 18px; }
+.fd-form { display: grid; gap: 12px; }
 .fd-err { margin: 0; font-size: 13px; color: var(--bad-text); }
-.fd-ops { display: flex; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 1100px) {
   .fav-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }

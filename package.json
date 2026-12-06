@@ -15,9 +15,13 @@
     "start": "pnpm --filter @vodhub/api start",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
     "db:generate": "pnpm --filter @vodhub/api db:generate"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^26.6.6",
     "typescript": "^6.0.3",
     "vitest": "^5.1.1"

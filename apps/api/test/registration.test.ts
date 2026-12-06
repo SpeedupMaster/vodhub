@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import { seed } from '../src/db/seed.ts';
 
 let handle: DbHandle;
@@ -99,7 +99,10 @@ describe('站点用户注册开关与任务路由', () => {
     expect(dup.status).toBe(400);
 
     // 普通成员无权修改注册开关
-    const forbidden = await call('PUT', '/api/admin/users/registration', { cookie: memberCookie, body: { enabled: false } });
+    const forbidden = await call('PUT', '/api/admin/users/registration', {
+      cookie: memberCookie,
+      body: { enabled: false },
+    });
     expect(forbidden.status).toBe(403);
   });
 
@@ -179,7 +182,9 @@ describe('站点用户注册开关与任务路由', () => {
     await app.tasks.runNow('test-fail-task');
     const dash = await call('GET', '/api/admin/dashboard', { cookie: ownerCookie });
     expect(dash.status).toBe(200);
-    const taskTodo = dash.body.todos.find((t: { kind: string; task?: string }) => t.kind === 'task' && t.task === 'test-fail-task');
+    const taskTodo = dash.body.todos.find(
+      (t: { kind: string; task?: string }) => t.kind === 'task' && t.task === 'test-fail-task',
+    );
     expect(taskTodo).toBeTruthy();
     expect(taskTodo.href).toBe('/admin');
   });

@@ -36,7 +36,9 @@ const ago = (iso: string) =>
   new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 const tmdbLink = (t: NonNullable<AdminVideoDetail['tmdb']>) =>
-  t.id ? `https://www.themoviedb.org/${t.type}/${t.id}${t.type === 'tv' && t.season ? `/season/${t.season}` : ''}` : null;
+  t.id
+    ? `https://www.themoviedb.org/${t.type}/${t.id}${t.type === 'tv' && t.season ? `/season/${t.season}` : ''}`
+    : null;
 
 async function confirmSplit(vsId: number) {
   const v = props.video;

@@ -1,6 +1,5 @@
 import type { SystemInfo } from '@vodhub/shared';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
-import { FingerprintService } from './ads/fingerprints.ts';
 import type { FetchLike } from './collector/applecms.ts';
 import { Collector } from './collector/collector.ts';
 import { DEV_SECRET_KEY } from './config.ts';
@@ -18,12 +17,11 @@ import { Sealer } from './notify/secrets.ts';
 import { NotifyService } from './notify/service.ts';
 import { AdminService } from './services/admin.ts';
 import { AdsAdminService } from './services/ads-admin.ts';
-import { BackupService, type BackupDriver } from './services/backups.ts';
+import { type BackupDriver, BackupService } from './services/backups.ts';
 import { CalendarService } from './services/calendar.ts';
 import { CatalogService } from './services/catalog.ts';
 import { DashboardService } from './services/dashboard.ts';
 import { MergeService } from './services/merges.ts';
-import { OffsiteService } from './services/offsite.ts';
 import { RecommendService } from './services/recommend.ts';
 import { RecoveryService } from './services/recovery.ts';
 import { SessionsService } from './services/sessions.ts';
@@ -65,12 +63,17 @@ export interface AppDeps {
   notifyFetch?: FetchLike;
   /** TMDB 接口用的 fetch（测试注入） */
   tmdbFetch?: FetchLike;
-  /** 异地备份用的 fetch（测试注入） */
-  offsiteFetch?: (url: string, init?: RequestInit & { duplex?: 'half' }) => Promise<Response>;
   /** TMDB 请求之间的间隔（毫秒），默认 250 */
   tmdbDelayMs?: number;
   /** 图片代理：不传时不缓存、直接跳转原图 */
-  images?: { dir: string; maxMb: number; enabled: boolean; allowPrivate?: boolean; fetch?: FetchLike; lookup?: LookupFn };
+  images?: {
+    dir: string;
+    maxMb: number;
+    enabled: boolean;
+    allowPrivate?: boolean;
+    fetch?: FetchLike;
+    lookup?: LookupFn;
+  };
   /** 每日备份：driver 来自 openDb 的句柄 */
   backup?: { driver: BackupDriver; dir: string; keep: number; hour: number };
   /** 启动时清除站长密码（RESET_OWNER_PASSWORD=true） */
@@ -93,12 +96,10 @@ export interface AppContext {
   follow: FollowService;
   videosAdmin: VideosAdminService;
   merges: MergeService;
-  fingerprints: FingerprintService;
   tmdb: TmdbService;
   images: ImageService;
   imageEnabled: boolean;
   backups: BackupService;
-  offsite: OffsiteService;
   calendar: CalendarService;
   tasks: TaskRunner;
   proxy: HlsProxy;
@@ -109,6 +110,7 @@ export interface AppContext {
   dashboard: DashboardService;
   adsAdmin: AdsAdminService;
   systemInfo: () => Promise<SystemInfo>;
+  resealSecrets: () => Promise<number>;
 }
 
 /** 构造并串联所有领域服务、定时任务、密钥轮换与缓存失效钩子 */
@@ -118,7 +120,8 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
   const notifyFetch = deps.notifyFetch ?? deps.healthFetch ?? deps.hlsFetch;
   const imgOpts = deps.images ?? { dir: '', maxMb: 0, enabled: false };
 
-  const collector = deps.collector ?? new Collector(deps.db, app.log);
+  const collector =
+    deps.collector ?? new Collector(deps.db, app.log, undefined, { allowPrivate: deps.allowPrivateUrls });
   const health = new HealthService(deps.db, collector, {
     fetch: deps.healthFetch ?? deps.hlsFetch,
     allowPrivate: deps.allowPrivateUrls,
@@ -156,9 +159,9 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
 
   const videosAdmin = new VideosAdminService(deps.db);
   const merges = new MergeService(deps.db, settings, videosAdmin);
-  const fingerprints = new FingerprintService(deps.db, settings, deps.now);
-  const tmdb = new TmdbService(deps.db, settings, new Sealer(secretKey, oldSecretKey), {
+  const tmdb = new TmdbService(deps.db, settings, new Sealer(secretKey, oldSecretKey, 'tmdb'), {
     fetch: deps.tmdbFetch,
+    allowPrivate: deps.allowPrivateUrls,
     now: deps.now,
     log: app.log,
     delayMs: deps.tmdbDelayMs,
@@ -176,7 +179,6 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
     now: deps.now,
     log: app.log,
   });
-  const offsite = new OffsiteService(settings, backups, { secretKey, oldSecretKey, fetch: deps.offsiteFetch, now: deps.now });
   const calendar = new CalendarService(deps.db, deps.now);
 
   const tasks = new TaskRunner(app.log);
@@ -186,19 +188,21 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
     health,
     log: app.log,
     collectIntervalMin: deps.collectIntervalMin ?? 20,
-    afterCollect: async () => {
+    afterCollect: async (signal) => {
+      if (signal?.aborted) return;
       await follow.check();
-      await merges.scan({ autoMerge: true });
+      if (signal?.aborted) return;
+      await merges.scan({ autoMerge: true, signal });
     },
     async extraCleanup() {
-      const fp = await fingerprints.cleanup();
       const img = imgOpts.enabled ? await images.cleanup() : 0;
       const ses = await sessions.cleanup();
-      return `清理指纹候选 ${fp} 条${img ? `、图片缓存 ${img} 个` : ''}${ses ? `、过期登录 ${ses} 条` : ''}`;
+      const parts = [img && `图片缓存 ${img} 个`, ses && `过期登录 ${ses} 条`].filter(Boolean);
+      return parts.length ? `清理${parts.join('、')}` : '';
     },
   });
   registerFollowTasks(tasks, { follow, notify });
-  registerPolishTasks(tasks, { tmdb, merges, backups: deps.backup ? backups : null, offsite });
+  registerPolishTasks(tasks, { tmdb, merges, backups: deps.backup ? backups : null });
   wireTaskAlerts(tasks, notify);
 
   const proxy = new HlsProxy(
@@ -206,17 +210,19 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
     settings,
     deps.cookieSecret,
     deps.hlsFetch,
-    fingerprints,
     deps.allowPrivateUrls != null ? { allowPrivate: deps.allowPrivateUrls } : {},
   );
   const stats = new StatsService(deps.db, (k) => users.timezone(k), deps.now);
   const catalog = new CatalogService(deps.db, settings, proxy, health, follow, users, stats);
   const recommend = new RecommendService(deps.db, users, deps.now);
   const admin = new AdminService(deps.db, collector, health);
-  const dashboard = new DashboardService(deps.db, health, admin, tasks, { merges, backups: deps.backup ? backups : null });
-  const adsAdmin = new AdsAdminService(deps.db, settings, proxy, fingerprints);
+  const dashboard = new DashboardService(deps.db, health, admin, tasks, {
+    merges,
+    backups: deps.backup ? backups : null,
+  });
+  const adsAdmin = new AdsAdminService(deps.db, settings, proxy);
   const recovery = new RecoveryService(users, notify, app.log);
-  const twoFactor = new TwoFactorService(deps.db, users, new Sealer(secretKey, oldSecretKey), deps.now);
+  const twoFactor = new TwoFactorService(deps.db, users, new Sealer(secretKey, oldSecretKey, '2fa'), deps.now);
 
   // 数据变更后联动清理推荐与代理缓存
   collector.onChange(() => recommend.clearAll());
@@ -242,12 +248,10 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
     follow,
     videosAdmin,
     merges,
-    fingerprints,
     tmdb,
     images,
     imageEnabled: imgOpts.enabled,
     backups,
-    offsite,
     calendar,
     tasks,
     proxy,
@@ -258,6 +262,19 @@ export async function createAppContext(app: FastifyInstance, deps: AppDeps): Pro
     dashboard,
     adsAdmin,
     systemInfo: () =>
-      systemInfo({ dbKind: deps.backup?.driver.kind ?? 'pglite', backups, tmdb, images, imageMaxMb: imgOpts.maxMb, settings, tasks, notify, offsite }),
+      systemInfo({
+        dbKind: deps.backup?.driver.kind ?? 'pglite',
+        backups,
+        tmdb,
+        images,
+        imageMaxMb: imgOpts.maxMb,
+        settings,
+        tasks,
+        notify,
+      }),
+    resealSecrets: async () => {
+      const [n, t, tf] = await Promise.all([notify.reseal(), tmdb.reseal(), twoFactor.reseal()]);
+      return n + t + tf;
+    },
   };
 }

@@ -24,7 +24,7 @@ const TABS: AdminTab[] = [
 ];
 
 function revealActive() {
-  void nextTick(() => {
+  void nextTick().then(() => {
     const cur = navEl.value?.querySelector<HTMLElement>('.tab.on');
     cur?.scrollIntoView({ inline: 'center', block: 'nearest' });
   });

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { VideoCard } from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
-import { withImgWidth, type UpNextViewModel } from '../../lib/homeHelpers.ts';
+import { type UpNextViewModel, withImgWidth } from '../../lib/homeHelpers.ts';
 
 export interface HeroFallback {
   video: VideoCard;
@@ -54,7 +54,9 @@ const heroOverview = computed(() => activeSlide.value?.overview ?? props.fallbac
 const heroProgressLabel = computed(() => activeSlide.value?.progressLabel ?? '');
 const heroPct = computed(() => activeSlide.value?.pct ?? 0);
 const heroPlayTo = computed(() => activeSlide.value?.playTo ?? (heroVideo.value ? `/play/${heroVideo.value.id}` : '/'));
-const heroDetailTo = computed(() => activeSlide.value?.detailTo ?? (heroVideo.value ? `/v/${heroVideo.value.id}` : '/'));
+const heroDetailTo = computed(
+  () => activeSlide.value?.detailTo ?? (heroVideo.value ? `/v/${heroVideo.value.id}` : '/'),
+);
 const heroCta = computed(() => activeSlide.value?.ctaLabel ?? '开始看');
 
 watch(

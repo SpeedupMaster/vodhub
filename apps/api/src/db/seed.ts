@@ -12,5 +12,8 @@ export type CategorySlug = (typeof DEFAULT_CATEGORIES)[number]['slug'];
 
 /** 确保四个基础分类存在（幂等） */
 export async function seed(db: Db) {
-  await db.insert(categories).values([...DEFAULT_CATEGORIES]).onConflictDoNothing({ target: categories.slug });
+  await db
+    .insert(categories)
+    .values([...DEFAULT_CATEGORIES])
+    .onConflictDoNothing({ target: categories.slug });
 }

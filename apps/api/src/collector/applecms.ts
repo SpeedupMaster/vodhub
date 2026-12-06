@@ -1,7 +1,8 @@
 import { XMLParser } from 'fast-xml-parser';
+import { type FetchLike, type LookupFn, readTextLimited, SafeFetchError, safeFetch } from '../net/safe-fetch.ts';
 import { normalizeArea } from './area.ts';
 
-export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+export type { FetchLike };
 
 /** 统一后的影片条目（JSON / XML 两种格式都转成这个） */
 export interface CmsVod {
@@ -51,6 +52,8 @@ export interface AppleCmsOptions {
   timeoutMs?: number;
   retries?: number;
   fetch?: FetchLike;
+  allowPrivate?: boolean;
+  lookup?: LookupFn;
 }
 
 const str = (v: unknown): string | null => {
@@ -70,7 +73,13 @@ export function validYear(v: unknown, now = new Date()): number | null {
 }
 const stripHtml = (s: string | null) =>
   s
-    ? s.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim() || null
+    ? s
+        .replace(/<[^>]+>/g, '')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .trim() || null
     : null;
 
 /** 资源站的 vod_time 是北京时间，没有时区 */
@@ -96,13 +105,17 @@ export interface CmsProbe {
 }
 
 export class CmsError extends Error {
-  constructor(message: string, readonly url: string) {
+  constructor(
+    message: string,
+    readonly url: string,
+  ) {
     super(message);
   }
 }
 
+const MAX_CMS_BYTES = 16 * 1024 * 1024;
+
 export class AppleCmsClient {
-  private readonly fetchImpl: FetchLike;
   private readonly xml = new XMLParser({
     ignoreAttributes: false,
     attributeNamePrefix: '@_',
@@ -112,7 +125,6 @@ export class AppleCmsClient {
   });
 
   constructor(private readonly opts: AppleCmsOptions) {
-    this.fetchImpl = opts.fetch ?? ((url, init) => fetch(url, init));
     this.lastBaseUrl = opts.apiUrl;
   }
 
@@ -131,19 +143,43 @@ export class AppleCmsClient {
     let lastError: unknown;
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
-        const res = await this.fetchImpl(url, {
-          headers: { 'user-agent': 'Mozilla/5.0 (VodHub collector)', accept: '*/*', ...this.opts.headers },
-          signal: AbortSignal.timeout(this.opts.timeoutMs ?? 15000),
-        });
+        const res = await safeFetch(
+          url,
+          {
+            headers: { 'user-agent': 'Mozilla/5.0 (VodHub collector)', accept: '*/*', ...this.opts.headers },
+            signal: AbortSignal.timeout(this.opts.timeoutMs ?? 15000),
+          },
+          {
+            fetch: this.opts.fetch,
+            allowPrivate: this.opts.allowPrivate,
+            lookup: this.opts.lookup,
+            maxRedirects: 5,
+          },
+        );
         if (!res.ok) throw new CmsError(`HTTP ${res.status}`, url);
-        return { text: await res.text(), status: res.status };
+        const text = await readTextLimited(res, MAX_CMS_BYTES, '资源站响应过大');
+        return { text, status: res.status };
       } catch (err) {
         lastError = err;
         if (err instanceof CmsError && /^HTTP 4/.test(err.message)) break; // 4xx 不重试
+        if (
+          err instanceof SafeFetchError &&
+          (err.code === 'INVALID_URL' ||
+            err.code === 'PROTOCOL' ||
+            err.code === 'PRIVATE_ADDRESS' ||
+            err.code === 'BODY_TOO_LARGE')
+        ) {
+          break;
+        }
         if (attempt < retries) await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
       }
     }
-    const reason = lastError instanceof Error ? (lastError.name === 'TimeoutError' ? `超时（>${this.opts.timeoutMs ?? 15000}ms）` : lastError.message) : String(lastError);
+    const reason =
+      lastError instanceof Error
+        ? lastError.name === 'TimeoutError'
+          ? `超时（>${this.opts.timeoutMs ?? 15000}ms）`
+          : lastError.message
+        : String(lastError);
     throw new CmsError(reason, url);
   }
 
@@ -177,7 +213,16 @@ export class AppleCmsClient {
         throw new CmsError('返回内容不是合法的 JSON', url);
       }
     }
-    if (t.startsWith('<')) return { kind: 'xml', data: this.xml.parse(t) };
+    if (t.startsWith('<')) {
+      if (/^<(?:!doctype\s+html|html\b|head\b|body\b|script\b)/i.test(t)) {
+        throw new CmsError('返回内容是网页而非接口 XML（可能是被拦截的网页）', url);
+      }
+      const data = this.xml.parse(t);
+      if (!data || typeof data !== 'object' || !('rss' in data)) {
+        throw new CmsError('返回内容不是合法的接口 XML（缺少 rss 节点）', url);
+      }
+      return { kind: 'xml', data };
+    }
     throw new CmsError('返回内容既不是 JSON 也不是 XML（可能是被拦截的网页）', url);
   }
 
@@ -260,7 +305,10 @@ export class AppleCmsClient {
     return {
       remoteId,
       title,
-      aliases: (str(v.vod_sub) ?? '').split(/[,，/、]/).map((s) => s.trim()).filter((s) => s && s !== title),
+      aliases: (str(v.vod_sub) ?? '')
+        .split(/[,，/、]/)
+        .map((s) => s.trim())
+        .filter((s) => s && s !== title),
       remoteTypeId: int(v.type_id) ?? 0,
       typeName: str(v.type_name) ?? '',
       poster: str(v.vod_pic),

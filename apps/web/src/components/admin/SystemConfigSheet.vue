@@ -29,10 +29,11 @@ const smtpForm = reactive({ host: '', port: 465, security: 'tls' as SmtpSecurity
 const testTo = ref('');
 
 watch(
-  () => [props.kind, props.info] as const,
-  ([k, info]) => {
+  () => [props.kind, props.info != null] as const,
+  ([k]) => {
     formError.value = '';
     confirmKey.value = null;
+    const info = props.info;
     if (!k || !info) return;
     if (k === 'tmdb') {
       Object.assign(tmdbForm, { key: '', apiBase: info.tmdb.apiBase, language: info.tmdb.language });
@@ -52,11 +53,16 @@ watch(
 
 const title = computed(() => {
   switch (props.kind) {
-    case 'backup': return '数据库备份';
-    case 'tmdb': return 'TMDB 元数据配置';
-    case 'smtp': return '邮件服务（SMTP）配置';
-    case 'images': return '海报缓存管理';
-    default: return '';
+    case 'backup':
+      return '数据库备份';
+    case 'tmdb':
+      return 'TMDB 元数据配置';
+    case 'smtp':
+      return '邮件服务（SMTP）配置';
+    case 'images':
+      return '海报缓存管理';
+    default:
+      return '';
   }
 });
 
@@ -70,13 +76,16 @@ const subtitle = computed(() => {
     case 'smtp':
       return '配置后成员可在推送设置中绑定邮箱接收追剧更新提醒';
     case 'images':
-      return props.info.images.enabled ? '服务端拉取并缓存海报，失效时自动回退 TMDB' : 'IMAGE_PROXY=false：浏览器直连资源站';
+      return props.info.images.enabled
+        ? '服务端拉取并缓存海报，失效时自动回退 TMDB'
+        : 'IMAGE_PROXY=false：浏览器直连资源站';
     default:
       return '';
   }
 });
 
-const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const time = (iso: string) =>
+  new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 async function backupNow() {
   busy.value = 'backup';
@@ -189,11 +198,11 @@ async function sendTestMail() {
   try {
     await api.admin.testSmtp(testTo.value.trim());
     emit('flash', `测试邮件已发送到 ${testTo.value.trim()}`);
+    emit('changed');
   } catch (e) {
     formError.value = (e as Error).message;
   } finally {
     busy.value = null;
-    emit('changed');
   }
 }
 

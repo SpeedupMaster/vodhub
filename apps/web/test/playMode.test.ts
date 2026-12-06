@@ -37,12 +37,16 @@ describe('playMode helpers', () => {
     });
 
     it('keeps ongoing 1-episode series out of single-movie mode so follow & skip stay available', () => {
-      expect(isSingleMovie(1, { isFinished: false, category: { id: 2, slug: 'anime', name: '动漫' } }, '第01集')).toBe(false);
+      expect(isSingleMovie(1, { isFinished: false, category: { id: 2, slug: 'anime', name: '动漫' } }, '第01集')).toBe(
+        false,
+      );
       expect(isSingleMovie(1, { isFinished: false, category: null }, '第1集')).toBe(false);
     });
 
     it('treats anime/theatrical films labeled 正片/HD as single movie even if isFinished is false', () => {
-      expect(isSingleMovie(1, { isFinished: false, category: { id: 2, slug: 'anime', name: '动漫' } }, '正片')).toBe(true);
+      expect(isSingleMovie(1, { isFinished: false, category: { id: 2, slug: 'anime', name: '动漫' } }, '正片')).toBe(
+        true,
+      );
       expect(isSingleMovie(1, { isFinished: false, category: null }, 'HD中字')).toBe(true);
     });
 

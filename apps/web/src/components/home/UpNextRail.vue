@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { sliceRailPage, withImgWidth, type UpNextViewModel } from '../../lib/homeHelpers.ts';
+import { computed, ref, watch } from 'vue';
+import { useMediaQuery } from '../../composables/useMediaQuery.ts';
+import { sliceRailPage, type UpNextViewModel, withImgWidth } from '../../lib/homeHelpers.ts';
 
 const props = defineProps<{
   items: UpNextViewModel[];
@@ -8,25 +9,10 @@ const props = defineProps<{
 }>();
 
 const page = ref(0);
-const pageSize = ref(4);
+const isTablet = useMediaQuery('(max-width: 1024px)');
+const pageSize = computed(() => (isTablet.value ? 2 : 4));
 const brokenBg = ref<Record<number, boolean>>({});
 const brokenPoster = ref<Record<number, boolean>>({});
-
-let mqlTablet: MediaQueryList | null = null;
-function syncPageSize() {
-  pageSize.value = mqlTablet?.matches ? 2 : 4;
-}
-
-onMounted(() => {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    mqlTablet = window.matchMedia('(max-width: 1024px)');
-    syncPageSize();
-    mqlTablet.addEventListener('change', syncPageSize);
-  }
-});
-onBeforeUnmount(() => {
-  mqlTablet?.removeEventListener('change', syncPageSize);
-});
 
 const paged = computed(() => sliceRailPage(props.items, page.value, pageSize.value));
 
@@ -37,7 +23,8 @@ watch(
   },
 );
 
-const useBackdrop = (vm: UpNextViewModel) => Boolean(vm.hasBackdrop && vm.item.backdrop && !brokenBg.value[vm.item.video.id]);
+const useBackdrop = (vm: UpNextViewModel) =>
+  Boolean(vm.hasBackdrop && vm.item.backdrop && !brokenBg.value[vm.item.video.id]);
 const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brokenPoster.value[vm.item.video.id]);
 </script>
 

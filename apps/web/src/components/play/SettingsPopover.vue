@@ -35,13 +35,18 @@ const drafts = ref<Record<Kind, string>>({ introSec: '', outroSec: '' });
 watch(
   () => props.skip,
   (s) => {
-    drafts.value = { introSec: s.introSec ? fmtClock(s.introSec) : '', outroSec: s.outroSec ? fmtClock(s.outroSec) : '' };
+    drafts.value = {
+      introSec: s.introSec ? fmtClock(s.introSec) : '',
+      outroSec: s.outroSec ? fmtClock(s.outroSec) : '',
+    };
   },
   { immediate: true, deep: true },
 );
 
 const remainingAtPos = computed(() => (props.dur > 0 ? Math.max(0, Math.floor(props.dur - props.pos)) : 0));
-const outroStartSec = computed(() => (props.skip.outroSec && props.dur > props.skip.outroSec ? Math.floor(props.dur - props.skip.outroSec) : null));
+const outroStartSec = computed(() =>
+  props.skip.outroSec && props.dur > props.skip.outroSec ? Math.floor(props.dur - props.skip.outroSec) : null,
+);
 
 const rows = computed(() => [
   {

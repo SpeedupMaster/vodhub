@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { SessionItem } from '@vodhub/shared';
 import { onMounted, ref } from 'vue';
-import { api, ApiError } from '../api.ts';
+import { ApiError, api } from '../api.ts';
 import { isMobileDeviceName } from '../lib/accountSettings.ts';
 import { ago } from '../lib/time.ts';
 
@@ -57,7 +57,13 @@ const PHONE = 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1
 const PC = 'M3 4h18v12H3zM8 21h8M12 16v5';
 const day = (iso: string) => new Date(iso).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' });
 const when = (iso: string) =>
-  new Date(iso).toLocaleString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  new Date(iso).toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 </script>
 
 <template>

@@ -2,11 +2,9 @@ import { normalizeTitle } from '@vodhub/shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CmsVod } from '../src/collector/applecms.ts';
-import { Collector, titlePinyin, type Logger } from '../src/collector/collector.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { Collector, type Logger, titlePinyin } from '../src/collector/collector.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import {
-  adFingerprints,
-  adFingerprintVideos,
   categories,
   episodes,
   mergeCandidates,
@@ -61,7 +59,9 @@ afterAll(async () => {
   await handle?.close();
 });
 
-function makeVod(partial: Partial<CmsVod> & { remoteId: string; title: string; playFrom: string; playUrl: string }): CmsVod {
+function makeVod(
+  partial: Partial<CmsVod> & { remoteId: string; title: string; playFrom: string; playUrl: string },
+): CmsVod {
   return {
     remoteTypeId: 13,
     typeName: '国产剧',
@@ -83,8 +83,8 @@ function makeVod(partial: Partial<CmsVod> & { remoteId: string; title: string; p
   };
 }
 
-describe('P1 迁移索引与级联外键', () => {
-  it('0012 迁移创建的索引与唯一约束全部生效，且 ad_fingerprint_videos 随影片级联删除', async () => {
+describe('P1 迁移索引与精简下线表清理', () => {
+  it('0012 迁移创建的索引与唯一约束全部生效，且 0013 清理了下线的表与列', async () => {
     const res = (await handle.db.execute(sql`
       select indexname, indexdef
       from pg_indexes
@@ -100,18 +100,24 @@ describe('P1 迁移索引与级联外键', () => {
     expect(defs.get('videos_genres_trgm_idx')).toContain('gin_trgm_ops');
     expect(defs.get('videos_director_trgm_idx')).toContain('gin_trgm_ops');
     expect(defs.has('video_sources_source_type_idx')).toBe(true);
-    expect(defs.has('ad_fingerprint_videos_video_idx')).toBe(true);
 
-    // 验证 ad_fingerprint_videos.video_id 的 ON DELETE CASCADE
-    const [v] = await handle.db
-      .insert(videos)
-      .values({ title: '指纹级联测试', titleNorm: '指纹级联测试', categoryId: movieId })
-      .returning({ id: videos.id });
-    await handle.db.insert(adFingerprints).values({ key: 'ad.test/cascade/1.ts', sampleUrl: 'https://ad.test/cascade/1.ts' });
-    await handle.db.insert(adFingerprintVideos).values({ key: 'ad.test/cascade/1.ts', videoId: v!.id });
-    await handle.db.delete(videos).where(eq(videos.id, v!.id));
-    const left = await handle.db.select().from(adFingerprintVideos).where(eq(adFingerprintVideos.videoId, v!.id));
-    expect(left).toHaveLength(0);
+    const tablesRes = (await handle.db.execute(sql`
+      select tablename
+      from pg_tables
+      where schemaname = 'public'
+    `)) as { rows: { tablename: string }[] };
+    const tableSet = new Set(tablesRes.rows.map((r) => r.tablename));
+    expect(tableSet.has('line_speeds')).toBe(false);
+    expect(tableSet.has('invites')).toBe(false);
+    expect(tableSet.has('ad_fingerprints')).toBe(false);
+    expect(tableSet.has('ad_fingerprint_videos')).toBe(false);
+
+    const userColsRes = (await handle.db.execute(sql`
+      select column_name
+      from information_schema.columns
+      where table_schema = 'public' and table_name = 'users'
+    `)) as { rows: { column_name: string }[] };
+    expect(userColsRes.rows.map((r) => r.column_name)).not.toContain('invite_id');
   });
 });
 
@@ -121,7 +127,10 @@ describe('P0 merges.ts 反向包含与去永真验证', () => {
     const videosAdmin = new VideosAdminService(handle.db);
     const merges = new MergeService(handle.db, settings, videosAdmin);
 
-    const addVid = async (title: string, opts: { titleNorm?: string; titlePinyin?: string; srcId?: number; actors?: string } = {}) => {
+    const addVid = async (
+      title: string,
+      opts: { titleNorm?: string; titlePinyin?: string; srcId?: number; actors?: string } = {},
+    ) => {
       const norm = opts.titleNorm ?? normalizeTitle(title);
       const py = opts.titlePinyin ?? (norm ? titlePinyin(title).full : '');
       const [row] = await handle.db
@@ -135,9 +144,12 @@ describe('P0 merges.ts 反向包含与去永真验证', () => {
           actors: opts.actors ?? '张三,李四',
         })
         .returning();
-      await handle.db
-        .insert(videoSources)
-        .values({ videoId: row!.id, sourceId: opts.srcId ?? sourceA.id, remoteVodId: `m_${row!.id}`, remoteTitle: title });
+      await handle.db.insert(videoSources).values({
+        videoId: row!.id,
+        sourceId: opts.srcId ?? sourceA.id,
+        remoteVodId: `m_${row!.id}`,
+        remoteTitle: title,
+      });
       return row!;
     };
 
@@ -195,12 +207,20 @@ describe('P1 collector.ts 原位差量 Upsert 与 onChange', () => {
       .select()
       .from(videoSources)
       .where(and(eq(videoSources.sourceId, sourceA.id), eq(videoSources.remoteVodId, 'inc-100')));
-    const lines1 = await handle.db.select().from(playLines).where(eq(playLines.videoSourceId, vs!.id)).orderBy(asc(playLines.sort));
+    const lines1 = await handle.db
+      .select()
+      .from(playLines)
+      .where(eq(playLines.videoSourceId, vs!.id))
+      .orderBy(asc(playLines.sort));
     expect(lines1.map((l) => l.name)).toEqual(['主线m3u8', '副线m3u8']);
     const mainLineId = lines1[0]!.id;
     const subLineId = lines1[1]!.id;
 
-    const eps1 = await handle.db.select().from(episodes).where(eq(episodes.lineId, mainLineId)).orderBy(asc(episodes.sort));
+    const eps1 = await handle.db
+      .select()
+      .from(episodes)
+      .where(eq(episodes.lineId, mainLineId))
+      .orderBy(asc(episodes.sort));
     expect(eps1.map((e) => e.url)).toEqual(['https://cdn.test/a/1.m3u8', 'https://cdn.test/a/2.m3u8']);
     const ep1Id = eps1[0]!.id;
     const ep2Id = eps1[1]!.id;
@@ -237,12 +257,20 @@ describe('P1 collector.ts 原位差量 Upsert 与 onChange', () => {
     expect(r2).toBe('updated');
     expect(changeEvents).toBe(2);
 
-    const lines2 = await handle.db.select().from(playLines).where(eq(playLines.videoSourceId, vs!.id)).orderBy(asc(playLines.sort));
+    const lines2 = await handle.db
+      .select()
+      .from(playLines)
+      .where(eq(playLines.videoSourceId, vs!.id))
+      .orderBy(asc(playLines.sort));
     expect(lines2.map((l) => l.name)).toEqual(['新线m3u8', '主线m3u8']);
     expect(lines2.find((l) => l.name === '主线m3u8')!.id).toBe(mainLineId);
     expect(lines2.some((l) => l.id === subLineId)).toBe(false);
 
-    const eps2 = await handle.db.select().from(episodes).where(eq(episodes.lineId, mainLineId)).orderBy(asc(episodes.sort));
+    const eps2 = await handle.db
+      .select()
+      .from(episodes)
+      .where(eq(episodes.lineId, mainLineId))
+      .orderBy(asc(episodes.sort));
     expect(eps2).toHaveLength(3);
     expect(eps2[0]!.id).toBe(ep1Id);
     expect(eps2[1]!.id).toBe(ep2Id);
@@ -262,7 +290,11 @@ describe('P1 collector.ts 原位差量 Upsert 与 onChange', () => {
       tvId,
     );
     expect(r3).toBe('updated');
-    const eps3 = await handle.db.select().from(episodes).where(eq(episodes.lineId, mainLineId)).orderBy(asc(episodes.sort));
+    const eps3 = await handle.db
+      .select()
+      .from(episodes)
+      .where(eq(episodes.lineId, mainLineId))
+      .orderBy(asc(episodes.sort));
     expect(eps3).toHaveLength(1);
     expect(eps3[0]!.id).toBe(ep1Id);
   });
@@ -381,11 +413,23 @@ describe('P1 videos-admin / recommend / admin / catalog 优化验证', () => {
     ]);
     const [vAgg] = await handle.db
       .insert(videos)
-      .values({ title: '聚合测试片', titleNorm: '聚合测试片', categoryId: tvId, genres: '悬疑,犯罪', actors: '张译,王骁' })
+      .values({
+        title: '聚合测试片',
+        titleNorm: '聚合测试片',
+        categoryId: tvId,
+        genres: '悬疑,犯罪',
+        actors: '张译,王骁',
+      })
       .returning();
     const [vSim] = await handle.db
       .insert(videos)
-      .values({ title: '聚合相似片', titleNorm: '聚合相似片', categoryId: tvId, genres: '悬疑,犯罪', actors: '张译,王骁' })
+      .values({
+        title: '聚合相似片',
+        titleNorm: '聚合相似片',
+        categoryId: tvId,
+        genres: '悬疑,犯罪',
+        actors: '张译,王骁',
+      })
       .returning();
     await handle.db.insert(videoSources).values([
       { videoId: vAgg!.id, sourceId: sTemp!.id, remoteVodId: 'agg-1', remoteTitle: '聚合测试片', remoteTypeId: 101 },

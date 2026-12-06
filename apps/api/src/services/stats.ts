@@ -3,7 +3,7 @@ import { addDays, isoWeekday, serverTimeZone, zonedDate } from '@vodhub/shared';
 import { and, asc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { categories, videos, watchDays } from '../db/schema.ts';
-import { cardColumns, toCard, type CardRow } from './catalog.ts';
+import { type CardRow, cardColumns, toCard } from './video-cards.ts';
 
 /** 两次上报间隔超过这个时间就不按间隔推算（暂停很久、换了设备等） */
 export const MAX_GAP_SEC = 300;
@@ -32,7 +32,11 @@ export interface ProgressNext {
 }
 
 /** 这次上报应计入的观看秒数和是否看完一集（纯函数，便于测试） */
-export function creditFor(prev: ProgressPrev | null, next: ProgressNext, nowMs: number): { seconds: number; completed: boolean } {
+export function creditFor(
+  prev: ProgressPrev | null,
+  next: ProgressNext,
+  nowMs: number,
+): { seconds: number; completed: boolean } {
   const sameEp = prev?.epKey === next.epKey;
   const delta = sameEp ? next.positionSec - prev!.positionSec : next.positionSec;
   if (!(delta > 0)) return { seconds: 0, completed: false };
@@ -51,16 +55,24 @@ export class StatsService {
     readonly now: () => number = Date.now,
   ) {}
 
-  /** 播放进度上报时调用：prev 是更新前的观看记录 */
-  async record(userKey: string, prev: ProgressPrev | null, next: ProgressNext) {
+  /** 播放进度上报时调用：prev 是更新前的观看记录；可复用外部事务 dbOverride */
+  async record(userKey: string, prev: ProgressPrev | null, next: ProgressNext, dbOverride: Db = this.db) {
     const now = this.now();
     const { seconds, completed } = creditFor(prev, next, now);
     if (seconds < 0.5 && !completed) return;
     const day = zonedDate(now, await this.tzOf(userKey));
     const done = completed ? 1 : 0;
-    await this.db
+    await dbOverride
       .insert(watchDays)
-      .values({ userKey, day, videoId: next.videoId, seconds, episodes: [next.epKey], completed: done, updatedAt: new Date(now) })
+      .values({
+        userKey,
+        day,
+        videoId: next.videoId,
+        seconds,
+        episodes: [next.epKey],
+        completed: done,
+        updatedAt: new Date(now),
+      })
       .onConflictDoUpdate({
         target: [watchDays.userKey, watchDays.day, watchDays.videoId],
         set: {
@@ -165,7 +177,9 @@ export class StatsService {
       ),
       daily,
       top,
-      categories: [...byCat.values()].map((c) => ({ ...c, seconds: Math.round(c.seconds) })).sort((a, b) => b.seconds - a.seconds),
+      categories: [...byCat.values()]
+        .map((c) => ({ ...c, seconds: Math.round(c.seconds) }))
+        .sort((a, b) => b.seconds - a.seconds),
       weekdays: weekdays.map(Math.round),
     };
   }
@@ -278,7 +292,9 @@ export class StatsService {
       busiestDay: busiestDay ? { date: busiestDay.date, seconds: Math.round(busiestDay.seconds) } : null,
       busiestMonth: maxMonth > 0 ? monthly.indexOf(maxMonth) + 1 : null,
       top,
-      categories: [...byCat.values()].map((c) => ({ ...c, seconds: Math.round(c.seconds) })).sort((a, b) => b.seconds - a.seconds),
+      categories: [...byCat.values()]
+        .map((c) => ({ ...c, seconds: Math.round(c.seconds) }))
+        .sort((a, b) => b.seconds - a.seconds),
       firstWatch: firstId != null && cards.has(firstId) ? { date: rows[0]!.day, video: cards.get(firstId)! } : null,
       newShows: ids.filter((id) => !before.has(id)).length,
     };

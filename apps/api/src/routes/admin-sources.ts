@@ -45,7 +45,10 @@ export function registerAdminSourcesRoutes(app: FastifyInstance, ctx: AppContext
 
   app.put('/api/admin/sources/:id/categories', async (req) => {
     const { id: sourceId } = idParam.parse(req.params);
-    const items = z.array(z.object({ remoteTypeId: z.number().int(), categoryId: z.number().int().positive().nullable() })).max(500).parse(req.body);
+    const items = z
+      .array(z.object({ remoteTypeId: z.number().int(), categoryId: z.number().int().positive().nullable() }))
+      .max(500)
+      .parse(req.body);
     await admin.setSourceCategories(sourceId, items);
     return { ok: true };
   });
@@ -60,7 +63,15 @@ export function registerAdminSourcesRoutes(app: FastifyInstance, ctx: AppContext
   app.post('/api/admin/sources/:id/collect', async (req, reply) => {
     const { id: sourceId } = idParam.parse(req.params);
     const body = z
-      .object({ mode: z.enum(['full', 'incremental']).default('incremental'), hours: z.number().int().min(1).max(24 * 30).default(24) })
+      .object({
+        mode: z.enum(['full', 'incremental']).default('incremental'),
+        hours: z
+          .number()
+          .int()
+          .min(1)
+          .max(24 * 30)
+          .default(24),
+      })
       .parse(req.body ?? {});
     const runId = await collector.start(sourceId, body.mode, { hours: body.hours });
     return reply.code(202).send({ runId });
@@ -89,7 +100,9 @@ export function registerAdminSourcesRoutes(app: FastifyInstance, ctx: AppContext
   });
 
   app.get('/api/admin/runs', (req) => {
-    const q = z.object({ limit: z.coerce.number().int().min(1).max(200).default(30), sourceId: id.optional() }).parse(req.query);
+    const q = z
+      .object({ limit: z.coerce.number().int().min(1).max(200).default(30), sourceId: id.optional() })
+      .parse(req.query);
     return admin.runs(q.limit, q.sourceId);
   });
 }

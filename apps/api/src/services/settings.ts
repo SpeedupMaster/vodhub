@@ -1,11 +1,17 @@
-import type { AdFilterSettings, MergeSettings, OffsiteKind, SmtpSecurity } from '@vodhub/shared';
+import type { AdFilterSettings, MergeSettings, SmtpSecurity } from '@vodhub/shared';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { settings } from '../db/schema.ts';
 
-export const DEFAULT_AD_FILTER: AdFilterSettings = { enabled: true, threshold: 60, maxRemoveRatio: 0.1, fingerprint: true, fingerprintMinVideos: 5 };
+export const DEFAULT_AD_FILTER: AdFilterSettings = { enabled: true, threshold: 60, maxRemoveRatio: 0.1 };
 
-export const DEFAULT_TMDB: TmdbSettings = { keyEnc: null, apiBase: 'https://api.themoviedb.org/3', imageBase: 'https://image.tmdb.org/t/p', language: 'zh-CN', lastError: null };
+export const DEFAULT_TMDB: TmdbSettings = {
+  keyEnc: null,
+  apiBase: 'https://api.themoviedb.org/3',
+  imageBase: 'https://image.tmdb.org/t/p',
+  language: 'zh-CN',
+  lastError: null,
+};
 
 /** 站点设置，读多写少，进程内缓存 */
 export class SettingsService {
@@ -79,15 +85,6 @@ export class SettingsService {
     return next;
   }
 
-  /** 异地备份：S3 Secret Key / WebDAV 密码加密保存 */
-  offsite() {
-    return this.get<OffsiteSettings>('offsite', DEFAULT_OFFSITE);
-  }
-
-  async setOffsite(value: OffsiteSettings) {
-    await this.set('offsite', value);
-  }
-
   /** 疑似重复扫描的进度：扫描过的最大影片 ID */
   async mergeScanCursor() {
     return (await this.get<{ lastId: number }>('mergeScan', { lastId: 0 })).lastId;
@@ -138,45 +135,14 @@ export interface SmtpSettings {
   lastError: string | null;
 }
 
-export const DEFAULT_SMTP: SmtpSettings = { host: '', port: 465, security: 'tls', user: '', passEnc: null, from: '', lastError: null };
-
-export interface OffsiteSettings {
-  kind: OffsiteKind;
-  s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; secretEnc: string | null; pathStyle: boolean };
-  webdav: { url: string; user: string; passEnc: string | null };
-  /** 远端保留几份 */
-  keep: number;
-  /** 上传前加密（M9）；口令用 COOKIE_SECRET 派生的密钥再加密保存 */
-  encrypt: boolean;
-  passEnc: string | null;
-  /** 当前口令的随机编号（M10），用来记远端每个文件是用哪个口令加密的 */
-  passId: string | null;
-  /** 换下来的旧口令（同样加密保存），重新加密远端旧备份时用；用不上了会自动删掉 */
-  oldPasses: { id: string; enc: string }[];
-  /** 远端文件名 → 口令编号；'plain' 未加密，'?' 还没确认 */
-  remoteKeys: Record<string, string>;
-  lastRekey: { at: string; message: string; ok: boolean } | null;
-  lastUploadAt: string | null;
-  lastFile: string | null;
-  lastError: string | null;
-  remoteCount: number | null;
-}
-
-export const DEFAULT_OFFSITE: OffsiteSettings = {
-  kind: 'none',
-  s3: { endpoint: '', region: 'us-east-1', bucket: '', prefix: 'vodhub/', accessKey: '', secretEnc: null, pathStyle: false },
-  webdav: { url: '', user: '', passEnc: null },
-  keep: 14,
-  encrypt: false,
+export const DEFAULT_SMTP: SmtpSettings = {
+  host: '',
+  port: 465,
+  security: 'tls',
+  user: '',
   passEnc: null,
-  passId: null,
-  oldPasses: [],
-  remoteKeys: {},
-  lastRekey: null,
-  lastUploadAt: null,
-  lastFile: null,
+  from: '',
   lastError: null,
-  remoteCount: null,
 };
 
 export interface TelegramSettings {

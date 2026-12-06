@@ -3,8 +3,11 @@
 .git
 .tmp
 .claude
+.artideck
 .github
 data
 designs
+docs
+README.md
 .env
 *.log

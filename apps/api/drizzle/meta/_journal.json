@@ -92,6 +92,20 @@
       "when": 1795500000000,
       "tag": "0012_m12_perf_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796568575836,
+      "tag": "0013_m13_prune_retired_features",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796569530664,
+      "tag": "0014_m14_phase2_perf_indexes",
+      "breakpoints": true
     }
   ]
 }

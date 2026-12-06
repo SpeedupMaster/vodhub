@@ -80,8 +80,11 @@ export function registerLibraryRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.patch('/api/favorites/:id', async (req, reply) => {
     const { id: videoId } = idParam.parse(req.params);
-    const body = z.object({ folderId: z.number().int().positive().nullable().optional(), note: z.string().max(400).optional() }).parse(req.body);
-    if (!(await catalog.updateFavorite(req.userKey, videoId, body))) return reply.code(404).send({ error: '没有收藏这部影片' });
+    const body = z
+      .object({ folderId: z.number().int().positive().nullable().optional(), note: z.string().max(400).optional() })
+      .parse(req.body);
+    if (!(await catalog.updateFavorite(req.userKey, videoId, body)))
+      return reply.code(404).send({ error: '没有收藏这部影片' });
     return { ok: true };
   });
 
@@ -112,7 +115,12 @@ export function registerLibraryRoutes(app: FastifyInstance, ctx: AppContext) {
   // ---------- 观看统计 ----------
   app.get('/api/stats', (req) => {
     const q = z
-      .object({ range: z.coerce.number().pipe(z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(365), z.literal(0)])).default(30) })
+      .object({
+        range: z.coerce
+          .number()
+          .pipe(z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(365), z.literal(0)]))
+          .default(30),
+      })
       .parse(req.query);
     return stats.summary(req.userKey, q.range);
   });

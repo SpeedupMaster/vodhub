@@ -1,17 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { chineseToInt, episodeKey, normalizeTitle, parseEpisodeNumber, parsePlayData, stripVersionSuffix } from '../src/index.ts';
+import {
+  chineseToInt,
+  episodeKey,
+  normalizeTitle,
+  parseEpisodeNumber,
+  parsePlayData,
+  stripVersionSuffix,
+} from '../src/index.ts';
 
 describe('chineseToInt', () => {
   it.each([
-    ['一', 1], ['十', 10], ['十二', 12], ['二十', 20], ['二十三', 23], ['一百零五', 105], ['两', 2],
+    ['一', 1],
+    ['十', 10],
+    ['十二', 12],
+    ['二十', 20],
+    ['二十三', 23],
+    ['一百零五', 105],
+    ['两', 2],
   ])('%s → %d', (s, n) => expect(chineseToInt(s)).toBe(n));
   it('rejects non-numerals', () => expect(chineseToInt('上')).toBeNull());
 });
 
 describe('parseEpisodeNumber', () => {
   it.each([
-    ['第01集', 1], ['第12集', 12], ['01', 1], ['1', 1], ['01集', 1], ['EP3', 3], ['E07', 7], ['ep.12', 12],
-    ['第一集', 1], ['第十二话', 12], ['第1季第3集', 3], ['01 HD', 1], ['第05期', 5], ['第3回', 3],
+    ['第01集', 1],
+    ['第12集', 12],
+    ['01', 1],
+    ['1', 1],
+    ['01集', 1],
+    ['EP3', 3],
+    ['E07', 7],
+    ['ep.12', 12],
+    ['第一集', 1],
+    ['第十二话', 12],
+    ['第1季第3集', 3],
+    ['01 HD', 1],
+    ['第05期', 5],
+    ['第3回', 3],
   ])('%s → %d', (label, n) => expect(parseEpisodeNumber(label)).toBe(n));
 
   it.each(['正片', 'HD中字', '20261121', '第20261121期', 'TC抢先版', ''])('%s → null', (label) => {
@@ -27,7 +52,10 @@ describe('parsePlayData', () => {
     );
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatchObject({ name: 'ffm3u8', isHls: true });
-    expect(lines[0]!.episodes.map((e) => [e.sort, e.label, e.epNo])).toEqual([[0, '第01集', 1], [1, '第02集', 2]]);
+    expect(lines[0]!.episodes.map((e) => [e.sort, e.label, e.epNo])).toEqual([
+      [0, '第01集', 1],
+      [1, '第02集', 2],
+    ]);
     expect(lines[1]).toMatchObject({ name: 'ffyun', isHls: false });
   });
 

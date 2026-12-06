@@ -3,7 +3,11 @@ import { lineLabels, versionTags } from '../src/lines.ts';
 
 describe('版本标签', () => {
   it('取各片名去掉影片名后的部分', () => {
-    expect(versionTags(['你却爱着一个他国语', '你却爱着一个他泰语', '你却爱着一个他泰语'], '你却爱着一个他')).toEqual(['国语', '泰语', '泰语']);
+    expect(versionTags(['你却爱着一个他国语', '你却爱着一个他泰语', '你却爱着一个他泰语'], '你却爱着一个他')).toEqual([
+      '国语',
+      '泰语',
+      '泰语',
+    ]);
     expect(versionTags(['某剧', '某剧 [TV版]'], '某剧')).toEqual([null, 'TV版']);
     expect(versionTags(['某剧(国语)', '某剧（粤语）'], '某剧')).toEqual(['国语', '粤语']);
   });
@@ -22,13 +26,26 @@ describe('版本标签', () => {
   });
 
   it('合并了不同译名（无共同开头）时，不把完整片名当成版本标签', () => {
-    expect(versionTags(['复仇公主斯嘉丽', '复仇公主斯嘉丽', '无尽的斯嘉丽'], '复仇公主斯嘉丽')).toEqual([null, null, null]);
-    expect(versionTags(['复仇公主斯嘉丽', '复仇公主斯嘉丽 粤语', '无尽的斯嘉丽'], '复仇公主斯嘉丽')).toEqual([null, '粤语', null]);
+    expect(versionTags(['复仇公主斯嘉丽', '复仇公主斯嘉丽', '无尽的斯嘉丽'], '复仇公主斯嘉丽')).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    expect(versionTags(['复仇公主斯嘉丽', '复仇公主斯嘉丽 粤语', '无尽的斯嘉丽'], '复仇公主斯嘉丽')).toEqual([
+      null,
+      '粤语',
+      null,
+    ]);
   });
 });
 
 describe('线路展示名', () => {
-  const l = (id: number, sourceName: string, name: string, version: string | null = null) => ({ id, sourceName, name, version });
+  const l = (id: number, sourceName: string, name: string, version: string | null = null) => ({
+    id,
+    sourceName,
+    name,
+    version,
+  });
 
   it('每个源一条线路时只显示源名', () => {
     expect([...lineLabels([l(1, '甲', 'am3u8'), l(2, '乙', 'bm3u8')]).values()]).toEqual(['甲', '乙']);

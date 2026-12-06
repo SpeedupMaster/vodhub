@@ -2,7 +2,7 @@
 import type { Category, Paged, VideoCard } from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { api, type ListQuery } from '../api.ts';
+import { api, isAbortError, type ListQuery } from '../api.ts';
 import PagerNav from '../components/PagerNav.vue';
 import PosterCard from '../components/PosterCard.vue';
 import { user } from '../lib/session.ts';
@@ -27,8 +27,8 @@ const query = computed<ListQuery>(() => ({
   pageSize: 36,
 }));
 
-const hasActiveFilter = computed(
-  () => Boolean(query.value.year || query.value.area || query.value.status || query.value.sort !== 'updated'),
+const hasActiveFilter = computed(() =>
+  Boolean(query.value.year || query.value.area || query.value.status || query.value.sort !== 'updated'),
 );
 
 const sorts = [
@@ -54,19 +54,38 @@ function resetFilters() {
   void router.push({ query: {} });
 }
 
-void api.categories().then((c) => (categories.value = c));
-watch(slug, async (s) => (filters.value = await api.filters(s)), { immediate: true });
+void api
+  .categories()
+  .then((c) => (categories.value = c))
+  .catch(() => {});
+watch(
+  slug,
+  async (s, _prev, onCleanup) => {
+    const ctrl = new AbortController();
+    onCleanup(() => ctrl.abort());
+    try {
+      const f = await api.filters(s, ctrl.signal);
+      if (!ctrl.signal.aborted) filters.value = f;
+    } catch (e) {
+      if (!isAbortError(e)) filters.value = { years: [], areas: [] };
+    }
+  },
+  { immediate: true },
+);
 watch(
   query,
-  async (q) => {
+  async (q, _prev, onCleanup) => {
+    const ctrl = new AbortController();
+    onCleanup(() => ctrl.abort());
     error.value = '';
     loading.value = true;
     try {
-      result.value = await api.videos(q);
+      const r = await api.videos(q, ctrl.signal);
+      if (!ctrl.signal.aborted) result.value = r;
     } catch (e) {
-      error.value = (e as Error).message;
+      if (!isAbortError(e)) error.value = (e as Error).message;
     } finally {
-      loading.value = false;
+      if (!ctrl.signal.aborted) loading.value = false;
     }
   },
   { immediate: true },

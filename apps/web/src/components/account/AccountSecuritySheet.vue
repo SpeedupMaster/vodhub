@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { TwoFactorSetup, TwoFactorStatus } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { api, ApiError } from '../../api.ts';
+import { ApiError, api } from '../../api.ts';
 import { evalPasswordStrength } from '../../lib/accountSettings.ts';
 import { loadMe } from '../../lib/session.ts';
 
@@ -19,6 +19,7 @@ const emit = defineEmits<{
   close: [];
   passwordSaved: [message: string];
   tfaUpdated: [status: TwoFactorStatus | null];
+  tfaNotice: [message: string];
 }>();
 
 // ---------------------------------------------------------------- 修改 / 设置密码
@@ -29,7 +30,9 @@ const pwNote = ref<{ ok: boolean; text: string } | null>(null);
 const needCurrent = computed(() => !props.openMode);
 const pwMismatch = computed(() => !!pw.next2 && pw.next !== pw.next2);
 const strength = computed(() => evalPasswordStrength(pw.next));
-const canSubmitPw = computed(() => !pwBusy.value && pw.next.length >= 8 && pw.next === pw.next2 && (!needCurrent.value || !!pw.current));
+const canSubmitPw = computed(
+  () => !pwBusy.value && pw.next.length >= 8 && pw.next === pw.next2 && (!needCurrent.value || !!pw.current),
+);
 
 async function submitPassword() {
   if (!canSubmitPw.value) return;
@@ -41,7 +44,7 @@ async function submitPassword() {
     Object.assign(pw, { current: '', next: '', next2: '' });
     await loadMe(true);
     const msg = wasOpen
-      ? '密码已设置：以后访问需要登录，现在可以在后台「用户」里邀请其他人了'
+      ? '密码已设置：以后访问需要登录，现在可以在后台「用户」里添加其他成员了'
       : '密码已修改，其他设备已退出登录';
     emit('passwordSaved', msg);
     emit('close');
@@ -124,7 +127,7 @@ const disableTfa = () =>
     tfaPassword.value = '';
     tfaCode.value = '';
     await Promise.all([refreshTfa(), loadMe(true)]);
-    tfaNote.value = { ok: true, text: '已关闭两步验证' };
+    emit('tfaNotice', '已关闭两步验证');
     emit('close');
   });
 
@@ -137,7 +140,9 @@ const regenerateCodes = () =>
   });
 
 const groupedSecret = computed(() => tfaSetup.value?.secret.replace(/(.{4})/g, '$1 ').trim() ?? '');
-const codesText = computed(() => `VodHub 恢复码（${props.username}）\n每个只能用一次。\n\n${recoveryCodes.value.join('\n')}\n`);
+const codesText = computed(
+  () => `VodHub 恢复码（${props.username}）\n每个只能用一次。\n\n${recoveryCodes.value.join('\n')}\n`,
+);
 const codesHref = computed(() => `data:text/plain;charset=utf-8,${encodeURIComponent(codesText.value)}`);
 const codeSixValid = computed(() => /^\d{6}$/.test(tfaCode.value.replace(/\s/g, '')));
 
@@ -161,7 +166,7 @@ const sheetTitle = computed(() => {
 
 const sheetSubtitle = computed(() => {
   if (props.mode === 'password') {
-    if (props.openMode) return '设置后访问站点需要登录，并可在后台「用户」邀请其他人注册。';
+    if (props.openMode) return '设置后访问站点需要登录，并可在后台「用户」手动添加其他成员。';
     if (props.usingSitePassword) return '设置自己的密码后，环境变量 SITE_PASSWORD 将不能再用于登录站长账号。';
     return '修改后，除这台设备外的其他登录会话都会立即退出。';
   }

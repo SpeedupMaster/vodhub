@@ -16,5 +16,6 @@ const parse = (d: string) => new Date(`${d}T00:00:00Z`);
 /** 'YYYY-MM-DD' 是星期几，0 = 周一 */
 export const weekdayOf = (d: string) => (parse(d).getUTCDay() + 6) % 7;
 export const monthDay = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
-export const dateLong = (d: string) => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日 ${WEEKDAYS[weekdayOf(d)]}`;
+export const dateLong = (d: string) =>
+  `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日 ${WEEKDAYS[weekdayOf(d)]}`;
 export const daysBetween = (a: string, b: string) => Math.round((parse(b).getTime() - parse(a).getTime()) / 86400_000);

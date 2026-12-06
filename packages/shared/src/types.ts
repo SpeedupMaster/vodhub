@@ -236,32 +236,6 @@ export interface AdFilterSettings {
   enabled: boolean;
   threshold: number;
   maxRemoveRatio: number;
-  /** R6：是否用指纹库识别广告 */
-  fingerprint: boolean;
-  /** 同一分片出现在多少部不同影片里就自动认定为广告 */
-  fingerprintMinVideos: number;
-}
-
-/** candidate：还在观察；auto：出现在足够多的影片里，自动认定；manual：手动加入；ignored：手动排除，不再认定 */
-export type FingerprintStatus = 'candidate' | 'auto' | 'manual' | 'ignored';
-
-export interface AdFingerprintItem {
-  key: string;
-  sampleUrl: string;
-  status: FingerprintStatus;
-  /** 出现过的不同影片数 */
-  videoCount: number;
-  /** 被记录的次数（每次拉取未缓存的 m3u8 算一次） */
-  seenCount: number;
-  durationSec: number | null;
-  firstSeenAt: string;
-  lastSeenAt: string;
-}
-
-export interface AdFingerprintList {
-  items: AdFingerprintItem[];
-  total: number;
-  counts: Record<FingerprintStatus, number>;
 }
 
 export interface AdRuleItem {
@@ -280,8 +254,6 @@ export interface AdRulesOverview {
   settings: AdFilterSettings;
   builtin: { id: string; name: string; points: number; desc: string; hits7d: number }[];
   rules: AdRuleItem[];
-  /** 指纹库条数（生效中 = auto + manual） */
-  fingerprints: { active: number; candidates: number };
 }
 
 export interface AdDebugResult {
@@ -478,44 +450,7 @@ export interface SystemInfo {
   };
   images: { enabled: boolean; dir: string; files: number; bytes: number; maxMb: number; webp: boolean };
   smtp: SmtpInfo;
-  offsite: OffsiteInfo;
   tasks: AdminTask[];
-}
-
-/** 异地备份（M8） */
-export type OffsiteKind = 'none' | 's3' | 'webdav';
-
-export interface OffsiteInfo {
-  kind: OffsiteKind;
-  s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; pathStyle: boolean; hasSecret: boolean };
-  webdav: { url: string; user: string; hasPassword: boolean };
-  keep: number;
-  lastUploadAt: string | null;
-  lastFile: string | null;
-  lastError: string | null;
-  /** 上次上传后远端的备份份数 */
-  remoteCount: number | null;
-  /** 上传前用口令加密（M9） */
-  encrypt: boolean;
-  hasPassphrase: boolean;
-  uploading: boolean;
-  /** 远端还不是用当前口令加密的备份份数（含未加密、还没确认过的）（M10） */
-  staleCount: number;
-  rekeying: boolean;
-  lastRekey: { at: string; message: string; ok: boolean } | null;
-}
-
-export interface OffsiteInput {
-  kind: OffsiteKind;
-  keep: number;
-  /** secretKey 不传表示不改 */
-  s3?: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; secretKey?: string; pathStyle: boolean };
-  /** password 不传表示不改 */
-  webdav?: { url: string; user: string; password?: string };
-  /** 不传表示不改 */
-  encrypt?: boolean;
-  /** 加密口令：不传表示不改，空串清除 */
-  passphrase?: string;
 }
 
 export type SmtpSecurity = 'tls' | 'starttls' | 'none';
@@ -619,8 +554,6 @@ export interface AdminDashboard {
     playFailRate24h: number | null;
     playReports24h: number;
     adGroupsToday: number;
-    /** 今天去掉的广告段里，指纹库命中的占比 */
-    fingerprintShareToday: number | null;
   };
   /** 每个源近 24 小时的可用性，按小时分格（最旧在前） */
   uptime: { sourceId: number; name: string; pct: number | null; cells: ('ok' | 'warn' | 'bad' | 'none')[] }[];
@@ -818,12 +751,6 @@ export interface AuthMe {
   registrationOpen: boolean;
 }
 
-export interface InviteCheck {
-  valid: boolean;
-  reason: string | null;
-  role: UserRole | null;
-}
-
 export interface UserAdminItem {
   key: string;
   username: string;
@@ -835,7 +762,7 @@ export interface UserAdminItem {
   timezone: string | null;
   createdAt: string;
   lastLoginAt: string | null;
-  /** 邀请人的显示名 */
+  /** 创建人的显示名（管理员手动添加时记录） */
   invitedBy: string | null;
   follows: number;
   history: number;
@@ -848,23 +775,6 @@ export interface UserAdminItem {
   sessions: number;
 }
 
-export interface InviteItem {
-  id: number;
-  code: string;
-  note: string;
-  role: UserRole;
-  maxUses: number;
-  uses: number;
-  expiresAt: string | null;
-  createdAt: string;
-  createdBy: string | null;
-  revoked: boolean;
-  /** active / used（次数用完）/ expired / revoked */
-  state: 'active' | 'used' | 'expired' | 'revoked';
-  /** 注册了哪些账号 */
-  users: string[];
-}
-
 export interface UsersOverview {
   authRequired: boolean;
   /** SITE_PASSWORD 是否设置（站长没设密码时用它登录） */
@@ -872,7 +782,13 @@ export interface UsersOverview {
   /** 站点是否开放新用户注册（持久化开关当前值） */
   registrationOpen: boolean;
   users: UserAdminItem[];
-  invites: InviteItem[];
+}
+
+export interface AdminCreateUserResult {
+  user: UserAdminItem;
+  /** 仅当管理员未手填密码、由服务端自动生成随机密码时返回（只展示一次）；手填密码时为 null */
+  generatedPassword: string | null;
+  overview: UsersOverview;
 }
 
 // ---------------------------------------------------------------- M7 收藏与观看统计

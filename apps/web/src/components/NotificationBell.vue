@@ -2,18 +2,23 @@
 import type { NotificationItem } from '@vodhub/shared';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { inbox, inboxError, inboxLoading, loadInbox, markAllNotificationsRead, markNotificationRead, unread } from '../lib/inbox.ts';
+import { useMediaQuery } from '../composables/useMediaQuery.ts';
+import {
+  inbox,
+  inboxError,
+  inboxLoading,
+  loadInbox,
+  markAllNotificationsRead,
+  markNotificationRead,
+  unread,
+} from '../lib/inbox.ts';
 import { ago } from '../lib/time.ts';
 
 const router = useRouter();
 const route = useRoute();
 const open = ref(false);
-const isMobile = ref(false);
+const isMobile = useMediaQuery('(max-width: 640px)');
 const rootEl = ref<HTMLElement | null>(null);
-
-function updateViewport() {
-  isMobile.value = window.matchMedia('(max-width: 640px)').matches;
-}
 
 function delivery(n: NotificationItem) {
   if (n.push === 'pending') return '等待推送（免打扰 / 每日汇总）';
@@ -55,16 +60,16 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && open.value) close();
 }
 
-watch(() => route.fullPath, () => close());
+watch(
+  () => route.fullPath,
+  () => close(),
+);
 
 onMounted(() => {
-  updateViewport();
-  window.addEventListener('resize', updateViewport);
   document.addEventListener('mousedown', onDocClick);
   window.addEventListener('keydown', onKeydown);
 });
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', updateViewport);
   document.removeEventListener('mousedown', onDocClick);
   window.removeEventListener('keydown', onKeydown);
 });

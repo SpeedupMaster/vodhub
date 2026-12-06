@@ -1,6 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import type { AuthMe, LoginResult, SessionItem, TwoFactorLoginResult, UserRole } from '@vodhub/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { TtlLruCache } from './lib/lru.ts';
 import type { RecoveryService } from './services/recovery.ts';
@@ -41,7 +41,7 @@ const PUBLIC = new Set([
 ]);
 const isPublic = (url: string) => {
   const path = url.split('?')[0]!;
-  return PUBLIC.has(path) || path.startsWith('/api/auth/invite/');
+  return PUBLIC.has(path);
 };
 
 function normalizeHost(host: string, protocol: string): string {
@@ -148,7 +148,9 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
   /** 非幂等 /api/* 请求同源 CSRF 守卫 */
   const isCrossSite = (req: FastifyRequest): boolean => {
     if (!MUTATING_METHODS.has(req.method.toUpperCase())) return false;
-    const sfs = String(req.headers['sec-fetch-site'] ?? '').trim().toLowerCase();
+    const sfs = String(req.headers['sec-fetch-site'] ?? '')
+      .trim()
+      .toLowerCase();
     if (sfs === 'cross-site') return true;
     const originHeader = req.headers.origin;
     if (typeof originHeader !== 'string' || !originHeader.trim()) return false;
@@ -179,7 +181,8 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
     req.userKey = s.user.key;
     req.userRole = s.user.role;
     req.sessionId = s.sid;
-    if (req.url.startsWith('/api/admin/') && s.user.role !== 'admin') return reply.code(403).send({ error: '需要管理员权限' });
+    if (req.url.startsWith('/api/admin/') && s.user.role !== 'admin')
+      return reply.code(403).send({ error: '需要管理员权限' });
   });
 
   // ---------- 两步验证的临时凭证 ----------
@@ -247,10 +250,12 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
   app.post('/api/auth/login', async (req, reply) => {
     if (!(await users.authRequired())) return { ok: true };
     if (limited(req, reply)) return reply;
-    const body = z.object({ username: z.string().max(64).default(''), password: z.string().max(200).default('') }).parse(req.body ?? {});
+    const body = z
+      .object({ username: z.string().max(64).default(''), password: z.string().max(200).default('') })
+      .parse(req.body ?? {});
     const acct = accountKey(body.username);
     if (limited(req, reply, acct)) return reply;
-    let user;
+    let user: Awaited<ReturnType<UsersService['verifyLogin']>>;
     try {
       user = await users.verifyLogin(body.username, body.password);
     } catch (err) {
@@ -314,51 +319,35 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
     return { ok: true };
   });
 
-  app.get('/api/auth/invite/:code', async (req) => {
-    const { code } = z.object({ code: z.string().min(1).max(40) }).parse(req.params);
-    return users.checkInvite(code);
-  });
-
   app.post('/api/auth/register', async (req, reply) => {
     if (limited(req, reply)) return reply;
     const body = z
       .object({
-        code: z.string().trim().max(40).optional(),
         username: z.string().min(1).max(64),
         password: z.string().max(200),
         displayName: z.string().max(40).optional(),
       })
       .parse(req.body);
-    const code = body.code?.trim();
-    let reservedOpenSlot = false;
+    // 同步占位，防止同 IP 并发突发请求在 scrypt 完成前绕过限流
+    const cur = ipRegistrations.get(req.ip) ?? 0;
+    if (cur >= MAX_FAILS) {
+      return reply.code(429).send({ error: '注册过于频繁，请 15 分钟后再试' });
+    }
+    ipRegistrations.set(req.ip, cur + 1);
     try {
-      if (!code) {
-        // 同步占位，防止同 IP 并发突发请求在 scrypt 完成前绕过限流
-        const cur = ipRegistrations.get(req.ip) ?? 0;
-        if (cur >= MAX_FAILS) {
-          return reply.code(429).send({ error: '注册过于频繁，请 15 分钟后再试' });
-        }
-        ipRegistrations.set(req.ip, cur + 1);
-        reservedOpenSlot = true;
-        const user = await users.registerOpen({
-          username: body.username,
-          password: body.password,
-          displayName: body.displayName,
-        });
-        await issue(req, reply, user.key, user.sessionVersion);
-        return reply.code(201).send({ ok: true });
-      }
-      const user = await users.register({ ...body, code });
+      const user = await users.registerOpen({
+        username: body.username,
+        password: body.password,
+        displayName: body.displayName,
+      });
       await issue(req, reply, user.key, user.sessionVersion);
       return reply.code(201).send({ ok: true });
     } catch (err) {
-      if (reservedOpenSlot) {
-        const left = (ipRegistrations.get(req.ip) ?? 1) - 1;
-        if (left <= 0) ipRegistrations.delete(req.ip);
-        else ipRegistrations.set(req.ip, left);
-      }
-      // 开放注册下的业务拒绝（含重复用户名枚举/未开放）或邀请码错误计入 IP 失败限流
-      if (err instanceof UserError && (!code || /邀请码/.test(err.message))) failed(req);
+      const left = (ipRegistrations.get(req.ip) ?? 1) - 1;
+      if (left <= 0) ipRegistrations.delete(req.ip);
+      else ipRegistrations.set(req.ip, left);
+      // 开放注册下的业务拒绝（含重复用户名枚举/未开放）计入 IP 失败限流
+      if (err instanceof UserError) failed(req);
       throw err;
     }
   });
@@ -375,7 +364,9 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
 
   app.post('/api/auth/reset', async (req, reply) => {
     if (limited(req, reply)) return reply;
-    const body = z.object({ login: z.string().max(200), code: z.string().max(20), password: z.string().max(200) }).parse(req.body ?? {});
+    const body = z
+      .object({ login: z.string().max(200), code: z.string().max(20), password: z.string().max(200) })
+      .parse(req.body ?? {});
     try {
       const done = await recovery.reset(body.login, body.code, body.password);
       ipFails.delete(req.ip);
@@ -437,7 +428,11 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps) {
 
   // ---------- 两步验证（M10） ----------
   /** 密码或验证码输错也计入 IP 失败次数，防止登录后暴力试验证码 */
-  const guarded = async <T>(req: FastifyRequest, reply: FastifyReply, fn: () => Promise<T>): Promise<T | FastifyReply> => {
+  const guarded = async <T>(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    fn: () => Promise<T>,
+  ): Promise<T | FastifyReply> => {
     if (limited(req, reply)) return reply;
     try {
       const out = await fn();

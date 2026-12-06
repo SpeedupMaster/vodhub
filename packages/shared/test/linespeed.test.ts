@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { preferFastest, pruneSpeeds, recordSpeed, SPEED_MAX_PLAUSIBLE, SPEED_MIN_GOOD, SPEED_TTL_MS, speedKey, type SpeedBook } from '../src/linespeed.ts';
+import {
+  preferFastest,
+  pruneSpeeds,
+  recordSpeed,
+  SPEED_MAX_PLAUSIBLE,
+  SPEED_MIN_GOOD,
+  SPEED_TTL_MS,
+  type SpeedBook,
+  speedKey,
+} from '../src/linespeed.ts';
 
 const MB = 1024 * 1024;
 const NOW = 1_800_000_000_000;
@@ -83,7 +92,12 @@ describe('优先用本机较快的线路', () => {
   });
 
   it('快得不多、不够快、已经是第一、没有记录：都不动', () => {
-    const cases: Record<number, number>[] = [{ 10: 1 * MB, 20: 1.2 * MB }, { 20: SPEED_MIN_GOOD - 1 }, { 10: 5 * MB, 20: 1 * MB }, {}];
+    const cases: Record<number, number>[] = [
+      { 10: 1 * MB, 20: 1.2 * MB },
+      { 20: SPEED_MIN_GOOD - 1 },
+      { 10: 5 * MB, 20: 1 * MB },
+      {},
+    ];
     for (const m of cases) {
       const r = preferFastest(cands, keyOf, usable, book(m), NOW);
       expect(r.moved).toBeNull();
@@ -92,7 +106,11 @@ describe('优先用本机较快的线路', () => {
   });
 
   it('不可用的线路即使测得快也不挪；第一条不可用时，可用且够快的就挪', () => {
-    const list: C[] = [{ id: 1, src: 10, ok: false }, { id: 2, src: 20 }, { id: 3, src: 30, ok: false }];
+    const list: C[] = [
+      { id: 1, src: 10, ok: false },
+      { id: 2, src: 20 },
+      { id: 3, src: 30, ok: false },
+    ];
     const r = preferFastest(list, keyOf, usable, book({ 10: 9 * MB, 20: 1 * MB, 30: 8 * MB }), NOW);
     expect(ids(r)).toEqual([2, 1, 3]);
   });

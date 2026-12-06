@@ -1,10 +1,11 @@
-import { baseTitle, seasonOf, titleSimilarity, type TmdbMatch } from '@vodhub/shared';
+import { baseTitle, seasonOf, type TmdbMatch, titleSimilarity } from '@vodhub/shared';
 import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import type { FetchLike } from '../collector/applecms.ts';
 import type { Logger } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
 import { categories, subscriptions, videos } from '../db/schema.ts';
 import { AppError } from '../errors.ts';
+import { type LookupFn, readTextLimited, SafeFetchError, safeFetch } from '../net/safe-fetch.ts';
 import type { Sealer } from '../notify/secrets.ts';
 import type { SettingsService, TmdbSettings } from '../services/settings.ts';
 
@@ -18,7 +19,20 @@ export class TmdbError extends AppError {
   }
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 const REFRESH_HOURS = 20;
 
 interface SearchResult {
@@ -66,9 +80,13 @@ type VideoRow = {
 
 const yearOf = (d?: string | null) => (d && /^\d{4}/.test(d) ? Number(d.slice(0, 4)) : null);
 
+const MAX_TMDB_BYTES = 5 * 1024 * 1024;
+
 /** TMDB 元数据补全：评分、海报、横幅、简介、演员，剧集当前季每集的播出日期（更新日历用） */
 export class TmdbService {
-  private fetchImpl: FetchLike;
+  private fetchImpl?: FetchLike;
+  private allowPrivate?: boolean;
+  private lookup?: LookupFn;
   private now: () => number;
   private log?: Logger;
   private delayMs: number;
@@ -77,9 +95,18 @@ export class TmdbService {
     private db: Db,
     private settings: SettingsService,
     private sealer: Sealer,
-    opts: { fetch?: FetchLike; now?: () => number; log?: Logger; delayMs?: number } = {},
+    opts: {
+      fetch?: FetchLike;
+      allowPrivate?: boolean;
+      lookup?: LookupFn;
+      now?: () => number;
+      log?: Logger;
+      delayMs?: number;
+    } = {},
   ) {
-    this.fetchImpl = opts.fetch ?? fetch;
+    this.fetchImpl = opts.fetch;
+    this.allowPrivate = opts.allowPrivate;
+    this.lookup = opts.lookup;
     this.now = opts.now ?? Date.now;
     this.log = opts.log;
     this.delayMs = opts.delayMs ?? 250;
@@ -94,14 +121,24 @@ export class TmdbService {
     return (await this.key()) != null;
   }
 
+  /** 当前配置的 TMDB 图片基地址（已去除末尾斜杠） */
+  async imageBase(): Promise<string> {
+    const { imageBase } = await this.settings.tmdb();
+    return imageBase.replace(/\/+$/, '');
+  }
+
   /** 图片完整地址；size 如 w500 / w1280 */
   async imageUrl(path: string | null, size: string) {
     if (!path) return null;
-    const { imageBase } = await this.settings.tmdb();
-    return `${imageBase.replace(/\/+$/, '')}/${size}${path}`;
+    const base = await this.imageBase();
+    return `${base}/${size}${path}`;
   }
 
-  private async api<T>(path: string, params: Record<string, string | number | undefined> = {}, keyOverride?: string): Promise<T> {
+  private async api<T>(
+    path: string,
+    params: Record<string, string | number | undefined> = {},
+    keyOverride?: string,
+  ): Promise<T> {
     const cfg = await this.settings.tmdb();
     const key = keyOverride ?? (await this.key(cfg));
     if (!key) throw new TmdbError('还没有配置 TMDB API Key', true);
@@ -113,18 +150,38 @@ export class TmdbService {
     if (!bearer) url.searchParams.set('api_key', key);
     let res: Response;
     try {
-      res = await this.fetchImpl(url.toString(), {
-        headers: { accept: 'application/json', ...(bearer ? { authorization: `Bearer ${key}` } : {}) },
-        signal: AbortSignal.timeout(10_000),
-      });
+      res = await safeFetch(
+        url.toString(),
+        {
+          headers: { accept: 'application/json', ...(bearer ? { authorization: `Bearer ${key}` } : {}) },
+          signal: AbortSignal.timeout(10_000),
+        },
+        {
+          fetch: this.fetchImpl,
+          allowPrivate: this.allowPrivate,
+          lookup: this.lookup,
+          maxRedirects: 3,
+        },
+      );
     } catch (e) {
+      if (e instanceof SafeFetchError) throw new TmdbError(e.message, true);
       throw new TmdbError(`无法连接 TMDB：${(e as Error).message}（国内服务器可以在“API 地址”里填反向代理）`, true);
     }
     if (res.status === 401) throw new TmdbError('TMDB API Key 无效', true);
     if (res.status === 429) throw new TmdbError('TMDB 请求过于频繁，稍后再试', true);
     if (res.status === 404) throw new TmdbError('TMDB 上没有这个条目');
     if (!res.ok) throw new TmdbError(`TMDB 返回 HTTP ${res.status}`, res.status >= 500);
-    return (await res.json()) as T;
+    let text: string;
+    try {
+      text = await readTextLimited(res, MAX_TMDB_BYTES, 'TMDB 响应过大');
+    } catch (e) {
+      throw new TmdbError(e instanceof Error ? e.message : 'TMDB 响应过大', true);
+    }
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new TmdbError('TMDB 返回内容不是合法的 JSON', true);
+    }
   }
 
   /** 保存配置；传入新 key 时先验证 */
@@ -152,7 +209,11 @@ export class TmdbService {
     return { matched: get('matched') + get('manual'), none: get('none'), pending: get(null) };
   }
 
-  private async rows(where: ReturnType<typeof and>, limit: number, order = desc(videos.updatedAt)): Promise<VideoRow[]> {
+  private async rows(
+    where: ReturnType<typeof and>,
+    limit: number,
+    order = desc(videos.updatedAt),
+  ): Promise<VideoRow[]> {
     return this.db
       .select({
         id: videos.id,
@@ -174,13 +235,27 @@ export class TmdbService {
       .limit(limit);
   }
 
+  /** 密钥轮换或算法升级后，用当前主密钥重加密 TMDB API Key */
+  async reseal(): Promise<number> {
+    const cfg = await this.settings.tmdb();
+    if (!cfg.keyEnc || !this.sealer.needsReseal(cfg.keyEnc)) return 0;
+    const plain = this.sealer.open<string>(cfg.keyEnc);
+    if (!plain) return 0;
+    await this.settings.setTmdb({ keyEnc: this.sealer.seal(plain) });
+    return 1;
+  }
+
   /**
    * 定时任务：先补没匹配过的（追剧的优先，其次最近更新的），再刷新连载中剧集的播出日期。
    */
-  async run(limit = 40): Promise<string> {
+  async run(limit = 40, signal?: AbortSignal): Promise<string> {
     if (!(await this.configured())) return '未配置 TMDB API Key，跳过';
     const followed = sql`exists (select 1 from ${subscriptions} s where s.video_id = ${videos.id})`;
-    const pending = await this.rows(and(isNull(videos.tmdbStatus)), limit, desc(sql`(${followed})::int * 1e12 + extract(epoch from ${videos.updatedAt})`));
+    const pending = await this.rows(
+      and(isNull(videos.tmdbStatus)),
+      limit,
+      desc(sql`(${followed})::int * 1e12 + extract(epoch from ${videos.updatedAt})`),
+    );
     const stale = new Date(this.now() - REFRESH_HOURS * 3600_000);
     const refresh =
       pending.length < limit
@@ -200,14 +275,24 @@ export class TmdbService {
     let refreshed = 0;
     try {
       for (const v of pending) {
-        if ((await this.match(v)) === 'matched') matched++;
+        if (signal?.aborted) break;
+        if ((await this.match(v, signal)) === 'matched') matched++;
         else none++;
       }
       for (const v of refresh) {
-        await this.sync(v.id, v.tmdbId!, v.tmdbType!, v.tmdbSeason, v.tmdbStatus as 'matched' | 'manual');
+        if (signal?.aborted) break;
+        await this.sync(
+          v.id,
+          v.tmdbId!,
+          v.tmdbType!,
+          v.tmdbSeason,
+          v.tmdbStatus as 'matched' | 'manual',
+          undefined,
+          signal,
+        );
         refreshed++;
       }
-      await this.settings.setTmdb({ lastError: null });
+      if (!signal?.aborted) await this.settings.setTmdb({ lastError: null });
     } catch (e) {
       if (!(e instanceof TmdbError) || !e.fatal) throw e;
       await this.settings.setTmdb({ lastError: e.message });
@@ -217,7 +302,7 @@ export class TmdbService {
   }
 
   /** 搜索并匹配一部影片；返回结果状态 */
-  async match(v: VideoRow): Promise<'matched' | 'none'> {
+  async match(v: VideoRow, signal?: AbortSignal): Promise<'matched' | 'none'> {
     const type: 'tv' | 'movie' = v.slug === 'movie' ? 'movie' : 'tv';
     const season = type === 'tv' ? seasonOf(v.titleNorm) : null;
     const query = baseTitle(v.title) || v.title;
@@ -228,31 +313,38 @@ export class TmdbService {
         query,
         ...(type === 'movie' ? { year: yearParam } : { first_air_date_year: yearParam }),
       });
-      await sleep(this.delayMs);
+      await sleep(this.delayMs, signal);
       return r.results ?? [];
     };
 
     let results = await search(true);
-    if (results.length === 0 && v.year != null) results = await search(false);
+    if (results.length === 0 && v.year != null && !signal?.aborted) results = await search(false);
 
     const scored = results.slice(0, 10).map((r) => {
       const titles = [r.name, r.original_name, r.title, r.original_title].filter((x): x is string => !!x);
       const sim = Math.max(0, ...titles.flatMap((t) => names.map((n) => titleSimilarity(n, t))));
       const ry = yearOf(r.first_air_date ?? r.release_date);
       // 第 2 季以后：剧集首播年份早于这一季
-      const yearOk = v.year == null || ry == null || (season != null && season > 1 ? ry <= v.year : Math.abs(ry - v.year) <= 1);
+      const yearOk =
+        v.year == null || ry == null || (season != null && season > 1 ? ry <= v.year : Math.abs(ry - v.year) <= 1);
       return { r, sim, yearOk };
     });
     const best = scored.find((s) => s.sim === 1 && s.yearOk) ?? scored.find((s) => s.sim >= 0.85 && s.yearOk);
     if (!best) {
-      await this.db.update(videos).set({ tmdbStatus: 'none', tmdbSyncedAt: new Date(this.now()) }).where(eq(videos.id, v.id));
+      await this.db
+        .update(videos)
+        .set({ tmdbStatus: 'none', tmdbSyncedAt: new Date(this.now()) })
+        .where(eq(videos.id, v.id));
       return 'none';
     }
     try {
-      await this.sync(v.id, best.r.id, type, season, 'matched', v.year);
+      await this.sync(v.id, best.r.id, type, season, 'matched', v.year, signal);
     } catch (e) {
       if (e instanceof TmdbError && !e.fatal) {
-        await this.db.update(videos).set({ tmdbStatus: 'none', tmdbSyncedAt: new Date(this.now()) }).where(eq(videos.id, v.id));
+        await this.db
+          .update(videos)
+          .set({ tmdbStatus: 'none', tmdbSyncedAt: new Date(this.now()) })
+          .where(eq(videos.id, v.id));
         return 'none';
       }
       throw e;
@@ -261,23 +353,35 @@ export class TmdbService {
   }
 
   /** 拉取详情（剧集再拉当前季）并写入 */
-  async sync(videoId: number, tmdbId: number, type: 'tv' | 'movie', season: number | null, status: 'matched' | 'manual', year?: number | null) {
+  async sync(
+    videoId: number,
+    tmdbId: number,
+    type: 'tv' | 'movie',
+    season: number | null,
+    status: 'matched' | 'manual',
+    year?: number | null,
+    signal?: AbortSignal,
+  ) {
     const d = await this.api<Details>(`/${type}/${tmdbId}`, { append_to_response: 'credits' });
-    await sleep(this.delayMs);
+    await sleep(this.delayMs, signal);
     let s: SeasonDetails | null = null;
     let seasonNo = season;
     if (type === 'tv') {
       if (seasonNo == null) {
         const list = (d.seasons ?? []).filter((x) => x.season_number > 0);
         // 没写第几季：只有一季就是第一季；否则找和影片年份相同的一季，再不行取最新一季
-        seasonNo = list.length <= 1 ? 1 : (list.find((x) => year != null && yearOf(x.air_date) === year)?.season_number ?? list.at(-1)!.season_number);
+        seasonNo =
+          list.length <= 1
+            ? 1
+            : (list.find((x) => year != null && yearOf(x.air_date) === year)?.season_number ??
+              list.at(-1)!.season_number);
       }
       try {
         s = await this.api<SeasonDetails>(`/tv/${tmdbId}/season/${seasonNo}`);
       } catch (e) {
         if (!(e instanceof TmdbError) || e.fatal) throw e;
       }
-      await sleep(this.delayMs);
+      await sleep(this.delayMs, signal);
     }
     const cast = (d.credits?.cast ?? [])
       .slice(0, 8)
@@ -290,24 +394,41 @@ export class TmdbService {
         tmdbId,
         tmdbType: type,
         tmdbSeason: type === 'tv' ? seasonNo : null,
-        tmdbTitle: (d.name ?? d.title ?? null) && `${d.name ?? d.title}${type === 'tv' && seasonNo && seasonNo > 1 ? ` 第 ${seasonNo} 季` : ''}`,
+        tmdbTitle:
+          (d.name ?? d.title ?? null) &&
+          `${d.name ?? d.title}${type === 'tv' && seasonNo && seasonNo > 1 ? ` 第 ${seasonNo} 季` : ''}`,
         tmdbSyncedAt: new Date(this.now()),
         rating: d.vote_average && (d.vote_count ?? 0) >= 5 ? Math.round(d.vote_average * 10) / 10 : null,
         tmdbPoster: s?.poster_path ?? d.poster_path ?? null,
         backdrop: d.backdrop_path ?? null,
         tmdbOverview: (s?.overview || d.overview || '').trim() || null,
         tmdbCast: cast || null,
-        airDates: s?.episodes ? s.episodes.filter((e) => e.air_date).map((e) => ({ ep: e.episode_number, date: e.air_date! })) : null,
+        airDates: s?.episodes
+          ? s.episodes.filter((e) => e.air_date).map((e) => ({ ep: e.episode_number, date: e.air_date! }))
+          : null,
       })
       .where(eq(videos.id, videoId));
   }
 
   /** 后台：手动指定 TMDB 条目（null 表示“没有对应条目”），或清空后重新自动匹配 */
-  async setManual(videoId: number, input: { tmdbId: number; type: 'tv' | 'movie'; season: number | null } | null): Promise<TmdbMatch | null> {
+  async setManual(
+    videoId: number,
+    input: { tmdbId: number; type: 'tv' | 'movie'; season: number | null } | null,
+  ): Promise<TmdbMatch | null> {
     if (input === null) {
       await this.db
         .update(videos)
-        .set({ tmdbStatus: 'none', tmdbId: null, rating: null, tmdbPoster: null, backdrop: null, tmdbOverview: null, tmdbCast: null, airDates: null, tmdbTitle: null })
+        .set({
+          tmdbStatus: 'none',
+          tmdbId: null,
+          rating: null,
+          tmdbPoster: null,
+          backdrop: null,
+          tmdbOverview: null,
+          tmdbCast: null,
+          airDates: null,
+          tmdbTitle: null,
+        })
         .where(eq(videos.id, videoId));
     } else {
       await this.sync(videoId, input.tmdbId, input.type, input.type === 'tv' ? input.season : null, 'manual');

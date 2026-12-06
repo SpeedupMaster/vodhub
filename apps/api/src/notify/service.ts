@@ -1,129 +1,65 @@
-import type { NotificationItem, NotificationList, NotifyKind, NotifyPrefs, PushChannelInfo, PushChannelKind, PushSetup, SmtpInfo, SmtpSecurity } from '@vodhub/shared';
-import { addDays, serverTimeZone, zonedDate, zonedMinutes, zonedTimeToUtc } from '@vodhub/shared';
-import { posterUrl } from '../services/catalog.ts';
 import { randomBytes } from 'node:crypto';
+import type {
+  NotificationItem,
+  NotificationList,
+  NotifyPrefs,
+  PushChannelInfo,
+  PushChannelKind,
+  PushSetup,
+  SmtpInfo,
+  SmtpSecurity,
+} from '@vodhub/shared';
+import { serverTimeZone } from '@vodhub/shared';
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import * as webpush from 'web-push';
-import type { FetchLike } from '../collector/applecms.ts';
-import type { Logger } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
 import { notifications, notifyPrefs, pushChannels, subscriptions, videos } from '../db/schema.ts';
+import { assertSafeUrl, type FetchLike } from '../net/safe-fetch.ts';
+import { EmailCodes } from '../services/codes.ts';
 import type { SettingsService } from '../services/settings.ts';
+import { posterUrl } from '../services/video-cards.ts';
 import {
   CHANNEL_LABEL,
+  type ChannelConfig,
   ChannelError,
   channelSummary,
   isHttpUrl,
-  sendToChannel,
-  telegramApi,
-  type ChannelConfig,
-  type EmailConfig,
   type PushMessage,
   type SendContext,
+  sendToChannel,
   type TelegramConfig,
+  telegramApi,
   type WebPushConfig,
 } from './channels.ts';
-import { EMAIL_RE, renderMail, smtpTransport, type MailTransportFactory, type SmtpConfig } from './mail.ts';
+import { EmailChannelService } from './email-service.ts';
+import {
+  DEFAULT_PREFS,
+  inQuietHours,
+  latestDigestDue,
+  mergeMessages,
+  type NotifyDeps,
+  NotifyError,
+  type NotifyInput,
+  type UserDirectory,
+} from './policy.ts';
 import { fingerprint, Sealer } from './secrets.ts';
-import { AppError } from '../errors.ts';
-import { assertSafeUrl, type LookupFn } from '../net/safe-fetch.ts';
-import { CodeCooldownError, EmailCodes } from '../services/codes.ts';
 
-export const DEFAULT_PREFS: NotifyPrefs = {
-  mode: 'realtime',
-  digestTime: '20:00',
-  quietEnabled: false,
-  quietStart: '23:00',
-  quietEnd: '08:00',
-  finishedAlert: true,
-  onlineAlert: true,
-  lineAlert: false,
-  systemAlert: true,
+export {
+  DEFAULT_PREFS,
+  inQuietHours,
+  latestDigestDue,
+  mergeMessages,
+  type NotifyDeps,
+  NotifyError,
+  type NotifyInput,
+  type UserDirectory,
 };
 
-/** 合并推送里最多列出几条 */
-const MERGE_LINES = 6;
 const BIND_CODE_TTL_MS = 15 * 60_000;
 const DAY = 24 * 3600_000;
-
-export class NotifyError extends AppError {}
-
-const hm = (s: string) => {
-  const [h, m] = s.split(':').map(Number);
-  return (h ?? 0) * 60 + (m ?? 0);
-};
-
-/** 免打扰时段（按用户的时区，默认服务器时区），支持跨午夜，如 23:00–08:00 */
-export function inQuietHours(
-  prefs: Pick<NotifyPrefs, 'quietEnabled' | 'quietStart' | 'quietEnd'>,
-  now: number,
-  tz: string = serverTimeZone(),
-): boolean {
-  if (!prefs.quietEnabled) return false;
-  const m = zonedMinutes(now, tz);
-  const s = hm(prefs.quietStart);
-  const e = hm(prefs.quietEnd);
-  if (s === e) return false;
-  return s < e ? m >= s && m < e : m >= s || m < e;
-}
-
-/** 最近一次（≤ now）的每日汇总时间点（按用户的时区） */
-export function latestDigestDue(digestTime: string, now: number, tz: string = serverTimeZone()): number {
-  const mins = hm(digestTime);
-  const today = zonedDate(now, tz);
-  const t = zonedTimeToUtc(today, mins, tz);
-  return t <= now ? t : zonedTimeToUtc(addDays(today, -1), mins, tz);
-}
-
-/** 账号信息（时区、管理员），由 UsersService 提供 */
-export interface UserDirectory {
-  timezone(userKey: string): Promise<string>;
-  adminKeys(): Promise<string[]>;
-}
-
-/** 每个用户最多绑定几个邮箱 */
-const MAX_EMAILS = 3;
+const MAX_CONSUMED_UPDATES = 500;
 
 type NotificationRow = typeof notifications.$inferSelect;
-
-/** 多条待推送的消息合成一条 */
-export function mergeMessages(rows: Pick<NotificationRow, 'title'>[], digest: boolean): { title: string; body: string; path: string } {
-  const lines = rows.slice(0, MERGE_LINES).map((r) => r.title);
-  if (rows.length > MERGE_LINES) lines.push(`…还有 ${rows.length - MERGE_LINES} 条`);
-  return {
-    title: digest ? `追剧汇总 · ${rows.length} 条更新` : `VodHub · ${rows.length} 条新消息`,
-    body: lines.join('\n'),
-    path: '/following',
-  };
-}
-
-export interface NotifyInput {
-  userKey: string;
-  kind: NotifyKind;
-  title: string;
-  body?: string;
-  href?: string | null;
-  videoId?: number | null;
-}
-
-export interface NotifyDeps {
-  /** 加密渠道配置的密钥来源 */
-  secretKey: string;
-  /** 密钥轮换期兼容解密的旧密钥 */
-  oldSecretKey?: string | null;
-  publicUrl?: string | null;
-  vapidSubject?: string | null;
-  fetch?: FetchLike;
-  /** 允许推送目标使用内网/保留地址（生产环境默认 false） */
-  allowPrivateUrls?: boolean;
-  /** 自定义 DNS 解析（测试用） */
-  lookup?: LookupFn;
-  now?: () => number;
-  log?: Logger;
-  users?: UserDirectory;
-  /** 发邮件（测试注入），默认 nodemailer SMTP */
-  mailTransport?: MailTransportFactory;
-}
 
 /**
  * 站内信与外部推送：写站内信 → 按用户的推送规则（免打扰 / 每日汇总）择时合并推送到各渠道。
@@ -136,23 +72,75 @@ export class NotifyService {
   /** flush 串行执行，避免同一条消息被推两次 */
   private chain: Promise<unknown> = Promise.resolve();
   private readonly bindCodes = new Map<string, { userKey: string; expires: number }>();
+  private readonly consumedUpdates = new Set<number>();
   /** 邮件验证码（验证邮箱、找回密码） */
   readonly codes: EmailCodes;
+  private readonly emailSvc: EmailChannelService;
 
   constructor(
     private readonly db: Db,
     private readonly settings: SettingsService,
     private readonly deps: NotifyDeps,
   ) {
-    this.sealer = new Sealer(deps.secretKey, deps.oldSecretKey);
+    this.sealer = new Sealer(deps.secretKey, deps.oldSecretKey, 'notify');
     this.fetchImpl = deps.fetch;
     this.nowFn = deps.now ?? Date.now;
     this.publicUrl = deps.publicUrl ?? null;
     this.codes = new EmailCodes(db, deps.secretKey, this.nowFn);
+    this.emailSvc = new EmailChannelService({
+      db,
+      settings,
+      sealer: this.sealer,
+      codes: this.codes,
+      now: this.nowFn,
+      absolute: (path) => this.absolute(path),
+      saveChannel: (userKey, kind, name, config, fp, verified) =>
+        this.saveChannel(userKey, kind, name, config, fp, verified),
+      toChannel: (row) => this.toChannel(row),
+      allowPrivateUrls: deps.allowPrivateUrls,
+      lookup: deps.lookup,
+      mailTransport: deps.mailTransport,
+    });
   }
 
   now() {
     return this.nowFn();
+  }
+
+  /** 密钥轮换或 purpose 升级后，用当前主密钥重加密 SMTP、Telegram、VAPID 及推送渠道配置 */
+  async reseal(): Promise<number> {
+    let count = await this.emailSvc.resealSmtp();
+    const tg = await this.settings.telegram();
+    if (tg.tokenEnc && this.sealer.needsReseal(tg.tokenEnc)) {
+      const plain = this.sealer.open<string>(tg.tokenEnc);
+      if (plain !== null) {
+        await this.settings.setTelegram({ ...tg, tokenEnc: this.sealer.seal(plain) });
+        count++;
+      }
+    }
+    const vapid = await this.settings.vapid();
+    if (vapid.privateKeyEnc && this.sealer.needsReseal(vapid.privateKeyEnc)) {
+      const plain = this.sealer.open<string>(vapid.privateKeyEnc);
+      if (plain !== null) {
+        await this.settings.setVapid({ ...vapid, privateKeyEnc: this.sealer.seal(plain) });
+        this.vapidCache = null;
+        count++;
+      }
+    }
+    const channels = await this.db
+      .select({ id: pushChannels.id, configEnc: pushChannels.configEnc })
+      .from(pushChannels);
+    for (const c of channels) {
+      if (!this.sealer.needsReseal(c.configEnc)) continue;
+      const plain = this.sealer.open<ChannelConfig>(c.configEnc);
+      if (plain === null) continue;
+      await this.db
+        .update(pushChannels)
+        .set({ configEnc: this.sealer.seal(plain) })
+        .where(eq(pushChannels.id, c.id));
+      count++;
+    }
+    return count;
   }
 
   // ---------------------------------------------------------------- 推送规则
@@ -238,7 +226,9 @@ export class NotifyService {
   async cleanup() {
     const rows = await this.db
       .delete(notifications)
-      .where(and(lt(notifications.createdAt, new Date(this.now() - 60 * DAY)), sql`${notifications.readAt} is not null`))
+      .where(
+        and(lt(notifications.createdAt, new Date(this.now() - 60 * DAY)), sql`${notifications.readAt} is not null`),
+      )
       .returning({ id: notifications.id });
     return rows.length;
   }
@@ -290,7 +280,11 @@ export class NotifyService {
     const rows = await this.db
       .select()
       .from(notifications)
-      .where(only ? and(eq(notifications.push, 'pending'), eq(notifications.userKey, only)) : eq(notifications.push, 'pending'))
+      .where(
+        only
+          ? and(eq(notifications.push, 'pending'), eq(notifications.userKey, only))
+          : eq(notifications.push, 'pending'),
+      )
       .orderBy(asc(notifications.createdAt), asc(notifications.id));
     const byUser = new Map<string, NotificationRow[]>();
     for (const r of rows) byUser.set(r.userKey, [...(byUser.get(r.userKey) ?? []), r]);
@@ -311,7 +305,13 @@ export class NotifyService {
       let msg: PushMessage;
       if (release.length === 1) {
         const r = release[0]!;
-        msg = { title: r.title, body: r.body, path: r.href, url: this.absolute(r.href), tag: r.videoId ? `v${r.videoId}` : r.kind };
+        msg = {
+          title: r.title,
+          body: r.body,
+          path: r.href,
+          url: this.absolute(r.href),
+          tag: r.videoId ? `v${r.videoId}` : r.kind,
+        };
       } else {
         const m = mergeMessages(release, digest);
         msg = { ...m, url: this.absolute(m.path), tag: 'merged' };
@@ -320,8 +320,17 @@ export class NotifyService {
       await this.db
         .update(notifications)
         .set({ push: via.length > 0 ? 'sent' : 'skipped', deliveredVia: via })
-        .where(inArray(notifications.id, release.map((r) => r.id)));
-      if (digest) await this.db.update(notifyPrefs).set({ lastDigestAt: new Date(now) }).where(eq(notifyPrefs.userKey, userKey));
+        .where(
+          inArray(
+            notifications.id,
+            release.map((r) => r.id),
+          ),
+        );
+      if (digest)
+        await this.db
+          .update(notifyPrefs)
+          .set({ lastDigestAt: new Date(now) })
+          .where(eq(notifyPrefs.userKey, userKey));
       pushed += release.length;
     }
     return pushed;
@@ -338,206 +347,77 @@ export class NotifyService {
 
   private async sendContext(): Promise<SendContext> {
     const tg = await this.settings.telegram();
-    const smtp = await this.smtpConfig();
+    const smtp = await this.emailSvc.smtpConfig();
     return {
       fetch: this.fetchImpl,
       allowPrivateUrls: this.deps.allowPrivateUrls,
       lookup: this.deps.lookup,
       telegramToken: tg.tokenEnc ? this.sealer.open<string>(tg.tokenEnc) : null,
       vapid: await this.vapidKeys(),
-      mail: smtp ? (to, subject, text, html) => this.sendMail(smtp, to, subject, text, html) : null,
+      mail: smtp ? (to, subject, text, html) => this.emailSvc.sendMail(smtp, to, subject, text, html) : null,
     };
   }
 
-  // ---------------------------------------------------------------- 邮件（SMTP）
+  // ---------------------------------------------------------------- 邮件（委托给 EmailChannelService）
 
-  /** 解密后的 SMTP 配置；没配置时为 null */
-  private async smtpConfig(): Promise<SmtpConfig | null> {
-    const s = await this.settings.smtp();
-    if (!s.host || !s.from) return null;
-    const pass = s.passEnc ? (this.sealer.open<string>(s.passEnc) ?? '') : '';
-    return { host: s.host, port: s.port, security: s.security, user: s.user, pass, from: s.from };
-  }
-
-  private async sendMail(cfg: SmtpConfig, to: string, subject: string, text: string, html: string) {
-    const transport = (this.deps.mailTransport ?? smtpTransport)(cfg);
-    try {
-      await transport.sendMail({ from: cfg.from, to, subject, text, html });
-      if ((await this.settings.smtp()).lastError) await this.settings.setSmtp({ lastError: null });
-    } catch (err) {
-      await this.settings.setSmtp({ lastError: err instanceof Error ? err.message : String(err) });
-      throw err;
-    }
-  }
-
-  async smtpInfo(): Promise<SmtpInfo> {
-    const s = await this.settings.smtp();
-    return {
-      configured: !!(s.host && s.from),
-      host: s.host,
-      port: s.port,
-      security: s.security,
-      user: s.user,
-      hasPassword: !!s.passEnc,
-      from: s.from,
-      lastError: s.lastError,
-    };
+  smtpInfo(): Promise<SmtpInfo> {
+    return this.emailSvc.smtpInfo();
   }
 
   /** 保存 SMTP；pass 不传表示不改，传空串表示清除 */
-  async saveSmtp(input: { host: string; port: number; security: SmtpSecurity; user: string; pass?: string; from: string }): Promise<SmtpInfo> {
-    const host = input.host.trim();
-    const from = input.from.trim();
-    if (!/^[a-z0-9.-]+$/i.test(host)) throw new NotifyError('SMTP 服务器地址不对');
-    const addr = /<([^>]+)>\s*$/.exec(from)?.[1] ?? from;
-    if (!EMAIL_RE.test(addr)) throw new NotifyError('发件人应为邮箱地址，如 VodHub <bot@example.com>');
-    await this.settings.setSmtp({
-      host,
-      port: input.port,
-      security: input.security,
-      user: input.user.trim(),
-      from,
-      lastError: null,
-      ...(input.pass === undefined ? {} : { passEnc: input.pass ? this.sealer.seal(input.pass) : null }),
-    });
-    return this.smtpInfo();
+  saveSmtp(input: {
+    host: string;
+    port: number;
+    security: SmtpSecurity;
+    user: string;
+    pass?: string;
+    from: string;
+  }): Promise<SmtpInfo> {
+    return this.emailSvc.saveSmtp(input);
   }
 
-  async clearSmtp(): Promise<SmtpInfo> {
-    await this.settings.setSmtp({ host: '', user: '', passEnc: null, from: '', lastError: null });
-    return this.smtpInfo();
+  clearSmtp(): Promise<SmtpInfo> {
+    return this.emailSvc.clearSmtp();
   }
 
   /** 后台“发送测试邮件” */
-  async testSmtp(to: string) {
-    const address = to.trim();
-    if (!EMAIL_RE.test(address)) throw new NotifyError('收件地址不对');
-    const cfg = await this.smtpConfig();
-    if (!cfg) throw new NotifyError('先保存 SMTP 设置');
-    const body = renderMail({ title: 'VodHub 测试邮件', body: 'SMTP 设置正确，用户可以在“推送设置”里添加邮件提醒了。', url: this.absolute('/settings') });
-    try {
-      await this.sendMail(cfg, address, 'VodHub 测试邮件', body.text, body.html);
-    } catch (err) {
-      throw new NotifyError(`发送失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-    return { ok: true };
+  testSmtp(to: string) {
+    return this.emailSvc.testSmtp(to);
   }
 
   /** 用户添加邮件渠道 */
-  async addEmailChannel(userKey: string, address: string): Promise<PushChannelInfo> {
-    const a = address.trim();
-    if (!EMAIL_RE.test(a)) throw new NotifyError('邮箱地址不对');
-    if (!(await this.smtpConfig())) throw new NotifyError('站长还没有配置邮件服务（SMTP）');
-    const fp = fingerprint(`email:${a.toLowerCase()}`);
-    const mine = await this.db
-      .select({ fp: pushChannels.fingerprint })
-      .from(pushChannels)
-      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.kind, 'email')));
-    if (mine.length >= MAX_EMAILS && !mine.some((m) => m.fp === fp)) throw new NotifyError(`最多添加 ${MAX_EMAILS} 个邮箱`);
-    // 已经验证过的同一个地址：保持验证状态
-    const [same] = await this.db
-      .select()
-      .from(pushChannels)
-      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.fingerprint, fp)));
-    if (same?.verifiedAt) return this.toChannel(same);
-    const config: EmailConfig = { address: a };
-    const ch = await this.saveChannel(userKey, 'email', '', config, fp, false);
-    try {
-      await this.sendVerifyCode(userKey, ch.id, a);
-    } catch (err) {
-      // 渠道先留着（未验证），可以稍后“重新发送”
-      const msg = err instanceof Error ? err.message : String(err);
-      await this.db.update(pushChannels).set({ lastError: msg }).where(eq(pushChannels.id, ch.id));
-      return { ...ch, lastError: msg };
-    }
-    return ch;
-  }
-
-  private async sendVerifyCode(userKey: string, channelId: number, address: string) {
-    const cfg = await this.smtpConfig();
-    if (!cfg) throw new NotifyError('站长还没有配置邮件服务（SMTP）');
-    let code: string;
-    try {
-      code = await this.codes.issue(userKey, 'verify', channelId);
-    } catch (err) {
-      if (err instanceof CodeCooldownError) throw new NotifyError(err.message);
-      throw err;
-    }
-    const mail = renderMail({
-      title: `邮箱验证码：${code}`,
-      body: `你在 VodHub 添加了这个邮箱用于接收追剧提醒和找回密码。\n请在“推送设置”里输入验证码 ${code}，15 分钟内有效。\n如果不是你本人操作，忽略这封邮件即可。`,
-      url: null,
-      footer: '这封邮件由 VodHub 自动发送，请勿回复。',
-    });
-    try {
-      await this.sendMail(cfg, address, `VodHub 邮箱验证码 ${code}`, mail.text, mail.html);
-    } catch (err) {
-      throw new NotifyError(`验证码邮件发送失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-
-  private async emailChannel(userKey: string, id: number) {
-    const [c] = await this.db
-      .select()
-      .from(pushChannels)
-      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.id, id), eq(pushChannels.kind, 'email')));
-    if (!c) throw new NotifyError('邮件渠道不存在');
-    return c;
+  addEmailChannel(userKey: string, address: string): Promise<PushChannelInfo> {
+    return this.emailSvc.addEmailChannel(userKey, address);
   }
 
   /** 重新发送邮箱验证码 */
-  async resendVerify(userKey: string, id: number) {
-    const c = await this.emailChannel(userKey, id);
-    if (c.verifiedAt) return this.toChannel(c);
-    const cfg = this.sealer.open<EmailConfig>(c.configEnc);
-    if (!cfg) throw new NotifyError('渠道配置无法读取，请删除后重新添加');
-    await this.sendVerifyCode(userKey, id, cfg.address);
-    const [row] = await this.db.update(pushChannels).set({ lastError: null }).where(eq(pushChannels.id, id)).returning();
-    return this.toChannel(row!);
+  resendVerify(userKey: string, id: number) {
+    return this.emailSvc.resendVerify(userKey, id);
   }
 
   /** 输入邮箱验证码 */
-  async verifyEmail(userKey: string, id: number, code: string) {
-    const c = await this.emailChannel(userKey, id);
-    if (c.verifiedAt) return this.toChannel(c);
-    if (!(await this.codes.consume(userKey, 'verify', id, code))) throw new NotifyError('验证码不对或已过期');
-    const [row] = await this.db
-      .update(pushChannels)
-      .set({ verifiedAt: new Date(this.now()), lastError: null })
-      .where(eq(pushChannels.id, id))
-      .returning();
-    return this.toChannel(row!);
+  verifyEmail(userKey: string, id: number, code: string) {
+    return this.emailSvc.verifyEmail(userKey, id, code);
   }
 
   /** 邮件服务是否可用（找回密码依赖它） */
-  async mailConfigured() {
-    return (await this.smtpConfig()) !== null;
+  mailConfigured() {
+    return this.emailSvc.mailConfigured();
   }
 
   /** 用户验证过的邮箱地址 */
-  async verifiedEmails(userKey: string): Promise<string[]> {
-    const rows = await this.db
-      .select({ enc: pushChannels.configEnc })
-      .from(pushChannels)
-      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.kind, 'email'), isNotNull(pushChannels.verifiedAt)));
-    return rows.map((r) => this.sealer.open<EmailConfig>(r.enc)?.address).filter((a): a is string => !!a);
+  verifiedEmails(userKey: string): Promise<string[]> {
+    return this.emailSvc.verifiedEmails(userKey);
   }
 
   /** 按验证过的邮箱找用户；多个账号用同一个邮箱时返回 null（要求输入用户名） */
-  async userByEmail(address: string): Promise<string | null> {
-    const rows = await this.db
-      .selectDistinct({ userKey: pushChannels.userKey })
-      .from(pushChannels)
-      .where(and(eq(pushChannels.fingerprint, fingerprint(`email:${address.trim().toLowerCase()}`)), eq(pushChannels.kind, 'email'), isNotNull(pushChannels.verifiedAt)));
-    return rows.length === 1 ? rows[0]!.userKey : null;
+  userByEmail(address: string): Promise<string | null> {
+    return this.emailSvc.userByEmail(address);
   }
 
   /** 发系统邮件（验证码等），不走用户的推送规则 */
-  async sendSystemMail(to: string, subject: string, msg: { title: string; body: string }) {
-    const cfg = await this.smtpConfig();
-    if (!cfg) throw new NotifyError('站长还没有配置邮件服务（SMTP）');
-    const mail = renderMail({ ...msg, url: null, footer: '这封邮件由 VodHub 自动发送，请勿回复。' });
-    await this.sendMail(cfg, to, subject, mail.text, mail.html);
+  sendSystemMail(to: string, subject: string, msg: { title: string; body: string }) {
+    return this.emailSvc.sendSystemMail(to, subject, msg);
   }
 
   /** 推到用户所有启用的渠道，返回成功的渠道名 */
@@ -545,7 +425,9 @@ export class NotifyService {
     const channels = await this.db
       .select()
       .from(pushChannels)
-      .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.enabled, true), isNotNull(pushChannels.verifiedAt)));
+      .where(
+        and(eq(pushChannels.userKey, userKey), eq(pushChannels.enabled, true), isNotNull(pushChannels.verifiedAt)),
+      );
     if (channels.length === 0) return [];
     const ctx = await this.sendContext();
     const results = await Promise.all(channels.map((c) => this.sendOne(ctx, c, msg)));
@@ -558,7 +440,10 @@ export class NotifyService {
     try {
       if (!config) throw new ChannelError('配置无法解密（COOKIE_SECRET 可能变了），请重新添加这个渠道');
       await sendToChannel(ctx, c.kind, config, msg);
-      await this.db.update(pushChannels).set({ lastOkAt: new Date(this.now()), lastError: null }).where(eq(pushChannels.id, c.id));
+      await this.db
+        .update(pushChannels)
+        .set({ lastOkAt: new Date(this.now()), lastError: null })
+        .where(eq(pushChannels.id, c.id));
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -590,11 +475,22 @@ export class NotifyService {
   }
 
   async channels(userKey: string): Promise<PushChannelInfo[]> {
-    const rows = await this.db.select().from(pushChannels).where(eq(pushChannels.userKey, userKey)).orderBy(asc(pushChannels.id));
+    const rows = await this.db
+      .select()
+      .from(pushChannels)
+      .where(eq(pushChannels.userKey, userKey))
+      .orderBy(asc(pushChannels.id));
     return rows.map((c) => this.toChannel(c));
   }
 
-  private async saveChannel(userKey: string, kind: PushChannelKind, name: string, config: ChannelConfig, fp: string, verified = true) {
+  private async saveChannel(
+    userKey: string,
+    kind: PushChannelKind,
+    name: string,
+    config: ChannelConfig,
+    fp: string,
+    verified = true,
+  ) {
     const values = {
       userKey,
       kind,
@@ -631,9 +527,20 @@ export class NotifyService {
   }
 
   async updateChannel(userKey: string, id: number, patch: { name?: string; enabled?: boolean }) {
+    const set: Partial<typeof pushChannels.$inferInsert> = {};
+    if (patch.name !== undefined) set.name = patch.name;
+    if (patch.enabled !== undefined) set.enabled = patch.enabled;
+    if (Object.keys(set).length === 0) {
+      const [row] = await this.db
+        .select()
+        .from(pushChannels)
+        .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.id, id)));
+      if (!row) throw new NotifyError('推送渠道不存在');
+      return this.toChannel(row);
+    }
     const [row] = await this.db
       .update(pushChannels)
-      .set(patch)
+      .set(set)
       .where(and(eq(pushChannels.userKey, userKey), eq(pushChannels.id, id)))
       .returning();
     if (!row) throw new NotifyError('推送渠道不存在');
@@ -667,7 +574,13 @@ export class NotifyService {
 
   /** 站内信的“发送测试” */
   async testInbox(userKey: string) {
-    const id = await this.notify({ userKey, kind: 'test', title: 'VodHub 测试消息', body: '站内信可以收到追剧提醒了', href: '/following' });
+    const id = await this.notify({
+      userKey,
+      kind: 'test',
+      title: 'VodHub 测试消息',
+      body: '站内信可以收到追剧提醒了',
+      href: '/following',
+    });
     return id;
   }
 
@@ -678,7 +591,7 @@ export class NotifyService {
       channels: await this.channels(userKey),
       telegram: { configured: !!tg.tokenEnc, botUsername: tg.botUsername },
       webpush: { publicKey: (await this.vapidKeys()).publicKey },
-      email: { configured: (await this.smtpConfig()) !== null },
+      email: { configured: await this.mailConfigured() },
       timezone: await this.timezone(userKey),
       publicUrl: this.publicUrl,
     };
@@ -687,30 +600,52 @@ export class NotifyService {
   // ---------------------------------------------------------------- Web Push
 
   private vapidCache: { publicKey: string; privateKey: string; subject: string } | null = null;
+  private vapidPromise: Promise<{ publicKey: string; privateKey: string; subject: string }> | null = null;
 
-  /** VAPID 密钥：第一次用到时生成并保存 */
+  /** VAPID 密钥：第一次用到时生成并保存；并发调用互斥；密文解密失败时报错而非清空订阅 */
   async vapidKeys() {
     if (this.vapidCache) return this.vapidCache;
-    const subject =
-      this.deps.vapidSubject ?? (this.publicUrl?.startsWith('https://') ? this.publicUrl : 'mailto:vodhub@localhost.localdomain');
-    const saved = await this.settings.vapid();
-    const privateKey = saved.privateKeyEnc ? this.sealer.open<string>(saved.privateKeyEnc) : null;
-    if (saved.publicKey && privateKey) {
-      this.vapidCache = { publicKey: saved.publicKey, privateKey, subject };
-    } else {
-      const keys = webpush.generateVAPIDKeys();
-      await this.settings.setVapid({ publicKey: keys.publicKey, privateKeyEnc: this.sealer.seal(keys.privateKey) });
-      // 换了密钥，旧的浏览器订阅都不能用了
-      await this.db.delete(pushChannels).where(eq(pushChannels.kind, 'webpush'));
-      this.vapidCache = { ...keys, subject };
+    if (!this.vapidPromise) {
+      this.vapidPromise = (async () => {
+        const subject =
+          this.deps.vapidSubject ??
+          (this.publicUrl?.startsWith('https://') ? this.publicUrl : 'mailto:vodhub@localhost.localdomain');
+        const saved = await this.settings.vapid();
+        if (saved.publicKey && saved.privateKeyEnc) {
+          const privateKey = this.sealer.open<string>(saved.privateKeyEnc);
+          if (!privateKey) {
+            throw new NotifyError(
+              'VAPID 密钥无法解密（SECRET_KEY / COOKIE_SECRET 可能已变更），请检查密钥配置或配置 OLD_SECRET_KEY',
+              500,
+            );
+          }
+          this.vapidCache = { publicKey: saved.publicKey, privateKey, subject };
+          return this.vapidCache;
+        }
+        const keys = webpush.generateVAPIDKeys();
+        await this.settings.setVapid({ publicKey: keys.publicKey, privateKeyEnc: this.sealer.seal(keys.privateKey) });
+        // 首次生成或原先为空时清理残留的旧订阅
+        await this.db.delete(pushChannels).where(eq(pushChannels.kind, 'webpush'));
+        this.vapidCache = { ...keys, subject };
+        return this.vapidCache;
+      })().finally(() => {
+        this.vapidPromise = null;
+      });
     }
-    return this.vapidCache;
+    return this.vapidPromise;
   }
 
   async subscribeWebPush(userKey: string, sub: WebPushConfig, name: string): Promise<PushChannelInfo> {
-    if (!/^https:\/\//.test(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) throw new NotifyError('浏览器推送订阅格式不对');
+    if (!/^https:\/\//.test(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth)
+      throw new NotifyError('浏览器推送订阅格式不对');
     const config: WebPushConfig = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } };
-    return this.saveChannel(userKey, 'webpush', name.trim() || '浏览器推送', config, fingerprint(`webpush:${sub.endpoint}`));
+    return this.saveChannel(
+      userKey,
+      'webpush',
+      name.trim() || '浏览器推送',
+      config,
+      fingerprint(`webpush:${sub.endpoint}`),
+    );
   }
 
   async unsubscribeWebPush(userKey: string, endpoint: string) {
@@ -755,33 +690,61 @@ export class NotifyService {
   async finishTelegramBind(userKey: string): Promise<PushChannelInfo> {
     const ctx = await this.sendContext();
     if (!ctx.telegramToken) throw new NotifyError('站长还没有配置 Telegram Bot');
-    const mine = [...this.bindCodes].filter(([, v]) => v.userKey === userKey && v.expires >= this.now()).map(([c]) => c);
+    const mine = [...this.bindCodes]
+      .filter(([, v]) => v.userKey === userKey && v.expires >= this.now())
+      .map(([c]) => c);
     if (mine.length === 0) throw new NotifyError('绑定码已过期，请重新生成');
 
     type Update = {
       update_id: number;
-      message?: { text?: string; chat: { id: number; title?: string; username?: string; first_name?: string; last_name?: string } };
+      message?: {
+        text?: string;
+        chat: { id: number; title?: string; username?: string; first_name?: string; last_name?: string };
+      };
     };
     let updates: Update[];
     try {
-      updates = await telegramApi<Update[]>(ctx, ctx.telegramToken, 'getUpdates', { allowed_updates: ['message'], timeout: 0 });
+      updates = await telegramApi<Update[]>(ctx, ctx.telegramToken, 'getUpdates', {
+        allowed_updates: ['message'],
+        timeout: 0,
+      });
     } catch (err) {
       throw new NotifyError(err instanceof Error ? err.message : String(err));
     }
     const hit = [...updates].reverse().find((u) => {
+      if (this.consumedUpdates.has(u.update_id)) return false;
       const m = /^\/(?:start|bind)(?:@\w+)?\s+(\w+)/.exec(u.message?.text?.trim() ?? '');
       return m && mine.includes(m[1]!);
     });
-    if (!hit?.message) throw new NotifyError('还没收到绑定消息：请在 Telegram 里点“开始”（或发送 /start 绑定码）后再试');
+    if (!hit?.message)
+      throw new NotifyError('还没收到绑定消息：请在 Telegram 里点“开始”（或发送 /start 绑定码）后再试');
 
-    // 确认已处理到这条，避免下次重复读到
-    await telegramApi(ctx, ctx.telegramToken, 'getUpdates', { offset: hit.update_id + 1, timeout: 0 }).catch(() => {});
+    this.consumedUpdates.add(hit.update_id);
+    if (this.consumedUpdates.size > MAX_CONSUMED_UPDATES) {
+      const oldest = this.consumedUpdates.values().next().value;
+      if (oldest !== undefined) this.consumedUpdates.delete(oldest);
+    }
     for (const c of mine) this.bindCodes.delete(c);
+    const now = this.now();
+    for (const [code, v] of this.bindCodes) if (v.expires < now) this.bindCodes.delete(code);
+    // 仅在没有其他用户正在绑定时才推进全局 offset，避免吞掉别人的 /start 消息
+    if (this.bindCodes.size === 0) {
+      await telegramApi(ctx, ctx.telegramToken, 'getUpdates', { offset: hit.update_id + 1, timeout: 0 }).catch(
+        () => {},
+      );
+    }
     const chat = hit.message.chat;
-    const chatName = chat.title ?? (chat.username ? `@${chat.username}` : [chat.first_name, chat.last_name].filter(Boolean).join(' ') || String(chat.id));
+    const chatName =
+      chat.title ??
+      (chat.username
+        ? `@${chat.username}`
+        : [chat.first_name, chat.last_name].filter(Boolean).join(' ') || String(chat.id));
     const config: TelegramConfig = { chatId: String(chat.id), chatName };
     const info = await this.saveChannel(userKey, 'telegram', 'Telegram', config, `telegram:${chat.id}`);
-    await telegramApi(ctx, ctx.telegramToken, 'sendMessage', { chat_id: config.chatId, text: '已绑定 VodHub：追的剧更新时会在这里提醒你。' }).catch(() => {});
+    await telegramApi(ctx, ctx.telegramToken, 'sendMessage', {
+      chat_id: config.chatId,
+      text: '已绑定 VodHub：追的剧更新时会在这里提醒你。',
+    }).catch(() => {});
     return info;
   }
 }

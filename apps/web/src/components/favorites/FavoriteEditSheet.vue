@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { FavoriteFolder, FavoriteItem } from '@vodhub/shared';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import ToggleSwitch from '../ToggleSwitch.vue';
 
 const props = defineProps<{
   item: FavoriteItem | null;
@@ -130,17 +131,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
             <div class="fs-sw-title">加入追剧提醒</div>
             <div class="fs-sw-sub">收藏不发提醒；开启后会在出新集时推送通知</div>
           </div>
-          <button
-            type="button"
-            class="toggle-pill"
-            role="switch"
-            :aria-checked="item.following"
+          <ToggleSwitch
+            :model-value="item.following"
             :disabled="followBusy"
-            :aria-label="`${item.video.title} 追剧提醒`"
-            @click="emit('toggleFollow')"
-          >
-            <span class="toggle-knob" />
-          </button>
+            :label="`${item.video.title} 追剧提醒`"
+            @update:model-value="emit('toggleFollow')"
+          />
         </div>
 
         <p v-if="error" class="fs-err" role="alert">{{ error }}</p>
@@ -245,29 +241,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 }
 .fs-sw-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
 .fs-sw-sub { font-size: 12px; color: var(--text-3); margin-top: 2px; }
-.toggle-pill {
-  flex: none;
-  width: 46px;
-  height: 26px;
-  padding: 3px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface-3);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
-}
-.toggle-pill[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
-.toggle-pill:disabled { opacity: 0.5; cursor: not-allowed; }
-.toggle-knob {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--text);
-  transition: transform var(--t-fast) var(--ease);
-}
-.toggle-pill[aria-checked='true'] .toggle-knob { transform: translateX(20px); background: var(--accent-ink); }
 
 .fs-err { margin: 0; font-size: 13px; color: var(--bad-text); }
 .fs-ops { display: flex; align-items: center; gap: 8px; }

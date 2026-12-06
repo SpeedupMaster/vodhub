@@ -1,14 +1,32 @@
-import { episodeKey, escapeLike, normalizeTitle, type FollowItem, type FollowingData, type HistoryEntry, type KeywordSub } from '@vodhub/shared';
+import {
+  episodeKey,
+  escapeLike,
+  type FollowItem,
+  type FollowingData,
+  type HistoryEntry,
+  type KeywordSub,
+  normalizeTitle,
+} from '@vodhub/shared';
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, sql } from 'drizzle-orm';
 import type { FetchLike } from '../collector/applecms.ts';
 import type { Collector, Logger } from '../collector/collector.ts';
 import type { Db } from '../db/client.ts';
+import {
+  episodes,
+  keywordSubs,
+  playLines,
+  sources,
+  subscriptions,
+  videoSources,
+  videos,
+  watchHistory,
+} from '../db/schema.ts';
 import { AppError } from '../errors.ts';
-import { episodes, keywordSubs, playLines, sources, subscriptions, videoSources, videos, watchHistory } from '../db/schema.ts';
 import { playlistPlayable } from '../health/play-probe.ts';
 import type { HealthService } from '../health/service.ts';
 import type { NotifyService } from '../notify/service.ts';
-import { cardColumns, hasEnabledSource, toCard, type CardRow } from '../services/catalog.ts';
+import { type CardRow, cardColumns, hasEnabledSource, toCard } from '../services/video-cards.ts';
+import { classify, seenFromHistory } from './classify.ts';
 
 /** 最新集数变化后等这么久再提醒：合并多个源先后更新、一次更新多集的情况 */
 export const DEBOUNCE_MIN = 10;
@@ -26,38 +44,9 @@ export interface FollowDeps {
   log?: Logger;
 }
 
+export { classify, seenFromHistory };
+
 type History = typeof watchHistory.$inferSelect;
-
-/** 从观看记录推算已看完的集数：这一集看了九成以上（或只剩 2 分钟）算看完 */
-export function seenFromHistory(h: Pick<History, 'epKey' | 'positionSec' | 'durationSec'> | null): { seen: number; current: number; done: boolean; kind: 'n' | 's' } | null {
-  if (!h) return null;
-  const m = /^([ns])(\d+)$/.exec(h.epKey);
-  if (!m) return null;
-  const kind = m[1] as 'n' | 's';
-  const current = kind === 'n' ? Number(m[2]) : Number(m[2]) + 1;
-  const done = h.durationSec > 0 && (h.positionSec / h.durationSec >= 0.9 || h.durationSec - h.positionSec <= 120);
-  return { seen: done ? current : current - 1, current, done, kind };
-}
-
-/** 追剧列表的分组和主按钮 */
-export function classify(
-  v: { latestEp: number | null; isFinished: boolean },
-  h: Pick<History, 'epKey' | 'epLabel' | 'positionSec' | 'durationSec'> | null,
-): Pick<FollowItem, 'group' | 'seenEp' | 'newEps' | 'cta'> {
-  const latest = v.latestEp ?? 0;
-  const s = seenFromHistory(h);
-  const seenEp = Math.min(s?.seen ?? 0, latest);
-  const newEps = Math.max(0, latest - seenEp);
-  const group: FollowItem['group'] = newEps === 0 ? 'caught' : v.isFinished ? 'finished' : 'new';
-  let cta: FollowItem['cta'] = null;
-  if (newEps > 0) {
-    if (!h || !s) cta = { label: '开始看', epKey: null };
-    else if (!s.done) cta = { label: `继续 ${h.epLabel}`, epKey: h.epKey };
-    else if (s.kind === 'n') cta = { label: `看 第 ${s.current + 1} 集`, epKey: `n${s.current + 1}` };
-    else cta = { label: '看下一集', epKey: `s${s.current}` };
-  }
-  return { group, seenEp, newEps, cta };
-}
 
 const GROUP_ORDER = { new: 0, finished: 1, caught: 2 } as const;
 
@@ -89,13 +78,21 @@ export class FollowService {
     // 以当前进度为基线：只提醒之后的新集；已完结的剧不再发完结提醒
     await this.db
       .insert(subscriptions)
-      .values({ userKey, videoId, lastNotifiedEp: v.latestEp, seenLatestEp: v.latestEp, finishedNotified: v.isFinished })
+      .values({
+        userKey,
+        videoId,
+        lastNotifiedEp: v.latestEp,
+        seenLatestEp: v.latestEp,
+        finishedNotified: v.isFinished,
+      })
       .onConflictDoNothing();
     return this.status(userKey, videoId);
   }
 
   async unfollow(userKey: string, videoId: number) {
-    await this.db.delete(subscriptions).where(and(eq(subscriptions.userKey, userKey), eq(subscriptions.videoId, videoId)));
+    await this.db
+      .delete(subscriptions)
+      .where(and(eq(subscriptions.userKey, userKey), eq(subscriptions.videoId, videoId)));
   }
 
   async setNotify(userKey: string, videoId: number, notify: boolean) {
@@ -134,7 +131,10 @@ export class FollowService {
       .select({ sub: subscriptions, v: cardColumns, h: watchHistory })
       .from(subscriptions)
       .innerJoin(videos, eq(videos.id, subscriptions.videoId))
-      .leftJoin(watchHistory, and(eq(watchHistory.userKey, subscriptions.userKey), eq(watchHistory.videoId, subscriptions.videoId)))
+      .leftJoin(
+        watchHistory,
+        and(eq(watchHistory.userKey, subscriptions.userKey), eq(watchHistory.videoId, subscriptions.videoId)),
+      )
       .where(and(eq(subscriptions.userKey, userKey), eq(subscriptions.videoId, videoId)));
     return row ? this.toFollowItem(row.sub, row.v as CardRow, row.h) : null;
   }
@@ -177,19 +177,18 @@ export class FollowService {
       .select({ sub: subscriptions, v: cardColumns, h: watchHistory })
       .from(subscriptions)
       .innerJoin(videos, eq(videos.id, subscriptions.videoId))
-      .leftJoin(watchHistory, and(eq(watchHistory.userKey, subscriptions.userKey), eq(watchHistory.videoId, subscriptions.videoId)))
+      .leftJoin(
+        watchHistory,
+        and(eq(watchHistory.userKey, subscriptions.userKey), eq(watchHistory.videoId, subscriptions.videoId)),
+      )
       .where(eq(subscriptions.userKey, userKey))
       .orderBy(desc(videos.updatedAt));
     const items: FollowItem[] = rows.map(({ sub, v, h }) => this.toFollowItem(sub, v as CardRow, h));
     // 分组内上次看过以后有更新的排前面，其余按更新时间
-    items.sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || Number(b.freshEps > 0) - Number(a.freshEps > 0));
+    items.sort(
+      (a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || Number(b.freshEps > 0) - Number(a.freshEps > 0),
+    );
     return { items, keywords: await this.keywords(userKey) };
-  }
-
-  /** 首页“追剧有更新” */
-  async homeUpdates(userKey: string, limit = 12): Promise<FollowItem[]> {
-    const { items } = await this.list(userKey);
-    return items.filter((i) => i.group === 'new').slice(0, limit);
   }
 
   // ---------------------------------------------------------------- 预约（关键词）
@@ -205,7 +204,10 @@ export class FollowService {
       id: k.id,
       keyword: k.keyword,
       createdAt: k.createdAt.toISOString(),
-      matched: k.matchedVideoId && k.matchedAt ? { id: k.matchedVideoId, title: title ?? '', at: k.matchedAt.toISOString() } : null,
+      matched:
+        k.matchedVideoId && k.matchedAt
+          ? { id: k.matchedVideoId, title: title ?? '', at: k.matchedAt.toISOString() }
+          : null,
     }));
   }
 
@@ -325,7 +327,10 @@ export class FollowService {
       await this.notify.notify({
         userKey: sub.userKey,
         kind: 'episode',
-        title: count > 1 ? `《${v.title}》一次更新 ${count} 集，至第 ${latest} 集${total}` : `《${v.title}》更新至第 ${latest} 集${total}`,
+        title:
+          count > 1
+            ? `《${v.title}》一次更新 ${count} 集，至第 ${latest} 集${total}`
+            : `《${v.title}》更新至第 ${latest} 集${total}`,
         body: count > 1 ? `第 ${from}–${latest} 集可以看了` : `第 ${latest} 集可以看了`,
         href: `/play/${v.id}?ep=${key}`,
         videoId: v.id,
@@ -381,13 +386,33 @@ export class FollowService {
   /** 第 epNo 集的所有地址（启用中的源） */
   private async episodeRows(videoId: number, epNo: number) {
     return this.db
-      .select({ url: episodes.url, epNo: episodes.epNo, sort: episodes.sort, label: episodes.label, lineId: episodes.lineId, headers: sources.headers })
+      .select({
+        url: episodes.url,
+        epNo: episodes.epNo,
+        sort: episodes.sort,
+        label: episodes.label,
+        lineId: episodes.lineId,
+        headers: sources.headers,
+      })
       .from(episodes)
       .innerJoin(playLines, eq(playLines.id, episodes.lineId))
       .innerJoin(videoSources, eq(videoSources.id, playLines.videoSourceId))
       .innerJoin(sources, eq(sources.id, videoSources.sourceId))
-      .where(and(eq(videoSources.videoId, videoId), eq(sources.enabled, true), sql`coalesce(${episodes.epNo}, ${episodes.sort} + 1) = ${epNo}`))
-      .orderBy(sql`(${episodes.epNo} is null) asc`, desc(sources.weight), asc(sources.id), asc(videoSources.id), asc(playLines.sort), asc(episodes.sort));
+      .where(
+        and(
+          eq(videoSources.videoId, videoId),
+          eq(sources.enabled, true),
+          sql`coalesce(${episodes.epNo}, ${episodes.sort} + 1) = ${epNo}`,
+        ),
+      )
+      .orderBy(
+        sql`(${episodes.epNo} is null) asc`,
+        desc(sources.weight),
+        asc(sources.id),
+        asc(videoSources.id),
+        asc(playLines.sort),
+        asc(episodes.sort),
+      );
   }
 
   private async keyFor(videoId: number, epNo: number) {

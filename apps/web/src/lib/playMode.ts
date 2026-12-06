@@ -1,4 +1,12 @@
-import { SPEED_MIN_GOOD, SPEED_TTL_MS, speedKey, type EpisodeRef, type PlayCandidate, type SpeedBook, type VideoDetail } from '@vodhub/shared';
+import {
+  type EpisodeRef,
+  type PlayCandidate,
+  SPEED_MIN_GOOD,
+  SPEED_TTL_MS,
+  type SpeedBook,
+  speedKey,
+  type VideoDetail,
+} from '@vodhub/shared';
 import type { SpeedResult } from './speedtest.ts';
 
 const SHORT_EP = /^第?\s*0*(\d{1,4})\s*[集话話回]?$/;

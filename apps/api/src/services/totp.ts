@@ -60,7 +60,12 @@ export const stepAt = (nowMs: number) => Math.floor(nowMs / 1000 / STEP_SEC);
  * 校验 6 位验证码，允许前后各一步的时钟误差。
  * 返回匹配的时间步；不对、或者不晚于 lastStep（已经用过）时返回 null。
  */
-export function verifyTotp(secretB32: string, code: string, nowMs: number, lastStep: number | null = null): number | null {
+export function verifyTotp(
+  secretB32: string,
+  code: string,
+  nowMs: number,
+  lastStep: number | null = null,
+): number | null {
   const c = code.replace(/\s/g, '');
   if (!/^\d{6}$/.test(c)) return null;
   const secret = base32Decode(secretB32);
@@ -91,5 +96,12 @@ export function newRecoveryCodes(n = RECOVERY_COUNT): string[] {
   });
 }
 
-export const normRecovery = (code: string) => code.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-export const hashRecovery = (code: string) => createHash('sha256').update(`vodhub-rc:${normRecovery(code)}`).digest('hex');
+export const normRecovery = (code: string) =>
+  code
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+export const hashRecovery = (code: string) =>
+  createHash('sha256')
+    .update(`vodhub-rc:${normRecovery(code)}`)
+    .digest('hex');

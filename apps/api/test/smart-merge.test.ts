@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import type { CmsVod } from '../src/collector/applecms.ts';
 import { Collector, type Logger } from '../src/collector/collector.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import { categories, mergeCandidates, sources, videoSources, videos } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
 import { MERGE_SUGGEST_SCORE, scorePair } from '../src/services/merges.ts';
@@ -15,11 +15,11 @@ import {
   cleanDoubanId,
   cleanMetaValue,
   extractPeopleSet,
+  type MergeableVideo,
   mergeDelimitedList,
   pickBestCategory,
   pickBestTitle,
   planMergedMetadata,
-  type MergeableVideo,
 } from '../src/services/video-merge-plan.ts';
 
 function makeVideo(overrides: Partial<MergeableVideo> = {}): MergeableVideo {
@@ -59,7 +59,25 @@ function makeVideo(overrides: Partial<MergeableVideo> = {}): MergeableVideo {
 
 describe('cleanMetaValue & cleanDoubanId & extractPeopleSet', () => {
   it('filters placeholder strings and trims valid values', () => {
-    for (const bad of ['', '   ', '暂无', '未知', '内详', '不详', '其他', '其它', '无', '佚名', '群星', 'N/A', 'none', 'Unknown', '-', '—', '/']) {
+    for (const bad of [
+      '',
+      '   ',
+      '暂无',
+      '未知',
+      '内详',
+      '不详',
+      '其他',
+      '其它',
+      '无',
+      '佚名',
+      '群星',
+      'N/A',
+      'none',
+      'Unknown',
+      '-',
+      '—',
+      '/',
+    ]) {
       expect(cleanMetaValue(bad)).toBeNull();
     }
     expect(cleanMetaValue('  Jo Hyo-jin,Im Hyung-taek  ')).toBe('Jo Hyo-jin,Im Hyung-taek');
@@ -586,8 +604,16 @@ describe('Collector — cross-category safe auto-merge & placeholder complement'
   });
 
   it('auto-merges cross-category exact-title exact-year videos and replaces 暂无 placeholders', async () => {
-    await collector.upsertVod(srcA, vod({ remoteId: 'mz-a', director: '暂无', doubanId: null }), catBySlug.get('movie')!);
-    await collector.upsertVod(srcB, vod({ remoteId: 'mz-b', director: '王导', doubanId: '12345678' }), catBySlug.get('tv')!);
+    await collector.upsertVod(
+      srcA,
+      vod({ remoteId: 'mz-a', director: '暂无', doubanId: null }),
+      catBySlug.get('movie')!,
+    );
+    await collector.upsertVod(
+      srcB,
+      vod({ remoteId: 'mz-b', director: '王导', doubanId: '12345678' }),
+      catBySlug.get('tv')!,
+    );
 
     const all = await handle.db.select().from(videos).where(eq(videos.titleNorm, '苗寨秘事1935'));
     expect(all).toHaveLength(1);
@@ -634,8 +660,16 @@ describe('Collector — cross-category safe auto-merge & placeholder complement'
     expect((await handle.db.select().from(videos).where(eq(videos.titleNorm, '无年影片'))).length).toBe(2);
 
     // Crew conflict
-    await collector.upsertVod(srcA, vod({ remoteId: 'cc-a', title: '同名异剧', year: 2025, actors: '张三,李四' }), catBySlug.get('movie')!);
-    await collector.upsertVod(srcB, vod({ remoteId: 'cc-b', title: '同名异剧', year: 2025, actors: '王五,赵六' }), catBySlug.get('tv')!);
+    await collector.upsertVod(
+      srcA,
+      vod({ remoteId: 'cc-a', title: '同名异剧', year: 2025, actors: '张三,李四' }),
+      catBySlug.get('movie')!,
+    );
+    await collector.upsertVod(
+      srcB,
+      vod({ remoteId: 'cc-b', title: '同名异剧', year: 2025, actors: '王五,赵六' }),
+      catBySlug.get('tv')!,
+    );
     expect((await handle.db.select().from(videos).where(eq(videos.titleNorm, '同名异剧'))).length).toBe(2);
 
     // Same source
@@ -701,7 +735,10 @@ describe('Review fixes — symmetric isFinished, collector aggregate protection,
       totalEps: 24,
       doubanId: null,
       playFrom: 'm3u8',
-      playUrl: Array.from({ length: 12 }, (_, idx) => `第${idx + 1}集$http://cdn.test/${remoteId}-${idx + 1}.m3u8`).join('#'),
+      playUrl: Array.from(
+        { length: 12 },
+        (_, idx) => `第${idx + 1}集$http://cdn.test/${remoteId}-${idx + 1}.m3u8`,
+      ).join('#'),
       updatedAt: new Date('2026-12-06T00:00:00Z'),
     });
     const makeMovieVod = (remoteId: string, title: string): CmsVod => ({
@@ -851,32 +888,56 @@ describe('Refined merge scoring, safety classification & stale pruning', () => {
 
   it('scores trailing-year, Season-1, and medium-suffix duplicates high and marks them safe', () => {
     // 1. 恶念2026 vs 恶念 (same year, cross category, space-separated actors overlap)
-    const a1 = pairRow({ id: 1, title: '恶念2026', year: 2026, categoryId: 1, director: '范江流', actors: '林思意 李宜娟 仁龙', latestEp: 1 });
-    const b1 = pairRow({ id: 2, title: '恶念', year: 2026, categoryId: 2, director: '范江流', actors: '林思意,李宜娟,胡轩齐', latestEp: 1 });
+    const a1 = pairRow({
+      id: 1,
+      title: '恶念2026',
+      year: 2026,
+      categoryId: 1,
+      director: '范江流',
+      actors: '林思意 李宜娟 仁龙',
+      latestEp: 1,
+    });
+    const b1 = pairRow({
+      id: 2,
+      title: '恶念',
+      year: 2026,
+      categoryId: 2,
+      director: '范江流',
+      actors: '林思意,李宜娟,胡轩齐',
+      latestEp: 1,
+    });
     const s1 = scorePair(b1, a1)!;
     expect(s1.score).toBeGreaterThanOrEqual(0.85);
-    expect(classifyMergeSafety({ score: s1.score, reasons: s1.reasons, target: makeVideo(a1), video: makeVideo(b1) }).safe).toBe(true);
+    expect(
+      classifyMergeSafety({ score: s1.score, reasons: s1.reasons, target: makeVideo(a1), video: makeVideo(b1) }).safe,
+    ).toBe(true);
 
     // 2. 秘密日记2026 vs 秘密日记 (same year, same category, no crew on one side)
     const a2 = pairRow({ id: 3, title: '秘密日记2026', year: 2026, categoryId: 1, latestEp: 20 });
     const b2 = pairRow({ id: 4, title: '秘密日记', year: 2026, categoryId: 1, actors: '谭盐盐,陈名豪', latestEp: 20 });
     const s2 = scorePair(b2, a2)!;
     expect(s2.score).toBeGreaterThanOrEqual(0.85);
-    expect(classifyMergeSafety({ score: s2.score, reasons: s2.reasons, target: makeVideo(a2), video: makeVideo(b2) }).safe).toBe(true);
+    expect(
+      classifyMergeSafety({ score: s2.score, reasons: s2.reasons, target: makeVideo(a2), video: makeVideo(b2) }).safe,
+    ).toBe(true);
 
     // 3. 四海潮味 vs 四海潮味第1季 (Season 1 implicit equivalence)
     const a3 = pairRow({ id: 5, title: '四海潮味', year: 2026, categoryId: 2, latestEp: 9 });
     const b3 = pairRow({ id: 6, title: '四海潮味第1季', year: 2026, categoryId: 2, latestEp: 9 });
     const s3 = scorePair(b3, a3)!;
     expect(s3.score).toBeGreaterThanOrEqual(0.85);
-    expect(classifyMergeSafety({ score: s3.score, reasons: s3.reasons, target: makeVideo(a3), video: makeVideo(b3) }).safe).toBe(true);
+    expect(
+      classifyMergeSafety({ score: s3.score, reasons: s3.reasons, target: makeVideo(a3), video: makeVideo(b3) }).safe,
+    ).toBe(true);
 
     // 4. 鲲吞天下 vs 鲲吞天下动态漫 (same category anime, same year, 170 eps)
     const a4 = pairRow({ id: 7, title: '鲲吞天下', year: 2024, categoryId: 4, latestEp: 170 });
     const b4 = pairRow({ id: 8, title: '鲲吞天下动态漫', year: 2024, categoryId: 4, latestEp: 170 });
     const s4 = scorePair(b4, a4)!;
     expect(s4.score).toBeGreaterThanOrEqual(0.82);
-    expect(classifyMergeSafety({ score: s4.score, reasons: s4.reasons, target: makeVideo(a4), video: makeVideo(b4) }).safe).toBe(true);
+    expect(
+      classifyMergeSafety({ score: s4.score, reasons: s4.reasons, target: makeVideo(a4), video: makeVideo(b4) }).safe,
+    ).toBe(true);
 
     // 5. Different trailing years (请回答1988 vs 请回答1994) must NOT be treated as trailing-year equivalent
     const a5 = pairRow({ id: 9, title: '请回答1988', year: 2015, categoryId: 1 });
@@ -888,23 +949,50 @@ describe('Refined merge scoring, safety classification & stale pruning', () => {
   it('allows safe batch merge for long-running shows with year drift <= 5 when corroborated by matching high episodes or crew overlap', () => {
     // 开局一座山 动态漫: 2025 vs 2022, same anime category, both 54 eps
     const a1 = pairRow({ id: 11, title: '开局一座山 动态漫', year: 2025, categoryId: 4, latestEp: 54 });
-    const b1 = pairRow({ id: 12, title: '开局一座山 动态漫', year: 2022, categoryId: 4, director: '王巍', latestEp: 54 });
+    const b1 = pairRow({
+      id: 12,
+      title: '开局一座山 动态漫',
+      year: 2022,
+      categoryId: 4,
+      director: '王巍',
+      latestEp: 54,
+    });
     const s1 = scorePair(b1, a1)!;
     expect(s1.score).toBeGreaterThanOrEqual(0.8);
-    expect(classifyMergeSafety({ score: s1.score, reasons: s1.reasons, target: makeVideo(a1), video: makeVideo(b1) }).safe).toBe(true);
+    expect(
+      classifyMergeSafety({ score: s1.score, reasons: s1.reasons, target: makeVideo(a1), video: makeVideo(b1) }).safe,
+    ).toBe(true);
 
     // 超人回来了 (2013) vs 超人回来了2015 (2015): same variety category + crew overlap
-    const a2 = pairRow({ id: 13, title: '超人回来了', year: 2013, categoryId: 3, actors: '秋成勋,张铉诚', latestEp: 135 });
-    const b2 = pairRow({ id: 14, title: '超人回来了2015', year: 2015, categoryId: 3, actors: '宋一国,张铉诚', latestEp: 45 });
+    const a2 = pairRow({
+      id: 13,
+      title: '超人回来了',
+      year: 2013,
+      categoryId: 3,
+      actors: '秋成勋,张铉诚',
+      latestEp: 135,
+    });
+    const b2 = pairRow({
+      id: 14,
+      title: '超人回来了2015',
+      year: 2015,
+      categoryId: 3,
+      actors: '宋一国,张铉诚',
+      latestEp: 45,
+    });
     const s2 = scorePair(b2, a2)!;
     expect(s2.score).toBeGreaterThanOrEqual(0.8);
-    expect(classifyMergeSafety({ score: s2.score, reasons: s2.reasons, target: makeVideo(a2), video: makeVideo(b2) }).safe).toBe(true);
+    expect(
+      classifyMergeSafety({ score: s2.score, reasons: s2.reasons, target: makeVideo(a2), video: makeVideo(b2) }).safe,
+    ).toBe(true);
 
     // 机器女友 (2025 vs 2015, ep=1, diff category) must stay unsafe
     const a3 = pairRow({ id: 15, title: '机器女友', year: 2025, categoryId: 1, latestEp: 1 });
     const b3 = pairRow({ id: 16, title: '机器女友', year: 2015, categoryId: 2, latestEp: 1 });
     const s3 = scorePair(b3, a3)!;
-    expect(classifyMergeSafety({ score: s3.score, reasons: s3.reasons, target: makeVideo(a3), video: makeVideo(b3) }).safe).toBe(false);
+    expect(
+      classifyMergeSafety({ score: s3.score, reasons: s3.reasons, target: makeVideo(a3), video: makeVideo(b3) }).safe,
+    ).toBe(false);
   });
 
   it('rejects short-title substring noise like 夫人/替身/重返青春 against unrelated long drama titles', () => {
@@ -975,7 +1063,13 @@ describe('Refined merge scoring, safety classification & stale pruning', () => {
           isFinished: true,
         },
         { title: '夫人', titleNorm: '夫人', year: 2025, categoryId: tvCat, latestEp: 24 },
-        { title: '夫人一身反骨，大叔乖乖屈服', titleNorm: '夫人一身反骨大叔乖乖屈服', year: 2026, categoryId: tvCat, latestEp: 60 },
+        {
+          title: '夫人一身反骨，大叔乖乖屈服',
+          titleNorm: '夫人一身反骨大叔乖乖屈服',
+          year: 2026,
+          categoryId: tvCat,
+          latestEp: 60,
+        },
         { title: '同源重合剧A', titleNorm: '同源重合剧a', year: 2025, categoryId: tvCat },
         { title: '同源重合剧A', titleNorm: '同源重合剧a', year: 2025, categoryId: tvCat },
       ])
@@ -1024,7 +1118,9 @@ describe('Refined merge scoring, safety classification & stale pruning', () => {
     const scanBody = scanRes.json<MergeScanResult>();
     expect(scanBody.cleaned).toBeGreaterThanOrEqual(2);
 
-    const afterList = (await app.inject({ method: 'GET', url: '/api/admin/merges?limit=200' })).json<MergeCandidateList>();
+    const afterList = (
+      await app.inject({ method: 'GET', url: '/api/admin/merges?limit=200' })
+    ).json<MergeCandidateList>();
     expect(afterList.items.map((i) => i.id)).toContain(candGood!.id);
     expect(afterList.items.map((i) => i.id)).not.toContain(candNoise!.id);
     expect(afterList.items.map((i) => i.id)).not.toContain(candSameSrc!.id);
@@ -1062,10 +1158,35 @@ describe('Refined merge scoring, safety classification & stale pruning', () => {
     const [en1, en2, kt1, kt2, jq1, jq2] = await handle.db
       .insert(videos)
       .values([
-        { title: '恶念2026', titleNorm: normalizeTitle('恶念2026'), year: 2026, categoryId: tvCat, director: '范江流', actors: '林思意 李宜娟', remarks: '正片', latestEp: 1 },
-        { title: '恶念', titleNorm: normalizeTitle('恶念'), year: 2026, categoryId: movieCat, director: '范江流', actors: '林思意,李宜娟', remarks: '正片', latestEp: 1 },
+        {
+          title: '恶念2026',
+          titleNorm: normalizeTitle('恶念2026'),
+          year: 2026,
+          categoryId: tvCat,
+          director: '范江流',
+          actors: '林思意 李宜娟',
+          remarks: '正片',
+          latestEp: 1,
+        },
+        {
+          title: '恶念',
+          titleNorm: normalizeTitle('恶念'),
+          year: 2026,
+          categoryId: movieCat,
+          director: '范江流',
+          actors: '林思意,李宜娟',
+          remarks: '正片',
+          latestEp: 1,
+        },
         { title: '鲲吞天下', titleNorm: normalizeTitle('鲲吞天下'), year: 2024, categoryId: animeCat, latestEp: 170 },
-        { title: '鲲吞天下动态漫', titleNorm: normalizeTitle('鲲吞天下动态漫'), year: 2024, categoryId: animeCat, director: '十只羊', latestEp: 170 },
+        {
+          title: '鲲吞天下动态漫',
+          titleNorm: normalizeTitle('鲲吞天下动态漫'),
+          year: 2024,
+          categoryId: animeCat,
+          director: '十只羊',
+          latestEp: 170,
+        },
         { title: '机器女友', titleNorm: normalizeTitle('机器女友'), year: 2025, categoryId: tvCat, latestEp: 1 },
         { title: '机器女友', titleNorm: normalizeTitle('机器女友'), year: 2015, categoryId: movieCat, latestEp: 1 },
       ])
@@ -1087,12 +1208,18 @@ describe('Refined merge scoring, safety classification & stale pruning', () => {
     ]);
 
     // Default setting should be enabled (true)
-    const initial = (await app.inject({ method: 'GET', url: '/api/admin/merges?limit=200' })).json<MergeCandidateList>();
+    const initial = (
+      await app.inject({ method: 'GET', url: '/api/admin/merges?limit=200' })
+    ).json<MergeCandidateList>();
     expect(initial.autoMergeSafe).toBe(true);
     expect(initial.items).toHaveLength(3);
 
     // Disable autoMergeSafe -> scan({ autoMerge: true }) must NOT auto-merge
-    const offRes = await app.inject({ method: 'PUT', url: '/api/admin/merges/settings', payload: { autoMergeSafe: false } });
+    const offRes = await app.inject({
+      method: 'PUT',
+      url: '/api/admin/merges/settings',
+      payload: { autoMergeSafe: false },
+    });
     expect(offRes.statusCode).toBe(200);
     expect(offRes.json<{ autoMergeSafe: boolean }>().autoMergeSafe).toBe(false);
 
@@ -1102,7 +1229,11 @@ describe('Refined merge scoring, safety classification & stale pruning', () => {
     expect(scanOff.autoMerged).toBe(0);
 
     // Re-enable autoMergeSafe -> scan({ autoMerge: true }) auto-merges the 2 safe items and leaves 机器女友 pending
-    const onRes = await app.inject({ method: 'PUT', url: '/api/admin/merges/settings', payload: { autoMergeSafe: true } });
+    const onRes = await app.inject({
+      method: 'PUT',
+      url: '/api/admin/merges/settings',
+      payload: { autoMergeSafe: true },
+    });
     expect(onRes.statusCode).toBe(200);
     expect(onRes.json<{ autoMergeSafe: boolean }>().autoMergeSafe).toBe(true);
 

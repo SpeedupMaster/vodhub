@@ -1,9 +1,8 @@
-import { BUILTIN_AD_RULES, isSafeRegexPattern, type AdFilterSettings, type AdRulesOverview } from '@vodhub/shared';
+import { type AdFilterSettings, type AdRulesOverview, BUILTIN_AD_RULES, isSafeRegexPattern } from '@vodhub/shared';
 import { asc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { adRules, sources } from '../db/schema.ts';
 import { AppError } from '../errors.ts';
-import type { FingerprintService } from '../ads/fingerprints.ts';
 import type { HlsProxy } from '../hls/proxy.ts';
 import type { SettingsService } from './settings.ts';
 
@@ -33,11 +32,10 @@ export class AdsAdminService {
     private db: Db,
     private settings: SettingsService,
     private proxy: HlsProxy,
-    private fingerprints: FingerprintService,
   ) {}
 
   async overview(): Promise<AdRulesOverview> {
-    const [settings, hits, rows, fp] = await Promise.all([
+    const [settings, hits, rows] = await Promise.all([
       this.settings.adFilter(),
       this.proxy.hits7d(),
       this.db
@@ -45,7 +43,6 @@ export class AdsAdminService {
         .from(adRules)
         .leftJoin(sources, eq(sources.id, adRules.sourceId))
         .orderBy(asc(adRules.id)),
-      this.fingerprints.counts(),
     ]);
     return {
       settings,
@@ -61,14 +58,12 @@ export class AdsAdminService {
         enabled: r.enabled,
         hits7d: hits.get(`C${r.id}`) ?? 0,
       })),
-      fingerprints: { active: fp.auto + fp.manual, candidates: fp.candidate },
     };
   }
 
   async updateSettings(patch: Partial<AdFilterSettings>) {
     const next = await this.settings.setAdFilter(patch);
     this.proxy.invalidate();
-    if (patch.fingerprintMinVideos != null) await this.fingerprints.reapplyThreshold();
     return next;
   }
 

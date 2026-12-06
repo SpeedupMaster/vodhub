@@ -2,6 +2,7 @@
 import type { FollowItem } from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
 import {
+  type CellState,
   initialWindowStart,
   latestWindowStart,
   nextSeenTarget,
@@ -10,7 +11,6 @@ import {
   totalEpsOf,
   windowCells,
   windowRanges,
-  type CellState,
 } from '../../lib/followWindow.ts';
 
 const props = withDefaults(
@@ -53,7 +53,8 @@ const cells = computed(() =>
 const bars = computed(() => progressBars(props.item.seenEp, latest.value, props.item.freshEps, total.value));
 const ranges = computed(() => (props.touchMode ? windowRanges(total.value, props.pageSize, winStart.value) : []));
 const ratioText = computed(() => {
-  const full = props.item.video.totalEps && props.item.video.totalEps > latest.value ? ` / 全 ${props.item.video.totalEps}` : '';
+  const full =
+    props.item.video.totalEps && props.item.video.totalEps > latest.value ? ` / 全 ${props.item.video.totalEps}` : '';
   return `${props.item.seenEp}/${latest.value}${full}`;
 });
 

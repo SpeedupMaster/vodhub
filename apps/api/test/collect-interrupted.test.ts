@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Collector, type Logger } from '../src/collector/collector.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import { collectRuns, sources } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
 
@@ -17,8 +17,14 @@ afterAll(() => handle.close());
 
 describe('启动时收尾上次没跑完的采集', () => {
   it('“进行中”的记录标成中断，已结束的不动', async () => {
-    const [src] = await handle.db.insert(sources).values({ name: '源甲', apiUrl: 'http://a.invalid/api' }).returning({ id: sources.id });
-    const [running] = await handle.db.insert(collectRuns).values({ sourceId: src!.id, mode: 'full', pages: 204 }).returning();
+    const [src] = await handle.db
+      .insert(sources)
+      .values({ name: '源甲', apiUrl: 'http://a.invalid/api' })
+      .returning({ id: sources.id });
+    const [running] = await handle.db
+      .insert(collectRuns)
+      .values({ sourceId: src!.id, mode: 'full', pages: 204 })
+      .returning();
     const doneAt = new Date('2026-01-01T00:00:00Z');
     const [done] = await handle.db
       .insert(collectRuns)

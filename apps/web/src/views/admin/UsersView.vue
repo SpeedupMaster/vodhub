@@ -1,25 +1,18 @@
 <script setup lang="ts">
 import type { UserAdminItem, UserRole, UsersOverview } from '@vodhub/shared';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '../../api.ts';
 import AdminSheet from '../../components/admin/AdminSheet.vue';
+import { useToast } from '../../composables/useToast.ts';
 import { formatWatchHours, usernameMatchesDeleteConfirm } from '../../lib/adminHelpers.ts';
 import { user as me } from '../../lib/session.ts';
 import { ago } from '../../lib/time.ts';
 
 const data = ref<UsersOverview | null>(null);
 const error = ref('');
-const toast = ref('');
+const { message: toast, show: flash } = useToast(4000);
 const busy = ref<string | null>(null);
 const copyFallback = ref<string | null>(null);
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-onBeforeUnmount(() => clearTimeout(toastTimer));
-
-function flash(msg: string) {
-  toast.value = msg;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toast.value = ''), 4000);
-}
 
 async function refresh() {
   try {
@@ -79,7 +72,8 @@ async function copyText(text: string, what: string) {
 // ---------- 行内二次确认（停用 / 重置密码 / 关闭 2FA） ----------
 type InlineAction = { key: string; kind: 'disable' | 'resetPw' | 'reset2fa' };
 const pendingInline = ref<InlineAction | null>(null);
-const isPending = (key: string, kind: InlineAction['kind']) => pendingInline.value?.key === key && pendingInline.value?.kind === kind;
+const isPending = (key: string, kind: InlineAction['kind']) =>
+  pendingInline.value?.key === key && pendingInline.value?.kind === kind;
 
 const setRole = (u: UserAdminItem, role: UserRole) =>
   act(`u:${u.key}`, async () => {
@@ -94,7 +88,7 @@ const setDisabled = (u: UserAdminItem, disabled: boolean) =>
     return disabled ? `已停用 ${u.displayName}` : `已重新启用 ${u.displayName}`;
   });
 
-const tempPw = ref<{ name: string; username: string; password: string } | null>(null);
+const tempPw = ref<{ name: string; username: string; password: string; created?: boolean } | null>(null);
 const tempPwCopyNote = ref('');
 const resetPassword = (u: UserAdminItem) =>
   act(`u:${u.key}`, async () => {
@@ -103,6 +97,63 @@ const resetPassword = (u: UserAdminItem) =>
     tempPwCopyNote.value = '';
     tempPw.value = { name: u.displayName, username: u.username, password: r.password };
   });
+
+// ---------- 手动添加成员 ----------
+const USERNAME_RE = /^[a-z0-9][a-z0-9_.-]{1,31}$/;
+const createOpen = ref(false);
+const createBusy = ref(false);
+const createError = ref('');
+const createForm = reactive<{ username: string; displayName: string; password: string; role: UserRole }>({
+  username: '',
+  displayName: '',
+  password: '',
+  role: 'user',
+});
+const createUsernameOk = computed(
+  () => !createForm.username || USERNAME_RE.test(createForm.username.trim().toLowerCase()),
+);
+const createPasswordOk = computed(() => !createForm.password || createForm.password.length >= 8);
+const canCreate = computed(
+  () => USERNAME_RE.test(createForm.username.trim().toLowerCase()) && createPasswordOk.value && !createBusy.value,
+);
+
+function openCreate() {
+  pendingInline.value = null;
+  createError.value = '';
+  Object.assign(createForm, { username: '', displayName: '', password: '', role: 'user' as UserRole });
+  createOpen.value = true;
+}
+
+async function submitCreate() {
+  if (!canCreate.value) return;
+  createBusy.value = true;
+  createError.value = '';
+  try {
+    const res = await api.admin.createUser({
+      username: createForm.username.trim().toLowerCase(),
+      displayName: createForm.displayName.trim() || undefined,
+      password: createForm.password || undefined,
+      role: isOwner.value ? createForm.role : 'user',
+    });
+    data.value = res.overview;
+    createOpen.value = false;
+    if (res.generatedPassword) {
+      tempPwCopyNote.value = '';
+      tempPw.value = {
+        name: res.user.displayName,
+        username: res.user.username,
+        password: res.generatedPassword,
+        created: true,
+      };
+    } else {
+      flash(`已添加成员「${res.user.displayName}」`);
+    }
+  } catch (e) {
+    createError.value = (e as Error).message;
+  } finally {
+    createBusy.value = false;
+  }
+}
 
 async function copyTempPassword(pw: string) {
   try {
@@ -123,7 +174,9 @@ const resetTwoFactor = (u: UserAdminItem) =>
 // ---------- 暖黑弹窗确认删除账号（零原生 prompt） ----------
 const deleteTarget = ref<UserAdminItem | null>(null);
 const deleteInput = ref('');
-const deleteMatch = computed(() => (deleteTarget.value ? usernameMatchesDeleteConfirm(deleteInput.value, deleteTarget.value.username) : false));
+const deleteMatch = computed(() =>
+  deleteTarget.value ? usernameMatchesDeleteConfirm(deleteInput.value, deleteTarget.value.username) : false,
+);
 
 function openDelete(u: UserAdminItem) {
   pendingInline.value = null;
@@ -223,9 +276,14 @@ function loginLine(u: UserAdminItem) {
       <section class="cinema-card" aria-labelledby="users-h">
         <div class="card-h">
           <h2 id="users-h">站点成员 <span class="cnt-pill">{{ summary.total }}</span></h2>
-          <span class="end hint">
-            {{ summary.admins }} 位管理员 · {{ summary.twoFactor }}/{{ summary.total }} 开启两步验证
-          </span>
+          <div class="end">
+            <span class="hint">
+              {{ summary.admins }} 位管理员 · {{ summary.twoFactor }}/{{ summary.total }} 开启两步验证
+            </span>
+            <button v-if="data.authRequired" type="button" class="btn small primary" @click="openCreate">
+              + 添加成员
+            </button>
+          </div>
         </div>
 
         <ul class="c-list">
@@ -321,8 +379,78 @@ function loginLine(u: UserAdminItem) {
       </section>
     </template>
 
+    <!-- 手动添加成员弹窗 -->
+    <AdminSheet
+      :open="createOpen"
+      title="添加成员"
+      subtitle="手动创建成员账号；密码留空时会自动生成一次性随机密码"
+      :width="460"
+      @close="createOpen = false"
+    >
+      <form id="create-user-form" class="del-form" @submit.prevent="submitCreate">
+        <label class="field">
+          用户名
+          <input
+            v-model="createForm.username"
+            class="input mono"
+            type="text"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="例如 alice"
+            required
+            :aria-invalid="!createUsernameOk"
+          />
+          <span class="small" :class="createUsernameOk ? 'faint' : 'bad-t'">
+            2–32 位小写字母、数字或 _ . -，以字母或数字开头
+          </span>
+        </label>
+        <label class="field">
+          显示名（可选）
+          <input v-model="createForm.displayName" class="input" type="text" maxlength="20" placeholder="留空默认使用用户名" />
+        </label>
+        <label v-if="isOwner" class="field">
+          角色
+          <select v-model="createForm.role" class="input">
+            <option value="user">普通成员</option>
+            <option value="admin">管理员</option>
+          </select>
+        </label>
+        <label class="field">
+          初始密码（可选）
+          <input
+            v-model="createForm.password"
+            class="input"
+            type="password"
+            autocomplete="new-password"
+            placeholder="留空则自动生成随机密码"
+            :aria-invalid="!createPasswordOk"
+          />
+          <span class="small" :class="createPasswordOk ? 'faint' : 'bad-t'">
+            {{ createPasswordOk ? '手填时至少 8 位；留空将在创建后显示一次随机密码' : '密码至少 8 位' }}
+          </span>
+        </label>
+        <p v-if="createError" class="error-box" role="alert">{{ createError }}</p>
+      </form>
+      <template #footer>
+        <span></span>
+        <div class="row">
+          <button type="button" class="btn small ghost" @click="createOpen = false">取消</button>
+          <button type="submit" form="create-user-form" class="btn small primary" :disabled="!canCreate">
+            {{ createBusy ? '创建中…' : '创建账号' }}
+          </button>
+        </div>
+      </template>
+    </AdminSheet>
+
     <!-- 临时密码弹窗 -->
-    <AdminSheet :open="!!tempPw" :title="tempPw ? `${tempPw.name} 的新临时密码` : ''" subtitle="此密码只显示这一次，请尽快发给对方并在账号页修改" :width="440" @close="tempPw = null">
+    <AdminSheet
+      :open="!!tempPw"
+      :title="tempPw ? (tempPw.created ? `已创建「${tempPw.name}」并生成初始密码` : `${tempPw.name} 的新临时密码`) : ''"
+      subtitle="此密码只显示这一次，请尽快发给对方并在账号页修改"
+      :width="440"
+      @close="tempPw = null"
+    >
       <template v-if="tempPw">
         <p class="small" style="margin: 0">用户名：<span class="mono">{{ tempPw.username }}</span></p>
         <div class="code-box mono">{{ tempPw.password }}</div>
@@ -401,6 +529,7 @@ function loginLine(u: UserAdminItem) {
 .u-stats b { color: var(--text-2); font-weight: 500; }
 .small { font-size: 12.5px; }
 .warn-t { color: var(--warn); }
+.bad-t { color: var(--bad-text); }
 .u-ops { margin-left: auto; }
 
 .code-box {

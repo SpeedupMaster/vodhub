@@ -1,23 +1,17 @@
 <script setup lang="ts">
 import type { AdDebugResult, AdGroupReport, AdRuleItem, AdRulesOverview, SourceSummary } from '@vodhub/shared';
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { api, type AdRuleInput } from '../../api.ts';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { type AdRuleInput, api } from '../../api.ts';
 import AdminSheet from '../../components/admin/AdminSheet.vue';
-import { computeAdHits7d, visibleBuiltinAdRules } from '../../lib/adminHelpers.ts';
+import { useToast } from '../../composables/useToast.ts';
+import { computeAdHits7d } from '../../lib/adminHelpers.ts';
 
 const overview = ref<AdRulesOverview | null>(null);
 const sources = ref<SourceSummary[]>([]);
 const error = ref('');
-const toast = ref('');
+const { message: toast, show: flash } = useToast(3500);
 const activeTab = ref<'rules' | 'debug'>('rules');
 const deleteConfirmId = ref<number | null>(null);
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-
-function flash(msg: string) {
-  toast.value = msg;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toast.value = ''), 3500);
-}
 
 async function refresh() {
   try {
@@ -33,9 +27,8 @@ onMounted(async () => {
   await refresh();
   if (overview.value) dbg.threshold = overview.value.settings.threshold;
 });
-onBeforeUnmount(() => clearTimeout(toastTimer));
 
-const builtinRules = computed(() => (overview.value ? visibleBuiltinAdRules(overview.value.builtin) : []));
+const builtinRules = computed(() => overview.value?.builtin ?? []);
 const enabledCustomCount = computed(() => overview.value?.rules.filter((r) => r.enabled).length ?? 0);
 const hits7d = computed(() => (overview.value ? computeAdHits7d(overview.value.builtin, overview.value.rules) : 0));
 
@@ -100,7 +93,17 @@ function openRule(r?: AdRuleItem) {
   Object.assign(
     ruleForm,
     emptyRule(),
-    r ? { id: r.id, name: r.name, kind: r.kind, pattern: r.pattern, points: r.points, sourceId: r.sourceId, enabled: r.enabled } : {},
+    r
+      ? {
+          id: r.id,
+          name: r.name,
+          kind: r.kind,
+          pattern: r.pattern,
+          points: r.points,
+          sourceId: r.sourceId,
+          enabled: r.enabled,
+        }
+      : {},
   );
   ruleError.value = '';
   ruleOpen.value = true;
@@ -176,7 +179,12 @@ function step(delta: number) {
 type Verdict = 'removed' | 'partial' | 'edge' | 'kept';
 const verdictOf = (g: AdGroupReport): Verdict =>
   g.removed.length === g.count ? 'removed' : g.removed.length > 0 ? 'partial' : g.edge && g.score > 0 ? 'edge' : 'kept';
-const verdictText: Record<Verdict, string> = { removed: '移除', partial: '部分移除', edge: '保留（首尾保护）', kept: '保留' };
+const verdictText: Record<Verdict, string> = {
+  removed: '移除',
+  partial: '部分移除',
+  edge: '保留（首尾保护）',
+  kept: '保留',
+};
 const groups = computed(() => {
   const r = result.value?.report;
   if (!r) return [];

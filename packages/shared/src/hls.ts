@@ -135,7 +135,10 @@ export function parsePlaylist(text: string, baseUrl: string): Playlist {
       if (name === '#EXTINF') {
         const body = line.slice('#EXTINF:'.length);
         const comma = body.indexOf(',');
-        extinf = { duration: Number.parseFloat(comma === -1 ? body : body.slice(0, comma)) || 0, title: comma === -1 ? '' : body.slice(comma + 1) };
+        extinf = {
+          duration: Number.parseFloat(comma === -1 ? body : body.slice(0, comma)) || 0,
+          title: comma === -1 ? '' : body.slice(comma + 1),
+        };
         continue;
       }
       const fixed = line.includes('URI="') ? mapTagUri(line, abs) : line;
@@ -180,14 +183,9 @@ export interface AdFilterOptions {
   /** 移除时长超过全片的这个比例时判定为异常，不过滤 */
   maxRemoveRatio?: number;
   rules?: CustomAdRule[];
-  /** R6 指纹库：返回 true 表示这个分片已被认定为广告（参数是 adSegmentKey 的结果） */
-  fingerprint?: (key: string) => boolean;
 }
 
-export type BuiltinRuleId = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6';
-
-/** R6 指纹库计分 */
-export const FINGERPRINT_POINTS = 100;
+export type BuiltinRuleId = 'R1' | 'R2' | 'R3' | 'R4' | 'R5';
 
 export const BUILTIN_AD_RULES: { id: BuiltinRuleId; name: string; points: number; desc: string }[] = [
   { id: 'R1', name: '路径与正片不同', points: 40, desc: '段内分片的目录（数字归一后）都和正片主目录不同' },
@@ -195,18 +193,7 @@ export const BUILTIN_AD_RULES: { id: BuiltinRuleId; name: string; points: number
   { id: 'R3', name: '插入段时长短', points: 20, desc: '非首尾段，总时长在 3–60 秒之间' },
   { id: 'R4', name: '前后正片序号连续', points: 30, desc: '这一段前后两个分片的文件序号相差 1，说明它是被插进去的' },
   { id: 'R5', name: '分片时长异常', points: 10, desc: '段内有分片时长和正片的常见时长不同' },
-  { id: 'R6', name: '指纹库', points: FINGERPRINT_POINTS, desc: '分片地址在指纹库里：同一分片出现在多部不同影片中，或被手动标记为广告' },
 ];
-
-/** 分片指纹：域名（小写、去端口）+ 路径，不含查询参数。同一条广告插进不同影片时地址通常完全相同 */
-export function adSegmentKey(uri: string): string {
-  try {
-    const u = new URL(uri);
-    return `${u.hostname.toLowerCase()}${u.pathname}`;
-  } catch {
-    return uri.split(/[?#]/)[0]!;
-  }
-}
 
 export interface AdRuleHit {
   rule: string;
@@ -559,20 +546,13 @@ export function analyzeAds(playlist: MediaPlaylist, opts: AdFilterOptions = {}):
     const isMainDir = mainDir != null && dirs.some((d) => d === mainDir);
     const removed: number[] = [];
 
-    // 指纹库和自定义规则：分片级别命中
-    const customHit = new Set<number>();
-    if (opts.fingerprint) {
-      const matched = g.map((s, i) => (opts.fingerprint!(adSegmentKey(s.uri)) ? from + i : -1)).filter((i) => i >= 0);
-      if (matched.length) {
-        hits.push({ rule: 'R6', points: FINGERPRINT_POINTS, detail: `${matched.length} 个分片在指纹库中` });
-        matched.forEach((i) => customHit.add(i));
-      }
-    }
+    // 自定义规则：分片级别命中并累加该分片的自定义规则分值
+    const customSegScore = new Map<number, number>();
     for (const { rule, test } of rules) {
       const matched = g.map((s, i) => (test!(s.uri) ? from + i : -1)).filter((i) => i >= 0);
       if (matched.length) {
         hits.push({ rule: `C${rule.id}`, points: rule.points, detail: rule.name });
-        matched.forEach((i) => customHit.add(i));
+        for (const i of matched) customSegScore.set(i, (customSegScore.get(i) ?? 0) + rule.points);
       }
     }
 
@@ -593,11 +573,28 @@ export function analyzeAds(playlist: MediaPlaylist, opts: AdFilterOptions = {}):
     const score = hits.reduce((s, h) => s + h.points, 0);
     if (!edge && ranges.length > 1 && score >= threshold) {
       for (let i = from; i < to; i++) removed.push(i);
-    } else if (customHit.size) {
-      // 首尾段可能是片头片尾，只删被指纹库或自定义规则点名的分片
-      removed.push(...[...customHit].sort((a, b) => a - b));
+    } else if (customSegScore.size) {
+      // 首尾段或单段列表：只有该分片命中的自定义规则累加分达到阈值才移除
+      const hitSegs = [...customSegScore.entries()]
+        .filter(([, pts]) => pts >= threshold)
+        .map(([i]) => i)
+        .sort((a, b) => a - b);
+      removed.push(...hitSegs);
     }
-    return { index, start: from, count: g.length, durationSec, dir: dirs[0] ?? '', host: hosts[0] ?? '', sample: g[0]?.uri ?? '', edge, isMainDir, hits, score, removed };
+    return {
+      index,
+      start: from,
+      count: g.length,
+      durationSec,
+      dir: dirs[0] ?? '',
+      host: hosts[0] ?? '',
+      sample: g[0]?.uri ?? '',
+      edge,
+      isMainDir,
+      hits,
+      score,
+      removed,
+    };
   });
 
   const removedIdx = new Set(groups.flatMap((g) => g.removed));

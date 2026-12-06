@@ -1,8 +1,8 @@
-import { speedKey, type PlayCandidate } from '@vodhub/shared';
-import { computed, onBeforeUnmount, ref, type Ref } from 'vue';
+import { type PlayCandidate, speedKey } from '@vodhub/shared';
+import { computed, onBeforeUnmount, type Ref, ref } from 'vue';
 import { loadSpeeds, saveSpeed } from '../lib/linePrefs.ts';
-import { pickProbeCandidates, shouldAutoSwitchToProbed, type FasterCandidate } from '../lib/playMode.ts';
-import { measure, speedText, type SpeedResult } from '../lib/speedtest.ts';
+import { type FasterCandidate, pickProbeCandidates, shouldAutoSwitchToProbed } from '../lib/playMode.ts';
+import { measure, type SpeedResult, speedText } from '../lib/speedtest.ts';
 
 export function speedLabel(r: SpeedResult | 'pending'): string {
   if (r === 'pending') return '测速中…';

@@ -92,7 +92,13 @@ export async function drawYearCard(d: YearReview): Promise<Blob> {
   const days = d.totals.seconds / 86400;
   ctx.font = `400 28px ${t.sans}`;
   ctx.fillStyle = t.text2;
-  ctx.fillText(days >= 1 ? `相当于不吃不睡连看 ${days.toFixed(1)} 天` : `平均每个观看日 ${Math.round(d.totals.seconds / 60 / Math.max(1, d.totals.activeDays))} 分钟`, PAD, 528);
+  ctx.fillText(
+    days >= 1
+      ? `相当于不吃不睡连看 ${days.toFixed(1)} 天`
+      : `平均每个观看日 ${Math.round(d.totals.seconds / 60 / Math.max(1, d.totals.activeDays))} 分钟`,
+    PAD,
+    528,
+  );
 
   // 四个数字
   const kpis: [string, string][] = [

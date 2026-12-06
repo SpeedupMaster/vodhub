@@ -34,7 +34,9 @@ export function registerCatalogRoutes(app: FastifyInstance, ctx: AppContext) {
   });
 
   app.get('/api/search', async (req) => {
-    const q = z.object({ q: z.string().max(50).default(''), page, pageSize: z.coerce.number().int().min(1).max(60).default(24) }).parse(req.query);
+    const q = z
+      .object({ q: z.string().max(50).default(''), page, pageSize: z.coerce.number().int().min(1).max(60).default(24) })
+      .parse(req.query);
     return catalog.search(q.q, q.page, q.pageSize, await users.hiddenCategories(req.userKey));
   });
 
@@ -54,15 +56,27 @@ export function registerCatalogRoutes(app: FastifyInstance, ctx: AppContext) {
   // 更新日历
   app.get('/api/calendar', async (req) => {
     const q = z
-      .object({ scope: z.enum(['following', 'all']).default('following'), offset: z.coerce.number().int().min(-8).max(4).default(0) })
+      .object({
+        scope: z.enum(['following', 'all']).default('following'),
+        offset: z.coerce.number().int().min(-8).max(4).default(0),
+      })
       .parse(req.query);
-    return calendar.week(req.userKey, q.scope, q.offset, await users.timezone(req.userKey), await users.hiddenCategories(req.userKey));
+    return calendar.week(
+      req.userKey,
+      q.scope,
+      q.offset,
+      await users.timezone(req.userKey),
+      await users.hiddenCategories(req.userKey),
+    );
   });
 
   // 海报 / 背景图代理
   app.get('/api/img/:kind/:id', { logLevel: 'warn' }, async (req, reply) => {
     const p = z.object({ kind: z.enum(['poster', 'backdrop']), id }).parse(req.params);
-    const q = z.object({ w: z.coerce.number().int().min(1).max(4000).optional() }).passthrough().parse(req.query);
+    const q = z
+      .object({ w: z.coerce.number().int().min(1).max(4000).optional() })
+      .passthrough()
+      .parse(req.query);
     if (!images.enabled) {
       const url = await images.redirect(p.kind, p.id);
       return url ? reply.redirect(url, 302) : reply.code(404).send({ error: '没有图片' });
@@ -73,6 +87,7 @@ export function registerCatalogRoutes(app: FastifyInstance, ctx: AppContext) {
     return reply
       .header('content-type', img.contentType)
       .header('cache-control', 'private, max-age=2592000, immutable')
+      .header('x-content-type-options', 'nosniff')
       .header('etag', img.etag)
       .send(createReadStream(img.file));
   });

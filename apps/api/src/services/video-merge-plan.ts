@@ -1,5 +1,5 @@
-import { normalizeTitle, stripVersionSuffix, type MergeFieldOrigin, type MergePreview } from '@vodhub/shared';
-import { titlePinyin } from '../collector/collector.ts';
+import { type MergeFieldOrigin, type MergePreview, normalizeTitle, stripVersionSuffix } from '@vodhub/shared';
+import { titlePinyin } from '../collector/pinyin.ts';
 import type { videos } from '../db/schema.ts';
 
 export type MergeableVideo = Pick<
@@ -52,7 +52,8 @@ export interface MergePlanResult {
 const PLACEHOLDER_RE = /^(暂无|未知|内详|不详|其他|其它|无|佚名|群星|n\/a|none|unknown|null|-+|—+|\/+)$/i;
 const DELIM_RE = /[,，/／、|｜;；]+/;
 const SPACE_PEOPLE_SPLIT_RE = /\s{2,}|(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu;
-const MOVIE_REMARK_RE = /(?:^|[\s/·\-])(hd|bd|4k|1080p|720p|2160p|tc|ts|正片|超清|高清|蓝光|抢先|枪版|国语中字|中字|未删减)(?:$|[\s/·\-])/i;
+const MOVIE_REMARK_RE =
+  /(?:^|[\s/·-])(hd|bd|4k|1080p|720p|2160p|tc|ts|正片|超清|高清|蓝光|抢先|枪版|国语中字|中字|未删减)(?:$|[\s/·-])/i;
 const SERIES_REMARK_RE = /(第\s*\d+\s*[集话期]|全\s*\d+\s*[集话期]|更新至\s*\d+)/i;
 const SEASON_ONE_NORM_RE = /(?:第1[季部]|season1)$/i;
 const MEDIUM_SUFFIX_NORM_RE = /(?:动态漫画|动态漫|动画版|动漫版)$/;
@@ -178,7 +179,18 @@ export function pickBestCategory(input: {
   fromWeight: number;
   slugById: Map<number, string>;
 }): { categoryId: number | null; from: MergeFieldOrigin } {
-  const { targetCatId, fromCatId, targetTmdbType, fromTmdbType, maxLatestEp, targetRemarks, fromRemarks, targetWeight, fromWeight, slugById } = input;
+  const {
+    targetCatId,
+    fromCatId,
+    targetTmdbType,
+    fromTmdbType,
+    maxLatestEp,
+    targetRemarks,
+    fromRemarks,
+    targetWeight,
+    fromWeight,
+    slugById,
+  } = input;
   if (targetCatId === fromCatId) return { categoryId: targetCatId, from: 'same' };
   if (targetCatId == null && fromCatId != null) return { categoryId: fromCatId, from: 'video' };
   if (fromCatId == null || targetCatId == null) return { categoryId: targetCatId, from: 'target' };
@@ -251,7 +263,11 @@ function plainTextLen(raw: string | null): number {
   return raw.replace(/<[^>]*>/g, '').replace(/\s+/g, '').length;
 }
 
-export function planMergedMetadata(target: MergeableVideo, from: MergeableVideo, ctx: MergePlanContext): MergePlanResult {
+export function planMergedMetadata(
+  target: MergeableVideo,
+  from: MergeableVideo,
+  ctx: MergePlanContext,
+): MergePlanResult {
   const titlePick = pickBestTitle(target, from);
   const maxLatestEp =
     ctx.maxLatestEp !== undefined
@@ -358,7 +374,11 @@ export function planMergedMetadata(target: MergeableVideo, from: MergeableVideo,
 
   // 别名与拼音
   const aliases = [
-    ...new Set([...target.aliases, ...from.aliases, target.title, from.title].map((a) => a?.trim()).filter((a): a is string => Boolean(a) && a !== titlePick.title)),
+    ...new Set(
+      [...target.aliases, ...from.aliases, target.title, from.title]
+        .map((a) => a?.trim())
+        .filter((a): a is string => Boolean(a) && a !== titlePick.title),
+    ),
   ];
 
   const patch: Partial<typeof videos.$inferInsert> = {
@@ -433,8 +453,10 @@ export function planMergedMetadata(target: MergeableVideo, from: MergeableVideo,
 export function classifyMergeSafety(input: {
   score: number | null;
   reasons: string[];
-  target: Pick<MergeableVideo, 'year' | 'tmdbStatus' | 'tmdbId' | 'doubanId'> & Partial<Pick<MergeableVideo, 'categoryId' | 'latestEp'>>;
-  video: Pick<MergeableVideo, 'year' | 'tmdbStatus' | 'tmdbId' | 'doubanId'> & Partial<Pick<MergeableVideo, 'categoryId' | 'latestEp'>>;
+  target: Pick<MergeableVideo, 'year' | 'tmdbStatus' | 'tmdbId' | 'doubanId'> &
+    Partial<Pick<MergeableVideo, 'categoryId' | 'latestEp'>>;
+  video: Pick<MergeableVideo, 'year' | 'tmdbStatus' | 'tmdbId' | 'doubanId'> &
+    Partial<Pick<MergeableVideo, 'categoryId' | 'latestEp'>>;
 }): { safe: boolean; cautionReasons: string[] } {
   const { score, reasons, target, video } = input;
   const cautionReasons: string[] = [];
@@ -461,7 +483,8 @@ export function classifyMergeSafety(input: {
     target.latestEp != null &&
     video.latestEp != null &&
     Math.min(target.latestEp, video.latestEp) >= 2 &&
-    Math.abs(target.latestEp - video.latestEp) <= Math.max(2, Math.round(Math.max(target.latestEp, video.latestEp) * 0.05));
+    Math.abs(target.latestEp - video.latestEp) <=
+      Math.max(2, Math.round(Math.max(target.latestEp, video.latestEp) * 0.05));
 
   const exactTitle = reasons.some(
     (r) =>
@@ -488,15 +511,15 @@ export function classifyMergeSafety(input: {
 
   const sameDouban = score >= 1 || reasons.includes('豆瓣 ID 相同');
   const yearCompatible =
-    target.year == null ||
-    video.year == null ||
-    target.year === video.year ||
-    (sameCategory && yearDiff === 1);
+    target.year == null || video.year == null || target.year === video.year || (sameCategory && yearDiff === 1);
 
   if (
     sameDouban ||
     (exactTitle && (yearCompatible || yearDriftCorroborated)) ||
-    (mediumVariantTitle && sameCategory && (yearCompatible || yearDriftCorroborated) && (crewOverlap || mediumEpMatch)) ||
+    (mediumVariantTitle &&
+      sameCategory &&
+      (yearCompatible || yearDriftCorroborated) &&
+      (crewOverlap || mediumEpMatch)) ||
     (score >= 0.8 && crewOverlap)
   ) {
     return { safe: true, cautionReasons: [] };

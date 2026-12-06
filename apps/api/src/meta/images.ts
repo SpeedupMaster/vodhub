@@ -8,7 +8,7 @@ import type { Db } from '../db/client.ts';
 import { sources, videoSources, videos } from '../db/schema.ts';
 import { AppError } from '../errors.ts';
 import { TtlLruCache } from '../lib/lru.ts';
-import { isPrivateAddress, safeFetch, type LookupFn } from '../net/safe-fetch.ts';
+import { isPrivateAddress, type LookupFn, safeFetch } from '../net/safe-fetch.ts';
 import type { TmdbService } from './tmdb.ts';
 
 export { isPrivateAddress, type LookupFn };
@@ -20,8 +20,16 @@ const DEFAULT_WIDTH: Record<ImageKind, number> = { poster: 600, backdrop: 1920 }
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const FAIL_TTL_MS = 3600_000;
+const STATS_CACHE_TTL_MS = 60_000;
+const STAT_CONCURRENCY = 32;
 const TIMEOUT_MS = 15_000;
-const EXT: Record<string, string> = { 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/avif': 'avif' };
+const EXT: Record<string, string> = {
+  'image/webp': 'webp',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+};
 const TYPES = Object.fromEntries(Object.entries(EXT).map(([t, e]) => [e, t]));
 
 export interface ImageResult {
@@ -43,7 +51,11 @@ function sniff(buf: Uint8Array): string | null {
   return null;
 }
 
-type Sharp = (input: Buffer) => { resize(o: object): ReturnType<Sharp>; webp(o: object): ReturnType<Sharp>; toBuffer(): Promise<Buffer> };
+type Sharp = (input: Buffer) => {
+  resize(o: object): ReturnType<Sharp>;
+  webp(o: object): ReturnType<Sharp>;
+  toBuffer(): Promise<Buffer>;
+};
 let sharpLoader: Promise<Sharp | null> | null = null;
 /** sharp 是可选依赖：装了就缩放并转成 WebP，没装就原样缓存 */
 function loadSharp(): Promise<Sharp | null> {
@@ -65,6 +77,7 @@ export class ImageService {
   private now: () => number;
   private log?: Logger;
   private lastCleanup = 0;
+  private statsCache: { at: number; files: number; bytes: number } | null = null;
 
   constructor(
     private db: Db,
@@ -101,7 +114,11 @@ export class ImageService {
   }
 
   /** 这部影片这种图的候选原图地址（按优先级） */
-  async candidates(kind: ImageKind, videoId: number, width?: number): Promise<{ urls: string[]; headers: Record<string, string> } | null> {
+  async candidates(
+    kind: ImageKind,
+    videoId: number,
+    width?: number,
+  ): Promise<{ urls: string[]; headers: Record<string, string> } | null> {
     const [v] = await this.db
       .select({ poster: videos.poster, tmdbPoster: videos.tmdbPoster, backdrop: videos.backdrop })
       .from(videos)
@@ -132,6 +149,7 @@ export class ImageService {
     const w = ImageService.snapWidth(kind, width);
     const c = await this.candidates(kind, videoId, w);
     if (!c || c.urls.length === 0) return null;
+    const tmdbBase = await this.tmdb.imageBase();
     for (const url of c.urls) {
       const key = createHash('sha256').update(url).digest('hex').slice(0, 32) + '-' + w;
       const hit = await this.cached(key);
@@ -139,7 +157,8 @@ export class ImageService {
       if (this.failed.has(url)) continue;
       let p = this.inflight.get(key);
       if (!p) {
-        p = this.download(kind, url, key, w, url.startsWith('https://image.tmdb.org') ? {} : c.headers).finally(() => this.inflight.delete(key));
+        const isTmdb = url.startsWith(`${tmdbBase}/`) || url.startsWith('https://image.tmdb.org/');
+        p = this.download(kind, url, key, w, isTmdb ? {} : c.headers).finally(() => this.inflight.delete(key));
         this.inflight.set(key, p);
       }
       const r = await p;
@@ -166,7 +185,13 @@ export class ImageService {
     return null;
   }
 
-  private async download(kind: ImageKind, url: string, key: string, w: number, headers: Record<string, string>): Promise<ImageResult | null> {
+  private async download(
+    kind: ImageKind,
+    url: string,
+    key: string,
+    w: number,
+    headers: Record<string, string>,
+  ): Promise<ImageResult | null> {
     try {
       const { body, type } = await this.fetchImage(url, headers);
       let out = body;
@@ -186,6 +211,7 @@ export class ImageService {
       const tmp = `${file}.${process.pid}.tmp`;
       await writeFile(tmp, out);
       await rename(tmp, file);
+      this.statsCache = null;
       if (this.now() - this.lastCleanup > 600_000) {
         this.lastCleanup = this.now();
         void this.cleanup().catch(() => {});
@@ -202,7 +228,11 @@ export class ImageService {
     const res = await safeFetch(
       url,
       {
-        headers: { 'user-agent': 'Mozilla/5.0 (VodHub image proxy)', accept: 'image/avif,image/webp,image/*;q=0.8', ...headers },
+        headers: {
+          'user-agent': 'Mozilla/5.0 (VodHub image proxy)',
+          accept: 'image/avif,image/webp,image/*;q=0.8',
+          ...headers,
+        },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       },
       {
@@ -229,25 +259,36 @@ export class ImageService {
       chunks.push(value);
     }
     const body = Buffer.concat(chunks);
-    const declared = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-    const type = sniff(body) ?? (EXT[declared] ? declared : null);
+    const type = sniff(body);
     if (!type) throw new ImageError('不是图片');
     return { body, type };
   }
 
   async stats() {
+    if (this.statsCache && this.now() - this.statsCache.at < STATS_CACHE_TTL_MS) {
+      return { files: this.statsCache.files, bytes: this.statsCache.bytes };
+    }
     const files = await this.list();
-    return { files: files.length, bytes: files.reduce((s, f) => s + f.size, 0) };
+    const res = { files: files.length, bytes: files.reduce((s, f) => s + f.size, 0) };
+    this.statsCache = { at: this.now(), ...res };
+    return res;
   }
 
   private async list() {
-    const names = await readdir(this.opts.dir).catch(() => [] as string[]);
+    const names = (await readdir(this.opts.dir).catch(() => [] as string[])).filter((n) =>
+      /^[0-9a-f]{32}-\d+\.\w+$/.test(n),
+    );
     const out: { file: string; size: number; mtime: number }[] = [];
-    for (const n of names) {
-      if (!/^[0-9a-f]{32}-\d+\.\w+$/.test(n)) continue;
-      const st = await stat(join(this.opts.dir, n)).catch(() => null);
-      if (st) out.push({ file: join(this.opts.dir, n), size: st.size, mtime: st.mtimeMs });
-    }
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(STAT_CONCURRENCY, names.length) }, async () => {
+      while (idx < names.length) {
+        const n = names[idx++]!;
+        const file = join(this.opts.dir, n);
+        const st = await stat(file).catch(() => null);
+        if (st) out.push({ file, size: st.size, mtime: st.mtimeMs });
+      }
+    });
+    await Promise.all(workers);
     return out;
   }
 
@@ -264,6 +305,7 @@ export class ImageService {
       total -= f.size;
       removed++;
     }
+    if (removed > 0) this.statsCache = null;
     return removed;
   }
 
@@ -272,6 +314,7 @@ export class ImageService {
     const files = await this.list();
     for (const f of files) await rm(f.file, { force: true });
     this.failed.clear();
+    this.statsCache = null;
     return files.length;
   }
 

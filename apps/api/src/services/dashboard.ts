@@ -11,7 +11,8 @@ import type { MergeService } from './merges.ts';
 
 const HOUR = 3600_000;
 
-const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+const hhmm = (iso: string) =>
+  new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 
 export class DashboardService {
   constructor(
@@ -32,7 +33,7 @@ export class DashboardService {
     const enabled = allSources.filter((s) => s.enabled);
 
     const day = today.toLocaleDateString('sv-SE');
-    const [[videoCount], [updated], reports, [ads], [fp]] = await Promise.all([
+    const [[videoCount], [updated], reports, [ads]] = await Promise.all([
       this.db.select({ n: sql<number>`count(*)::int` }).from(videos),
       this.db.select({ n: sql<number>`count(*)::int` }).from(videos).where(gte(videos.updatedAt, today)),
       this.db
@@ -44,10 +45,6 @@ export class DashboardService {
         .select({ n: adRuleHits.hits })
         .from(adRuleHits)
         .where(and(eq(adRuleHits.day, day), eq(adRuleHits.rule, AD_GROUPS_KEY))),
-      this.db
-        .select({ n: adRuleHits.hits })
-        .from(adRuleHits)
-        .where(and(eq(adRuleHits.day, day), eq(adRuleHits.rule, 'R6'))),
     ]);
     const okN = reports.find((r) => r.kind === 'ok')?.n ?? 0;
     const failN = reports.find((r) => r.kind === 'fail')?.n ?? 0;
@@ -63,7 +60,13 @@ export class DashboardService {
             total: sql<number>`count(*)::int`,
           })
           .from(healthChecks)
-          .where(and(inArray(healthChecks.sourceId, ids), gte(healthChecks.checkedAt, since24h), inArray(healthChecks.layer, ['api', 'play'])))
+          .where(
+            and(
+              inArray(healthChecks.sourceId, ids),
+              gte(healthChecks.checkedAt, since24h),
+              inArray(healthChecks.layer, ['api', 'play']),
+            ),
+          )
           .groupBy(healthChecks.sourceId, sql`2`)
       : [];
     const uptime = enabled.map((s) => {
@@ -95,24 +98,54 @@ export class DashboardService {
           sourceId: s.id,
         });
       } else if (h.status === 'degraded' || h.status === 'down') {
-        todos.push({ kind: 'degraded', text: `${s.name} 健康分 ${h.score}`, sub: h.status === 'down' ? '不可用，播放时排在最后' : '降级，播放优先级降低', href, sourceId: s.id });
+        todos.push({
+          kind: 'degraded',
+          text: `${s.name} 健康分 ${h.score}`,
+          sub: h.status === 'down' ? '不可用，播放时排在最后' : '降级，播放优先级降低',
+          href,
+          sourceId: s.id,
+        });
       }
-      if (h.stale) todos.push({ kind: 'stale', text: `${s.name} 已停更`, sub: `超过 48 小时没有新数据`, href, sourceId: s.id });
+      if (h.stale)
+        todos.push({ kind: 'stale', text: `${s.name} 已停更`, sub: `超过 48 小时没有新数据`, href, sourceId: s.id });
       // 没绑定的分类就是“不采集”，是有意的设置；只有一个都没绑、这个源什么都采不到时才提醒
       if (s.categoriesTotal > 0 && s.categoriesMapped === 0)
-        todos.push({ kind: 'categories', text: `${s.name} 没有绑定任何分类`, sub: '这个源什么都不会采集，去绑定分类', href, sourceId: s.id });
+        todos.push({
+          kind: 'categories',
+          text: `${s.name} 没有绑定任何分类`,
+          sub: '这个源什么都不会采集，去绑定分类',
+          href,
+          sourceId: s.id,
+        });
     }
 
     const pendingMerges = (await this.extra.merges?.pendingCount()) ?? 0;
     if (pendingMerges > 0)
-      todos.push({ kind: 'merge', text: `${pendingMerges} 条影片待确认合并`, sub: '片名相似但没有自动合并，需要人工确认', href: '/admin/videos?tab=merge' });
+      todos.push({
+        kind: 'merge',
+        text: `${pendingMerges} 条影片待确认合并`,
+        sub: '片名相似但没有自动合并，需要人工确认',
+        href: '/admin/videos?tab=merge',
+      });
     for (const t of this.tasks.list()) {
-      if (t.lastError) todos.push({ kind: 'task', text: `${t.label}失败`, sub: t.lastError.slice(0, 80), href: '/admin', task: t.name });
+      if (t.lastError)
+        todos.push({
+          kind: 'task',
+          text: `${t.label}失败`,
+          sub: t.lastError.slice(0, 80),
+          href: '/admin',
+          task: t.name,
+        });
     }
     if (this.extra.backups) {
       const age = await this.extra.backups.ageHours();
       if (age == null || age > 48)
-        todos.push({ kind: 'backup', text: age == null ? '还没有数据库备份' : `已经 ${Math.floor(age / 24)} 天没有备份`, sub: '在“系统与备份”里可以立即备份', href: '/admin/system' });
+        todos.push({
+          kind: 'backup',
+          text: age == null ? '还没有数据库备份' : `已经 ${Math.floor(age / 24)} 天没有备份`,
+          sub: '在“系统与备份”里可以立即备份',
+          href: '/admin/system',
+        });
     }
 
     const groups = ads?.n ?? 0;
@@ -126,7 +159,6 @@ export class DashboardService {
         playFailRate24h: okN + failN ? failN / (okN + failN) : null,
         playReports24h: okN + failN,
         adGroupsToday: groups,
-        fingerprintShareToday: groups ? Math.min(1, (fp?.n ?? 0) / groups) : null,
       },
       uptime,
       runs: await this.admin.runs(6),

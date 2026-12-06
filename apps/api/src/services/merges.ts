@@ -1,8 +1,5 @@
 import { createHash } from 'node:crypto';
 import {
-  normalizeTitle,
-  seasonOf,
-  titleSimilarity,
   type MergeBatchResult,
   type MergeCandidateItem,
   type MergeCandidateList,
@@ -10,8 +7,12 @@ import {
   type MergeScanResult,
   type MergeSettings,
   type MergeSide,
+  normalizeTitle,
+  seasonOf,
+  titleSimilarity,
 } from '@vodhub/shared';
 import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
+import { chunk } from '../db/batch.ts';
 import type { Db } from '../db/client.ts';
 import { categories, mergeCandidates, sources, videoSources, videos } from '../db/schema.ts';
 import type { SettingsService } from './settings.ts';
@@ -119,7 +120,8 @@ export function scorePair(a: VideoRow, b: VideoRow): { score: number; title: num
     title = Math.max(title, 0.9);
     reasons.push('片名拼音相同（繁简或同音字）');
   } else {
-    const [short, long] = a.titleNorm.length <= b.titleNorm.length ? [a.titleNorm, b.titleNorm] : [b.titleNorm, a.titleNorm];
+    const [short, long] =
+      a.titleNorm.length <= b.titleNorm.length ? [a.titleNorm, b.titleNorm] : [b.titleNorm, a.titleNorm];
     const sLen = [...short].length;
     const lLen = [...long].length;
     const ratio = lLen > 0 ? sLen / lLen : 0;
@@ -157,7 +159,14 @@ export function scorePair(a: VideoRow, b: VideoRow): { score: number; title: num
   }
 
   // 长篇连载（动漫/综艺/剧集）常见“首播年 vs 更新年”偏差：在同分类+片名等价+演职员或高集数佐证时缓和年份惩罚
-  if (yearDiff != null && yearDiff >= 2 && yearDiff <= 5 && sameCategory && title >= 0.9 && (crew === 1 || highEpMatch)) {
+  if (
+    yearDiff != null &&
+    yearDiff >= 2 &&
+    yearDiff <= 5 &&
+    sameCategory &&
+    title >= 0.9 &&
+    (crew === 1 || highEpMatch)
+  ) {
     year = Math.max(year, 0.7);
   }
 
@@ -173,11 +182,37 @@ export function scorePair(a: VideoRow, b: VideoRow): { score: number; title: num
   return { score: Math.round(score * 100) / 100, title, reasons };
 }
 
+/** 生成可用于 B-Tree 索引精确命中的短片名候选，取代全表反向 LIKE 扫描 */
+function reverseTitleCandidates(v: Pick<VideoRow, 'title' | 'titleNorm'>): string[] {
+  const out = new Set<string>();
+  const add = (s: string) => {
+    if (s) out.add(s);
+  };
+  add(v.titleNorm);
+  add(normalizeTitle(splitTrailingYear(v.title).base));
+  add(stripSeasonOneNorm(v.titleNorm));
+  add(stripMediumSuffixNorm(v.titleNorm));
+
+  const chars = [...v.titleNorm];
+  const len = chars.length;
+  if (len >= 2 && len <= 20) {
+    const minLen = len <= 4 ? 2 : Math.ceil(len * 0.6);
+    for (let k = minLen; k < len; k++) {
+      for (let i = 0; i <= len - k; i++) {
+        out.add(chars.slice(i, i + k).join(''));
+      }
+    }
+  }
+  return [...out];
+}
+
 /**
  * 待确认合并队列：采集时只自动合并“规范化片名相同 + 年份接近”的影片，
  * 片名相似但不完全一样、年份差得多、繁简不同等情况交给管理员确认。
  */
 export class MergeService {
+  private scanQueue: Promise<unknown> = Promise.resolve();
+
   constructor(
     private db: Db,
     private settings: SettingsService,
@@ -208,23 +243,25 @@ export class MergeService {
     if (rows.length === 0) return 0;
 
     const ids = [...new Set(rows.flatMap((r) => [r.videoId, r.targetId]))];
-    const [vs, srcs] = await Promise.all([
-      this.db.select(this.cols).from(videos).where(inArray(videos.id, ids)),
-      this.db
-        .select({ videoId: videoSources.videoId, sourceId: videoSources.sourceId })
-        .from(videoSources)
-        .where(inArray(videoSources.videoId, ids)),
-    ]);
-
-    const videoMap = new Map(vs.map((v) => [v.id, v]));
+    const videoMap = new Map<number, VideoRow>();
     const sourceSets = new Map<number, Set<number>>();
-    for (const s of srcs) {
-      let set = sourceSets.get(s.videoId);
-      if (!set) {
-        set = new Set<number>();
-        sourceSets.set(s.videoId, set);
+    for (const batch of chunk(ids)) {
+      const [vs, srcs] = await Promise.all([
+        this.db.select(this.cols).from(videos).where(inArray(videos.id, batch)),
+        this.db
+          .select({ videoId: videoSources.videoId, sourceId: videoSources.sourceId })
+          .from(videoSources)
+          .where(inArray(videoSources.videoId, batch)),
+      ]);
+      for (const v of vs) videoMap.set(v.id, v);
+      for (const s of srcs) {
+        let set = sourceSets.get(s.videoId);
+        if (!set) {
+          set = new Set<number>();
+          sourceSets.set(s.videoId, set);
+        }
+        set.add(s.sourceId);
       }
-      set.add(s.sourceId);
     }
 
     const toDelete: number[] = [];
@@ -248,8 +285,8 @@ export class MergeService {
       }
     }
 
-    if (toDelete.length > 0) {
-      await this.db.delete(mergeCandidates).where(inArray(mergeCandidates.id, toDelete));
+    for (const batch of chunk(toDelete)) {
+      await this.db.delete(mergeCandidates).where(inArray(mergeCandidates.id, batch));
     }
     return toDelete.length;
   }
@@ -276,22 +313,38 @@ export class MergeService {
     return totalMerged;
   }
 
-  /** 先清理失效待确认项，再扫描上次之后新增的影片；autoMerge 且开关开启时自动智能合并全部安全项 */
-  async scan(opts: { autoMerge?: boolean } = {}): Promise<MergeScanResult> {
+  /** 先清理失效待确认项，再扫描上次之后新增的影片（串行防游标竞态）；autoMerge 且开关开启时自动智能合并全部安全项 */
+  scan(opts: { autoMerge?: boolean; signal?: AbortSignal } = {}): Promise<MergeScanResult> {
+    const run = this.scanQueue.then(() => this.doScan(opts));
+    this.scanQueue = run.catch(() => {});
+    return run;
+  }
+
+  private async doScan(opts: { autoMerge?: boolean; signal?: AbortSignal }): Promise<MergeScanResult> {
+    if (opts.signal?.aborted) return { scanned: 0, found: 0, cleaned: 0, autoMerged: 0 };
     const cleaned = await this.pruneStalePending();
     let cursor = await this.settings.mergeScanCursor();
     let scanned = 0;
     let found = 0;
     while (scanned < SCAN_MAX_PER_RUN) {
-      const batch = await this.db.select(this.cols).from(videos).where(gt(videos.id, cursor)).orderBy(asc(videos.id)).limit(SCAN_BATCH);
+      if (opts.signal?.aborted) break;
+      const batch = await this.db
+        .select(this.cols)
+        .from(videos)
+        .where(gt(videos.id, cursor))
+        .orderBy(asc(videos.id))
+        .limit(SCAN_BATCH);
       if (batch.length === 0) break;
-      for (const v of batch) found += await this.findFor(v);
-      scanned += batch.length;
-      cursor = batch.at(-1)!.id;
+      for (const v of batch) {
+        if (opts.signal?.aborted) break;
+        found += await this.findFor(v);
+        scanned++;
+        cursor = v.id;
+      }
       await this.settings.setMergeScanCursor(cursor);
     }
     let autoMerged = 0;
-    if (opts.autoMerge && (await this.settings.mergeSettings()).autoMergeSafe) {
+    if (!opts.signal?.aborted && opts.autoMerge && (await this.settings.mergeSettings()).autoMergeSafe) {
       autoMerged = await this.autoMergeSafeCandidates();
     }
     return { scanned, found, cleaned, autoMerged };
@@ -301,12 +354,22 @@ export class MergeService {
   async findFor(v: VideoRow): Promise<number> {
     if (!v.titleNorm) return 0;
     const like = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const conds = [eq(videos.titleNorm, v.titleNorm), sql`${videos.titleNorm} like ${like(v.titleNorm)}`];
-    if ([...v.titleNorm].length >= 2)
+    const exact = reverseTitleCandidates(v);
+    const conds = [
+      exact.length === 1 ? eq(videos.titleNorm, exact[0]!) : inArray(videos.titleNorm, exact),
+      sql`${videos.titleNorm} like ${like(v.titleNorm)}`,
+    ];
+    if ([...v.titleNorm].length > 20) {
+      conds.push(sql`${videos.titleNorm} % ${v.titleNorm}`);
+    }
+    if (v.titlePinyin) {
       conds.push(
-        sql`(char_length(${videos.titleNorm}) >= 2 and ${v.titleNorm} like '%' || replace(replace(replace(${videos.titleNorm}, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%')`,
+        and(
+          sql`${videos.titlePinyin} % ${v.titlePinyin}`,
+          sql`similarity(${videos.titlePinyin}, ${v.titlePinyin}) >= 0.5`,
+        )!,
       );
-    if (v.titlePinyin) conds.push(sql`similarity(${videos.titlePinyin}, ${v.titlePinyin}) >= 0.5`);
+    }
     const doubanId = validDouban(v.doubanId);
     if (doubanId) conds.push(eq(videos.doubanId, doubanId));
 
@@ -331,7 +394,10 @@ export class MergeService {
           ),
         ),
       this.db.select({ s: videoSources.sourceId }).from(videoSources).where(eq(videoSources.videoId, v.id)),
-      this.db.select({ v: videoSources.videoId, s: videoSources.sourceId }).from(videoSources).where(inArray(videoSources.videoId, ids)),
+      this.db
+        .select({ v: videoSources.videoId, s: videoSources.sourceId })
+        .from(videoSources)
+        .where(inArray(videoSources.videoId, ids)),
     ]);
     const seen = new Set(known.flatMap((k) => [k.a, k.b]));
     const mine = new Set(mySources.map((r) => r.s));
@@ -353,7 +419,10 @@ export class MergeService {
   }
 
   async pendingCount() {
-    const [row] = await this.db.select({ n: sql<number>`count(*)::int` }).from(mergeCandidates).where(eq(mergeCandidates.status, 'pending'));
+    const [row] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(mergeCandidates)
+      .where(eq(mergeCandidates.status, 'pending'));
     return row?.n ?? 0;
   }
 
@@ -414,16 +483,15 @@ export class MergeService {
           latestEp: v.latestEp,
           totalEps: v.totalEps,
           doubanId: v.doubanId,
-          sources: srcs.filter((s) => s.videoId === v.id).map((s) => (s.remoteTitle === v.title ? s.name : `${s.name}（${s.remoteTitle}）`)),
+          sources: srcs
+            .filter((s) => s.videoId === v.id)
+            .map((s) => (s.remoteTitle === v.title ? s.name : `${s.name}（${s.remoteTitle}）`)),
           poster: buildPosterUrl(v),
           description: cleanDescription(v.tmdbOverview) ?? cleanDescription(v.description),
           remarks: cleanMetaValue(v.remarks),
           isFinished: v.isFinished,
           rating: v.rating,
-          tmdb:
-            isTmdbMatched(v) && v.tmdbId != null
-              ? { id: v.tmdbId, type: v.tmdbType, title: v.tmdbTitle }
-              : null,
+          tmdb: isTmdbMatched(v) && v.tmdbId != null ? { id: v.tmdbId, type: v.tmdbType, title: v.tmdbTitle } : null,
         });
       }
     }
@@ -491,20 +559,39 @@ export class MergeService {
   }
 
   /**
-   * merge：把新影片并入已有影片（keep = 'video' 时反过来，保留新影片）；reject：确认不是同一部，以后不再提示
+   * merge：把新影片并入已有影片（keep = 'video' 时反过来，保留新影片）；reject：确认不是同一部，以后不再提示。
+   * 候选状态更新与影片合并在同一个事务内原子完成，避免并发重复合并或失败后卡在 merged 状态。
    */
-  async resolve(id: number, action: 'merge' | 'reject', keep: 'target' | 'video' = 'target', mode: MergeMode = 'smart') {
-    const [c] = await this.db.select().from(mergeCandidates).where(eq(mergeCandidates.id, id));
-    if (!c) throw new VideoAdminError('这条待确认记录不存在（可能已经处理过）');
-    if (c.status !== 'pending') throw new VideoAdminError('这条记录已经处理过了');
-    if (action === 'reject') {
-      await this.db.update(mergeCandidates).set({ status: 'rejected', resolvedAt: new Date() }).where(eq(mergeCandidates.id, id));
-      return { ok: true, videoId: null };
-    }
-    const [targetId, fromId] = keep === 'target' ? [c.targetId, c.videoId] : [c.videoId, c.targetId];
-    await this.db.update(mergeCandidates).set({ status: 'merged', resolvedAt: new Date() }).where(eq(mergeCandidates.id, id));
-    await this.videosAdmin.merge(targetId, fromId, { mode });
-    return { ok: true, videoId: targetId };
+  async resolve(
+    id: number,
+    action: 'merge' | 'reject',
+    keep: 'target' | 'video' = 'target',
+    mode: MergeMode = 'smart',
+  ) {
+    const result = await this.db.transaction(async (txRaw) => {
+      const tx = txRaw as unknown as Db;
+      const [c] = await tx
+        .update(mergeCandidates)
+        .set({ status: action === 'reject' ? 'rejected' : 'merged', resolvedAt: new Date() })
+        .where(and(eq(mergeCandidates.id, id), eq(mergeCandidates.status, 'pending')))
+        .returning();
+      if (!c) {
+        const [existing] = await tx
+          .select({ status: mergeCandidates.status })
+          .from(mergeCandidates)
+          .where(eq(mergeCandidates.id, id));
+        if (!existing) throw new VideoAdminError('这条待确认记录不存在（可能已经处理过）');
+        throw new VideoAdminError('这条记录已经处理过了');
+      }
+      if (action === 'reject') {
+        return { ok: true as const, videoId: null };
+      }
+      const [targetId, fromId] = keep === 'target' ? [c.targetId, c.videoId] : [c.videoId, c.targetId];
+      await this.videosAdmin.mergeInTx(tx, targetId, fromId, { mode });
+      return { ok: true as const, videoId: targetId };
+    });
+    if (action === 'merge') this.videosAdmin.notifyChanged();
+    return result;
   }
 
   /** 批量处理待确认候选：逐条独立事务，因连锁合并已失效或目标变更后产生硬冲突的记录自动跳过计入 skipped */
@@ -566,4 +653,3 @@ export class MergeService {
     return { ok: true, merged, rejected, skipped, failed, pending: await this.pendingCount() };
   }
 }
-

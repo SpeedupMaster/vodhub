@@ -1,10 +1,18 @@
-import { parsePlayData, type CategoryPurgeResult, type CollectRun, type SourceCategory, type SourceSummary, type SourceTestResult } from '@vodhub/shared';
+import {
+  type CategoryPurgeResult,
+  type CollectRun,
+  parsePlayData,
+  type SourceCategory,
+  type SourceSummary,
+  type SourceTestResult,
+} from '@vodhub/shared';
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
-import { SourceBusyError, type Collector } from '../collector/collector.ts';
-import type { HealthService } from '../health/service.ts';
+import { type Collector, SourceBusyError } from '../collector/collector.ts';
+import { chunk } from '../db/batch.ts';
 import type { Db } from '../db/client.ts';
-import { AppError } from '../errors.ts';
 import { collectRuns, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
+import { AppError } from '../errors.ts';
+import type { HealthService } from '../health/service.ts';
 
 export interface SourceInput {
   name: string;
@@ -93,26 +101,34 @@ export class AdminService {
   }
 
   async updateSource(id: number, input: Partial<SourceInput>) {
+    if (Object.keys(input).length === 0) {
+      const [row] = await this.db.select({ id: sources.id }).from(sources).where(eq(sources.id, id));
+      return !!row;
+    }
     const res = await this.db.update(sources).set(input).where(eq(sources.id, id)).returning({ id: sources.id });
     return res.length > 0;
   }
 
-  /** 删除源，并清理因此再没有任何片源的影片 */
+  /** 删除源，并原子清理因此再没有任何片源的影片（分批执行以避开 PostgreSQL 65,535 绑定参数上限） */
   async deleteSource(id: number) {
     if (this.collector.isRunning(id)) throw new Error('该源正在采集中，请稍后再删除');
-    const affected = await this.db.selectDistinct({ videoId: videoSources.videoId }).from(videoSources).where(eq(videoSources.sourceId, id));
-    await this.db.delete(sources).where(eq(sources.id, id));
-    if (affected.length > 0) {
-      await this.db.delete(videos).where(
-        and(
-          inArray(
-            videos.id,
-            affected.map((a) => a.videoId),
-          ),
-          sql`not exists (select 1 from ${videoSources} vs where vs.video_id = ${videos.id})`,
-        ),
-      );
-    }
+    await this.db.transaction(async (tx) => {
+      const affected = await tx
+        .selectDistinct({ videoId: videoSources.videoId })
+        .from(videoSources)
+        .where(eq(videoSources.sourceId, id));
+      await tx.delete(sources).where(eq(sources.id, id));
+      for (const batch of chunk(affected.map((a) => a.videoId))) {
+        await tx
+          .delete(videos)
+          .where(
+            and(
+              inArray(videos.id, batch),
+              sql`not exists (select 1 from ${videoSources} vs where vs.video_id = ${videos.id})`,
+            ),
+          );
+      }
+    });
     this.emitChange();
   }
 
@@ -206,13 +222,20 @@ export class AdminService {
         .where(and(eq(videoSources.sourceId, id), inArray(videoSources.remoteTypeId, types)))
         .returning({ videoId: videoSources.videoId });
       const affected = [...new Set(removed.map((r) => r.videoId))];
-      const deleted = affected.length
-        ? await tx
-            .delete(videos)
-            .where(and(inArray(videos.id, affected), sql`not exists (select 1 from ${videoSources} vs where vs.video_id = ${videos.id})`))
-            .returning({ id: videos.id })
-        : [];
-      return { entries: removed.length, videosDeleted: deleted.length, videosKept: affected.length - deleted.length };
+      let videosDeleted = 0;
+      for (const batch of chunk(affected)) {
+        const deleted = await tx
+          .delete(videos)
+          .where(
+            and(
+              inArray(videos.id, batch),
+              sql`not exists (select 1 from ${videoSources} vs where vs.video_id = ${videos.id})`,
+            ),
+          )
+          .returning({ id: videos.id });
+        videosDeleted += deleted.length;
+      }
+      return { entries: removed.length, videosDeleted, videosKept: affected.length - videosDeleted };
     });
     this.emitChange();
     return result;

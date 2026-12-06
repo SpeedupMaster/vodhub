@@ -1,4 +1,4 @@
-// 生成 PWA 图标：深色圆角方块上一个琥珀色播放三角。纯 Node 实现，不依赖图像库。
+// 生成 PWA 图标：深石墨圆角方块上一个银幕蓝白色播放三角（备用脚本）。纯 Node 实现，不依赖图像库。
 // 用法：node scripts/gen-icons.mjs（输出到 public/icons/）
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -8,9 +8,9 @@ import { deflateSync } from 'node:zlib';
 const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'icons');
 mkdirSync(out, { recursive: true });
 
-const BG = [0x0e, 0x0d, 0x0c];
-const RING = [0x2c, 0x28, 0x24];
-const ACCENT = [0xf3, 0xa7, 0x3c];
+const BG = [0x0b, 0x0c, 0x0e];
+const RING = [0x27, 0x2c, 0x37];
+const ACCENT = [0xb8, 0xcd, 0xf8];
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -42,7 +42,12 @@ function png(size, rgba) {
     raw[y * (size * 4 + 1)] = 0;
     rgba.copy(raw, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
   }
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw, { level: 9 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
 const inRoundRect = (x, y, s, r) => {
@@ -74,7 +79,10 @@ function draw(size, maskable) {
   const glyph = maskable ? s * 0.34 : s * 0.42;
   for (let y = 0; y < s; y++) {
     for (let x = 0; x < s; x++) {
-      let r = 0, g = 0, b = 0, a = 0;
+      let r = 0,
+        g = 0,
+        b = 0,
+        a = 0;
       for (let sy = 0; sy < SS; sy++) {
         for (let sx = 0; sx < SS; sx++) {
           const px = x + (sx + 0.5) / SS;

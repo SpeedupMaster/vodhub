@@ -2,7 +2,7 @@
 import type { Paged, VideoCard } from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { api } from '../api.ts';
+import { api, isAbortError } from '../api.ts';
 import PagerNav from '../components/PagerNav.vue';
 import PosterCard from '../components/PosterCard.vue';
 import { user } from '../lib/session.ts';
@@ -18,7 +18,11 @@ const loading = ref(false);
 const reserved = ref('');
 const reserveError = ref('');
 
-watch(q, (v) => (draft.value = v));
+watch(q, (v) => {
+  draft.value = v;
+  reserved.value = '';
+  reserveError.value = '';
+});
 
 function submitSearch() {
   const v = draft.value.trim();
@@ -37,19 +41,24 @@ async function reserve() {
 
 watch(
   [q, page],
-  async ([text, p]) => {
+  async ([text, p], _prev, onCleanup) => {
+    const ctrl = new AbortController();
+    onCleanup(() => ctrl.abort());
     if (!text) {
       result.value = null;
+      loading.value = false;
+      error.value = '';
       return;
     }
     loading.value = true;
     error.value = '';
     try {
-      result.value = await api.search(text, p);
+      const r = await api.search(text, p, ctrl.signal);
+      if (!ctrl.signal.aborted) result.value = r;
     } catch (e) {
-      error.value = (e as Error).message;
+      if (!isAbortError(e)) error.value = (e as Error).message;
     } finally {
-      loading.value = false;
+      if (!ctrl.signal.aborted) loading.value = false;
     }
   },
   { immediate: true },

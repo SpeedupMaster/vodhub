@@ -1,5 +1,5 @@
 import type { TwoFactorSetup, TwoFactorStatus } from '@vodhub/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { users } from '../db/schema.ts';
 import type { Sealer } from '../notify/secrets.ts';
@@ -38,9 +38,44 @@ export class TwoFactorService {
     if (!(await this.users.checkPassword(key, password))) throw new UserError('密码不对');
   }
 
+  /** 密钥轮换或 purpose 升级后，用当前主密钥重加密所有用户的 2FA 密钥 */
+  async reseal(): Promise<number> {
+    const rows = await this.db
+      .select({ key: users.key, totpSecret: users.totpSecret, totpPending: users.totpPending })
+      .from(users)
+      .where(or(isNotNull(users.totpSecret), isNotNull(users.totpPending)));
+    let count = 0;
+    for (const row of rows) {
+      const patch: Partial<typeof users.$inferInsert> = {};
+      if (row.totpSecret && this.sealer.needsReseal(row.totpSecret)) {
+        const plain = this.sealer.open<string>(row.totpSecret);
+        if (plain !== null) {
+          patch.totpSecret = this.sealer.seal(plain);
+          count++;
+        }
+      }
+      if (row.totpPending && this.sealer.needsReseal(row.totpPending)) {
+        const plain = this.sealer.open<string>(row.totpPending);
+        if (plain !== null) {
+          patch.totpPending = this.sealer.seal(plain);
+          count++;
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        await this.db.update(users).set(patch).where(eq(users.key, row.key));
+      }
+    }
+    if (count > 0) this.users.reload();
+    return count;
+  }
+
   async status(key: string): Promise<TwoFactorStatus> {
     const u = await this.user(key);
-    return { enabled: !!u.totpEnabledAt, enabledAt: u.totpEnabledAt?.toISOString() ?? null, recoveryLeft: u.recoveryCodes.length };
+    return {
+      enabled: !!u.totpEnabledAt,
+      enabledAt: u.totpEnabledAt?.toISOString() ?? null,
+      recoveryLeft: u.recoveryCodes.length,
+    };
   }
 
   /** 第一步：验证密码，生成新密钥（还没生效，确认验证码后才启用） */
@@ -90,7 +125,7 @@ export class TwoFactorService {
   }
 
   /**
-   * 校验登录第二步的验证码：6 位数字按 TOTP，其余按恢复码（用掉即删）。
+   * 校验登录第二步的验证码：6 位数字按 TOTP，其余按恢复码（用掉即删，原子防并发重放）。
    * 返回 'totp' / 'recovery'，不对时返回 null。
    */
   async check(key: string, code: string, allowRecovery = true): Promise<'totp' | 'recovery' | null> {
@@ -99,18 +134,30 @@ export class TwoFactorService {
     const trimmed = code.trim();
     if (/^\d[\d\s]{5,7}$/.test(trimmed)) {
       const secret = this.sealer.open<string>(u.totpSecret);
-      if (!secret) throw new UserError('两步验证密钥无法读取（SECRET_KEY / COOKIE_SECRET 变了？），请用恢复码登录后重新设置', 500);
+      if (!secret)
+        throw new UserError('两步验证密钥无法读取（SECRET_KEY / COOKIE_SECRET 变了？），请用恢复码登录后重新设置', 500);
       const step = verifyTotp(secret, trimmed, this.now(), u.totpLastStep);
       if (step == null) return null;
       const patch: Partial<typeof users.$inferInsert> = { totpLastStep: step };
       if (this.sealer.needsReseal(u.totpSecret)) patch.totpSecret = this.sealer.seal(secret);
-      await this.update(key, patch);
+      const updated = await this.db
+        .update(users)
+        .set(patch)
+        .where(and(eq(users.key, key), or(isNull(users.totpLastStep), lt(users.totpLastStep, step))))
+        .returning({ key: users.key });
+      if (updated.length === 0) return null;
+      this.users.reload();
       return 'totp';
     }
     if (!allowRecovery || normRecovery(trimmed).length !== 10) return null;
     const h = hashRecovery(trimmed);
-    if (!u.recoveryCodes.includes(h)) return null;
-    await this.update(key, { recoveryCodes: u.recoveryCodes.filter((x) => x !== h) });
+    const updated = await this.db
+      .update(users)
+      .set({ recoveryCodes: sql`array_remove(${users.recoveryCodes}, ${h})` })
+      .where(and(eq(users.key, key), sql`${h} = ANY(${users.recoveryCodes})`))
+      .returning({ key: users.key });
+    if (updated.length === 0) return null;
+    this.users.reload();
     return 'recovery';
   }
 }

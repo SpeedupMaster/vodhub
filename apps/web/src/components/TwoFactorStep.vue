@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { TwoFactorLoginResult } from '@vodhub/shared';
 import { computed, ref } from 'vue';
-import { api, ApiError } from '../api.ts';
+import { ApiError, api } from '../api.ts';
 
 /** 登录第二步：输入验证器里的 6 位数字或一个恢复码（M10） */
 const emit = defineEmits<{ done: [r: TwoFactorLoginResult]; cancel: [] }>();
@@ -10,7 +10,11 @@ const code = ref('');
 const useRecovery = ref(false);
 const busy = ref(false);
 const error = ref('');
-const ready = computed(() => (useRecovery.value ? code.value.replace(/[^a-z0-9]/gi, '').length === 10 : /^\d{6}$/.test(code.value.replace(/\s/g, ''))));
+const ready = computed(() =>
+  useRecovery.value
+    ? code.value.replace(/[^a-z0-9]/gi, '').length === 10
+    : /^\d{6}$/.test(code.value.replace(/\s/g, '')),
+);
 
 async function submit() {
   if (!ready.value) return;

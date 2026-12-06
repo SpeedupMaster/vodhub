@@ -1,20 +1,17 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { adSegmentKey, analyzeAds, baseTitle, parsePlaylist, seasonOf, titleSimilarity, normalizeTitle, type MediaPlaylist } from '@vodhub/shared';
+import { baseTitle, normalizeTitle, seasonOf, titleSimilarity } from '@vodhub/shared';
 import { eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FingerprintService } from '../src/ads/fingerprints.ts';
-import { titlePinyin } from '../src/collector/collector.ts';
 import { buildApp } from '../src/app.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { titlePinyin } from '../src/collector/collector.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import { categories, episodeUpdates, mergeCandidates, sources, videoSources, videos } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
 import { isPrivateAddress } from '../src/meta/images.ts';
 import { scorePair } from '../src/services/merges.ts';
-import { SettingsService } from '../src/services/settings.ts';
-import { adPlaylist } from './fixtures/cms.ts';
 
 const PNG = Buffer.from(
   '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082',
@@ -34,10 +31,12 @@ const imgHits: string[] = [];
 const imgFetch = async (input: string, init?: RequestInit) => {
   const url = new URL(input);
   imgHits.push(url.href);
-  if (url.host === 'img.test' && url.pathname === '/redirect.png') return new Response(null, { status: 302, headers: { location: 'http://inner.test/x.png' } });
+  if (url.host === 'img.test' && url.pathname === '/redirect.png')
+    return new Response(null, { status: 302, headers: { location: 'http://inner.test/x.png' } });
   if (url.host === 'img.test' && url.pathname.endsWith('.png')) {
     // 防盗链：没带源的 Referer 就 403
-    if (new Headers(init?.headers).get('referer') !== 'http://s1.test/') return new Response('forbidden', { status: 403 });
+    if (new Headers(init?.headers).get('referer') !== 'http://s1.test/')
+      return new Response('forbidden', { status: 403 });
     return new Response(PNG, { headers: { 'content-type': 'application/octet-stream' } });
   }
   if (url.host === 'image.tmdb.org') return new Response(PNG, { headers: { 'content-type': 'image/png' } });
@@ -57,7 +56,13 @@ const tmdbFetch = async (input: string) => {
   if (p === '/configuration') return Response.json({ images: {} });
   if (p === '/search/tv') {
     const q = url.searchParams.get('query');
-    if (q === '长河') return Response.json({ results: [{ id: 501, name: '长河', first_air_date: '2026-10-01' }, { id: 502, name: '长河往事', first_air_date: '2010-01-01' }] });
+    if (q === '长河')
+      return Response.json({
+        results: [
+          { id: 501, name: '长河', first_air_date: '2026-10-01' },
+          { id: 502, name: '长河往事', first_air_date: '2010-01-01' },
+        ],
+      });
     return Response.json({ results: [] });
   }
   if (p === '/tv/501')
@@ -102,7 +107,9 @@ async function addVideo(v: Partial<typeof videos.$inferInsert> & { title: string
     .insert(videos)
     .values({ titleNorm: normalizeTitle(v.title), titlePinyin: titlePinyin(v.title).full, categoryId: tvId, ...v })
     .returning({ id: videos.id });
-  await handle.db.insert(videoSources).values({ videoId: row!.id, sourceId: src, remoteVodId: `r${row!.id}`, remoteTitle: v.title });
+  await handle.db
+    .insert(videoSources)
+    .values({ videoId: row!.id, sourceId: src, remoteVodId: `r${row!.id}`, remoteTitle: v.title });
   return row!.id;
 }
 
@@ -116,7 +123,10 @@ beforeAll(async () => {
     .insert(sources)
     .values({ name: '源一', apiUrl: 'http://s1.test/api.php', headers: { referer: 'http://s1.test/' } })
     .returning({ id: sources.id });
-  const [s2] = await handle.db.insert(sources).values({ name: '源二', apiUrl: 'http://s2.test/api.php' }).returning({ id: sources.id });
+  const [s2] = await handle.db
+    .insert(sources)
+    .values({ name: '源二', apiUrl: 'http://s2.test/api.php' })
+    .returning({ id: sources.id });
   sourceId = s1!.id;
   source2Id = s2!.id;
   const [tv] = await handle.db.select({ id: categories.id }).from(categories).where(eq(categories.slug, 'tv'));
@@ -152,75 +162,45 @@ describe('片名工具', () => {
   });
 
   it('合并评分：豆瓣 ID 不同 / 季数不同直接排除', () => {
-    const base = { id: 1, title: '长河', titleNorm: '长河', titlePinyin: 'changhe', year: 2026, categoryId: 1, director: null, actors: '张三', doubanId: null };
+    const base = {
+      id: 1,
+      title: '长河',
+      titleNorm: '长河',
+      titlePinyin: 'changhe',
+      year: 2026,
+      categoryId: 1,
+      director: null,
+      actors: '张三',
+      doubanId: null,
+    };
     expect(scorePair({ ...base, id: 2, doubanId: '1234567' }, { ...base, doubanId: '7654321' })).toBeNull();
-    expect(scorePair({ ...base, id: 2, title: '长河第2季', titleNorm: normalizeTitle('长河第2季') }, { ...base, title: '长河第3季', titleNorm: normalizeTitle('长河第3季') })).toBeNull();
-    expect(scorePair({ ...base, id: 2, doubanId: '1234567' }, { ...base, title: '别的名字', doubanId: '1234567' })!.score).toBe(1);
+    expect(
+      scorePair(
+        { ...base, id: 2, title: '长河第2季', titleNorm: normalizeTitle('长河第2季') },
+        { ...base, title: '长河第3季', titleNorm: normalizeTitle('长河第3季') },
+      ),
+    ).toBeNull();
+    expect(
+      scorePair({ ...base, id: 2, doubanId: '1234567' }, { ...base, title: '别的名字', doubanId: '1234567' })!.score,
+    ).toBe(1);
     expect(scorePair({ ...base, id: 2 }, base)!.score).toBeGreaterThan(0.9);
   });
 
   it('图片代理拒绝内网地址', () => {
-    for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '::1', 'fd00::1', '::ffff:10.0.0.1', '100.64.0.1']) {
+    for (const ip of [
+      '127.0.0.1',
+      '10.1.2.3',
+      '172.20.0.1',
+      '192.168.1.1',
+      '169.254.169.254',
+      '::1',
+      'fd00::1',
+      '::ffff:10.0.0.1',
+      '100.64.0.1',
+    ]) {
       expect(isPrivateAddress(ip), ip).toBe(true);
     }
     for (const ip of ['93.184.216.34', '8.8.8.8', '2606:4700::1111']) expect(isPrivateAddress(ip), ip).toBe(false);
-  });
-});
-
-describe('R6 广告指纹库', () => {
-  const playlist = () => parsePlaylist(adPlaylist(), 'https://test-streams.mux.dev/x36xhzz/index.m3u8') as MediaPlaylist;
-
-  it('分析时命中指纹的段被去掉', () => {
-    const adKey = adSegmentKey('https://test-streams.mux.dev/pts_shift/media-utfyj9x5i_0.ts');
-    expect(adKey).toBe('test-streams.mux.dev/pts_shift/media-utfyj9x5i_0.ts');
-    const report = analyzeAds(playlist(), { threshold: 1000, fingerprint: (k) => k === adKey });
-    const hit = report.groups.filter((g) => g.hits.some((h) => h.rule === 'R6'));
-    expect(hit.length).toBeGreaterThan(0);
-    expect(hit.every((g) => g.removed.length > 0)).toBe(true);
-    // 关闭指纹、阈值很高时不去广告
-    expect(analyzeAds(playlist(), { threshold: 1000 }).removedGroups).toBe(0);
-  });
-
-  it('同一分片出现在 5 部影片后自动认定，可排除、手动加入、调阈值', async () => {
-    const settings = new SettingsService(handle.db);
-    const fp = new FingerprintService(handle.db, settings, now);
-    const p = playlist();
-    const report = analyzeAds(p, {});
-    const ids: number[] = [];
-    for (let i = 0; i < 5; i++) ids.push(await addVideo({ title: `指纹测试${i}` }));
-    for (const id of ids.slice(0, 4)) await fp.record(id, p, report);
-    // 同一部影片重复播放不重复计数
-    await fp.record(ids[0]!, p, report);
-    expect((await fp.counts()).auto).toBe(0);
-    await fp.record(ids[4]!, p, report);
-    const counts = await fp.counts();
-    expect(counts.auto).toBeGreaterThan(0);
-    // 正片分片不会进入指纹库
-    expect((await fp.activeKeys()).has('test-streams.mux.dev/x36xhzz/url_0/url_462/193039199_mp4_h264_aac_hd_7.ts')).toBe(false);
-
-    const list = (await json('GET', '/api/admin/ads/fingerprints?status=active')).body;
-    expect(list.items.length).toBe(counts.auto);
-    expect(list.items[0]).toMatchObject({ status: 'auto', videoCount: 5 });
-    const key = list.items[0].key as string;
-
-    expect((await json('PATCH', '/api/admin/ads/fingerprints', { key, status: 'ignored' })).status).toBe(200);
-    expect((await json('GET', '/api/admin/ads/fingerprints?status=ignored')).body.items.map((i: { key: string }) => i.key)).toEqual([key]);
-    expect((await json('PATCH', '/api/admin/ads/fingerprints', { key, status: 'candidate' })).status).toBe(200);
-    expect((await json('GET', `/api/admin/ads/fingerprints?q=${encodeURIComponent(key)}`)).body.items[0].status).toBe('auto');
-
-    // 阈值调到 6：自动认定的退回候选；手动加入的不受影响
-    expect((await json('POST', '/api/admin/ads/fingerprints', { urls: ['https://ad.test/x/1.ts?t=1', 'https://ad.test/x/1.ts?t=2', 'not-a-url'] })).body.added).toBe(1);
-    expect((await json('PUT', '/api/admin/ads/settings', { fingerprintMinVideos: 6 })).status).toBe(200);
-    const after = (await json('GET', '/api/admin/ads')).body;
-    expect(after.settings.fingerprintMinVideos).toBe(6);
-    expect(after.fingerprints.active).toBe(1);
-    expect(after.builtin.map((r: { id: string }) => r.id)).toContain('R6');
-    expect((await json('PUT', '/api/admin/ads/settings', { fingerprintMinVideos: 1 })).status).toBe(400);
-    expect((await json('PUT', '/api/admin/ads/settings', { fingerprintMinVideos: 5 })).status).toBe(200);
-    expect((await json('GET', '/api/admin/ads')).body.fingerprints.active).toBe(counts.auto + 1);
-
-    expect((await json('DELETE', `/api/admin/ads/fingerprints?key=${encodeURIComponent('ad.test/x/1.ts')}`)).status).toBe(200);
-    expect((await json('PATCH', '/api/admin/ads/fingerprints', { key: 'ad.test/x/1.ts', status: 'manual' })).status).toBe(400);
   });
 });
 
@@ -236,7 +216,9 @@ describe('待确认合并', () => {
     const scan = (await json('POST', '/api/admin/merges/scan')).body;
     expect(scan.found).toBeGreaterThanOrEqual(2);
     const list = (await json('GET', '/api/admin/merges')).body;
-    const pair = list.items.find((i: { video: { id: number }; target: { id: number } }) => i.video.id === b && i.target.id === a);
+    const pair = list.items.find(
+      (i: { video: { id: number }; target: { id: number } }) => i.video.id === b && i.target.id === a,
+    );
     expect(pair).toBeTruthy();
     expect(pair.target.sources).toEqual(['源一']);
     expect(pair.reasons.join()).toContain('年份一致');
@@ -246,7 +228,10 @@ describe('待确认合并', () => {
     // 再扫一次不会重复入队
     expect((await json('POST', '/api/admin/merges/scan')).body.found).toBe(0);
 
-    expect((await json('POST', `/api/admin/merges/${pair.id}`, { action: 'merge' })).body).toMatchObject({ ok: true, videoId: a });
+    expect((await json('POST', `/api/admin/merges/${pair.id}`, { action: 'merge' })).body).toMatchObject({
+      ok: true,
+      videoId: a,
+    });
     expect(await handle.db.select().from(videos).where(eq(videos.id, b))).toHaveLength(0);
     expect((await json('POST', `/api/admin/merges/${pair.id}`, { action: 'merge' })).status).toBe(400);
 
@@ -291,8 +276,12 @@ describe('TMDB 与图片代理', () => {
     // 手动标记为没有对应条目，再重新匹配
     expect((await json('POST', `/api/admin/videos/${id}/tmdb`, { action: 'none' })).body.tmdb.status).toBe('none');
     expect((await json('GET', `/api/videos/${id}`)).body.video.rating).toBeNull();
-    expect((await json('POST', `/api/admin/videos/${id}/tmdb`, { action: 'rematch' })).body.tmdb.status).toBe('matched');
-    expect((await json('POST', `/api/admin/videos/${id}/tmdb`, { action: 'manual', tmdbId: 999, type: 'tv' })).status).toBe(400);
+    expect((await json('POST', `/api/admin/videos/${id}/tmdb`, { action: 'rematch' })).body.tmdb.status).toBe(
+      'matched',
+    );
+    expect(
+      (await json('POST', `/api/admin/videos/${id}/tmdb`, { action: 'manual', tmdbId: 999, type: 'tv' })).status,
+    ).toBe(400);
 
     const sys = (await json('GET', '/api/admin/system')).body;
     expect(sys.tmdb.counts.matched).toBeGreaterThanOrEqual(1);
@@ -310,13 +299,22 @@ describe('TMDB 与图片代理', () => {
     const n = imgHits.length;
     const second = await app.inject({ method: 'GET', url: `/api/img/poster/${id}?w=300` });
     expect(second.statusCode).toBe(200);
-    const again = await app.inject({ method: 'GET', url: `/api/img/poster/${id}?w=300`, headers: { 'if-none-match': second.headers.etag as string } });
+    const again = await app.inject({
+      method: 'GET',
+      url: `/api/img/poster/${id}?w=300`,
+      headers: { 'if-none-match': second.headers.etag as string },
+    });
     expect(again.statusCode).toBe(304);
     // w=300 是另一个尺寸，只多拉一次
     expect(imgHits.length).toBe(n + 1);
 
     // 原图失效 → 用 TMDB 海报（默认宽度 600 拉取高清 w780，w=300 拉取 w500）
-    const fallback = await addVideo({ title: '回退测试', poster: 'http://img.test/missing.jpg', tmdbPoster: '/p.jpg', backdrop: '/bd-hd.jpg' });
+    const fallback = await addVideo({
+      title: '回退测试',
+      poster: 'http://img.test/missing.jpg',
+      tmdbPoster: '/p.jpg',
+      backdrop: '/bd-hd.jpg',
+    });
     expect((await app.inject({ method: 'GET', url: `/api/img/poster/${fallback}` })).statusCode).toBe(200);
     expect(imgHits.at(-1)).toBe('https://image.tmdb.org/t/p/w780/p.jpg');
     expect((await app.inject({ method: 'GET', url: `/api/img/poster/${fallback}?w=300` })).statusCode).toBe(200);
@@ -351,24 +349,35 @@ describe('更新日历', () => {
       { videoId: weekly, fromEp: 3, toEp: 4, at: new Date(t - 14 * DAY) },
       { videoId: weekly, fromEp: 5, toEp: 6, at: new Date(t - 60_000) },
     ]);
-    expect((await json('GET', '/api/calendar')).body.days.every((d: { entries: unknown[] }) => d.entries.length === 0)).toBe(true);
+    expect(
+      (await json('GET', '/api/calendar')).body.days.every((d: { entries: unknown[] }) => d.entries.length === 0),
+    ).toBe(true);
     await json('PUT', `/api/follows/${weekly}`);
     await json('PUT', `/api/follows/${tmdbShow}`);
 
     const week = (await json('GET', '/api/calendar')).body;
     expect(week.days).toHaveLength(7);
     const today = week.days.find((d: { today: boolean }) => d.today);
-    expect(today.entries.find((e: { video: { id: number } }) => e.video.id === weekly)).toMatchObject({ kind: 'updated', ep: 6, following: true });
+    expect(today.entries.find((e: { video: { id: number } }) => e.video.id === weekly)).toMatchObject({
+      kind: 'updated',
+      ep: 6,
+      following: true,
+    });
 
     // 下周同一天：按规律推测
     const next = (await json('GET', '/api/calendar?offset=1')).body;
     const sameDay = next.days.find((d: { weekday: number }) => d.weekday === today.weekday);
-    expect(sameDay.entries.find((e: { video: { id: number } }) => e.video.id === weekly)).toMatchObject({ kind: 'expected' });
+    expect(sameDay.entries.find((e: { video: { id: number } }) => e.video.id === weekly)).toMatchObject({
+      kind: 'expected',
+    });
 
     // TMDB 排期：3 天后第 3 集
     const weeks = [week, next];
     const aired = weeks.flatMap((w) => w.days).find((d: { date: string }) => d.date === futureDate);
-    expect(aired.entries.find((e: { video: { id: number } }) => e.video.id === tmdbShow)).toMatchObject({ kind: 'aired', ep: 3 });
+    expect(aired.entries.find((e: { video: { id: number } }) => e.video.id === tmdbShow)).toMatchObject({
+      kind: 'aired',
+      ep: 3,
+    });
 
     const all = (await json('GET', '/api/calendar?scope=all&offset=-1')).body;
     expect(all.scope).toBe('all');
@@ -397,7 +406,10 @@ describe('备份与系统告警', () => {
     expect(dl.statusCode).toBe(200);
     expect(dl.headers['content-disposition']).toContain(names[2]);
     expect(dl.rawPayload.subarray(0, 2).toString('hex')).toBe('1f8b');
-    expect((await app.inject({ method: 'GET', url: `/api/admin/backups/${encodeURIComponent('../secret.tar.gz')}` })).statusCode).toBe(400);
+    expect(
+      (await app.inject({ method: 'GET', url: `/api/admin/backups/${encodeURIComponent('../secret.tar.gz')}` }))
+        .statusCode,
+    ).toBe(400);
     expect((await app.inject({ method: 'GET', url: `/api/admin/backups/${names[0]}` })).statusCode).toBe(400);
     expect((await json('DELETE', `/api/admin/backups/${names[1]}`)).status).toBe(200);
     expect((await json('GET', '/api/admin/system')).body.backups.files).toHaveLength(1);
@@ -422,11 +434,16 @@ describe('备份与系统告警', () => {
     await app.tasks.runNow('flaky');
     await app.tasks.runNow('flaky');
     await new Promise((r) => setTimeout(r, 50));
-    const list = () => json('GET', '/api/notifications').then((r) => r.body.items.filter((n: { kind: string }) => n.kind === 'system'));
+    const list = () =>
+      json('GET', '/api/notifications').then((r) => r.body.items.filter((n: { kind: string }) => n.kind === 'system'));
     const alerts = await list();
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toMatchObject({ title: '后台任务失败：测试任务', body: '磁盘满了' });
-    expect((await json('GET', '/api/admin/dashboard')).body.todos.some((t: { kind: string; text: string }) => t.kind === 'task' && t.text.includes('测试任务'))).toBe(true);
+    expect(
+      (await json('GET', '/api/admin/dashboard')).body.todos.some(
+        (t: { kind: string; text: string }) => t.kind === 'task' && t.text.includes('测试任务'),
+      ),
+    ).toBe(true);
 
     fail = false;
     await app.tasks.runNow('flaky');

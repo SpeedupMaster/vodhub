@@ -1,5 +1,14 @@
+import type {
+  BreakerState,
+  HealthLayer,
+  HealthParts,
+  HealthStatus,
+  NotifyKind,
+  NotifyPrefs,
+  PushChannelKind,
+  UserRole,
+} from '@vodhub/shared';
 import { sql } from 'drizzle-orm';
-import type { BreakerState, FingerprintStatus, HealthLayer, HealthParts, HealthStatus, NotifyKind, NotifyPrefs, PushChannelKind, UserRole } from '@vodhub/shared';
 import {
   boolean,
   date,
@@ -50,7 +59,9 @@ export const sourceCategories = pgTable(
   'source_categories',
   {
     id: serial('id').primaryKey(),
-    sourceId: integer('source_id').notNull().references(() => sources.id, { onDelete: 'cascade' }),
+    sourceId: integer('source_id')
+      .notNull()
+      .references(() => sources.id, { onDelete: 'cascade' }),
     remoteTypeId: integer('remote_type_id').notNull(),
     remoteName: text('remote_name').notNull(),
     remoteParentId: integer('remote_parent_id'),
@@ -105,11 +116,15 @@ export const videos = pgTable(
   (t) => [
     index('videos_category_updated_idx').on(t.categoryId, t.updatedAt.desc()),
     index('videos_title_norm_idx').on(t.titleNorm),
+    index('videos_title_trgm_idx').using('gin', sql`${t.title} gin_trgm_ops`),
     index('videos_title_norm_trgm_idx').using('gin', sql`${t.titleNorm} gin_trgm_ops`),
     index('videos_title_pinyin_trgm_idx').using('gin', sql`${t.titlePinyin} gin_trgm_ops`),
+    index('videos_title_initials_pattern_idx').using('btree', sql`${t.titleInitials} text_pattern_ops`),
+    index('videos_area_trgm_idx').using('gin', sql`${t.area} gin_trgm_ops`),
     index('videos_douban_id_idx').on(t.doubanId).where(sql`${t.doubanId} is not null`),
     index('videos_aliases_gin_idx').using('gin', t.aliases),
     index('videos_actors_trgm_idx').using('gin', sql`${t.actors} gin_trgm_ops`),
+    index('videos_tmdb_cast_trgm_idx').using('gin', sql`${t.tmdbCast} gin_trgm_ops`),
     index('videos_genres_trgm_idx').using('gin', sql`${t.genres} gin_trgm_ops`),
     index('videos_director_trgm_idx').using('gin', sql`${t.director} gin_trgm_ops`),
   ],
@@ -120,8 +135,12 @@ export const videoSources = pgTable(
   'video_sources',
   {
     id: serial('id').primaryKey(),
-    videoId: integer('video_id').notNull().references(() => videos.id, { onDelete: 'cascade' }),
-    sourceId: integer('source_id').notNull().references(() => sources.id, { onDelete: 'cascade' }),
+    videoId: integer('video_id')
+      .notNull()
+      .references(() => videos.id, { onDelete: 'cascade' }),
+    sourceId: integer('source_id')
+      .notNull()
+      .references(() => sources.id, { onDelete: 'cascade' }),
     remoteVodId: text('remote_vod_id').notNull(),
     remoteTitle: text('remote_title').notNull(),
     remoteTypeId: integer('remote_type_id'),
@@ -140,7 +159,9 @@ export const playLines = pgTable(
   'play_lines',
   {
     id: serial('id').primaryKey(),
-    videoSourceId: integer('video_source_id').notNull().references(() => videoSources.id, { onDelete: 'cascade' }),
+    videoSourceId: integer('video_source_id')
+      .notNull()
+      .references(() => videoSources.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     sort: integer('sort').notNull().default(0),
   },
@@ -151,7 +172,9 @@ export const episodes = pgTable(
   'episodes',
   {
     id: serial('id').primaryKey(),
-    lineId: integer('line_id').notNull().references(() => playLines.id, { onDelete: 'cascade' }),
+    lineId: integer('line_id')
+      .notNull()
+      .references(() => playLines.id, { onDelete: 'cascade' }),
     sort: integer('sort').notNull(),
     label: text('label').notNull(),
     epNo: integer('ep_no'),
@@ -165,7 +188,9 @@ export const watchHistory = pgTable(
   'watch_history',
   {
     userKey: text('user_key').notNull(),
-    videoId: integer('video_id').notNull().references(() => videos.id, { onDelete: 'cascade' }),
+    videoId: integer('video_id')
+      .notNull()
+      .references(() => videos.id, { onDelete: 'cascade' }),
     epKey: text('ep_key').notNull(),
     epLabel: text('ep_label').notNull(),
     lineId: integer('line_id'),
@@ -173,14 +198,19 @@ export const watchHistory = pgTable(
     durationSec: real('duration_sec').notNull().default(0),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.userKey, t.videoId] }), index('watch_history_user_updated_idx').on(t.userKey, t.updatedAt.desc())],
+  (t) => [
+    primaryKey({ columns: [t.userKey, t.videoId] }),
+    index('watch_history_user_updated_idx').on(t.userKey, t.updatedAt.desc()),
+  ],
 );
 
 export const collectRuns = pgTable(
   'collect_runs',
   {
     id: serial('id').primaryKey(),
-    sourceId: integer('source_id').notNull().references(() => sources.id, { onDelete: 'cascade' }),
+    sourceId: integer('source_id')
+      .notNull()
+      .references(() => sources.id, { onDelete: 'cascade' }),
     mode: text('mode').$type<'full' | 'incremental'>().notNull(),
     status: text('status').$type<'running' | 'ok' | 'error'>().notNull().default('running'),
     pages: integer('pages').notNull().default(0),
@@ -230,7 +260,9 @@ export const videoPrefs = pgTable(
   'video_prefs',
   {
     userKey: text('user_key').notNull(),
-    videoId: integer('video_id').notNull().references(() => videos.id, { onDelete: 'cascade' }),
+    videoId: integer('video_id')
+      .notNull()
+      .references(() => videos.id, { onDelete: 'cascade' }),
     introSec: real('intro_sec'),
     outroSec: real('outro_sec'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -271,7 +303,10 @@ export const healthChecks = pgTable(
     detail: text('detail').notNull().default(''),
     checkedAt: timestamp('checked_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('health_checks_source_time_idx').on(t.sourceId, t.checkedAt.desc()), index('health_checks_time_idx').on(t.checkedAt)],
+  (t) => [
+    index('health_checks_source_time_idx').on(t.sourceId, t.checkedAt.desc()),
+    index('health_checks_time_idx').on(t.checkedAt),
+  ],
 );
 
 /** 用户层：播放器上报的播放成功 / 失败 / 卡顿。lineId 不加外键，重新采集替换线路后记录仍保留 */
@@ -316,7 +351,10 @@ export const subscriptions = pgTable(
     finishedNotified: boolean('finished_notified').notNull().default(false),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('subscriptions_user_video_idx').on(t.userKey, t.videoId), index('subscriptions_video_idx').on(t.videoId)],
+  (t) => [
+    uniqueIndex('subscriptions_user_video_idx').on(t.userKey, t.videoId),
+    index('subscriptions_video_idx').on(t.videoId),
+  ],
 );
 
 /** 预约追剧：还没收录的剧按关键词订阅，收录后提醒并自动追剧 */
@@ -350,7 +388,10 @@ export const notifications = pgTable(
     createdAt: createdAt(),
     readAt: timestamp('read_at', { withTimezone: true }),
   },
-  (t) => [index('notifications_user_time_idx').on(t.userKey, t.createdAt.desc()), index('notifications_push_idx').on(t.push)],
+  (t) => [
+    index('notifications_user_time_idx').on(t.userKey, t.createdAt.desc()),
+    index('notifications_push_idx').on(t.push),
+  ],
 );
 
 /** 推送渠道；config 加密存储 */
@@ -384,36 +425,6 @@ export const notifyPrefs = pgTable('notify_prefs', {
 
 // ---------------------------------------------------------------- M5 打磨
 
-/** 广告指纹库（R6）：key 是分片的域名 + 路径 */
-export const adFingerprints = pgTable(
-  'ad_fingerprints',
-  {
-    key: text('key').primaryKey(),
-    sampleUrl: text('sample_url').notNull(),
-    status: text('status').$type<FingerprintStatus>().notNull().default('candidate'),
-    videoCount: integer('video_count').notNull().default(0),
-    seenCount: integer('seen_count').notNull().default(0),
-    durationSec: real('duration_sec'),
-    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
-    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index('ad_fingerprints_status_idx').on(t.status, t.videoCount.desc())],
-);
-
-/** 指纹出现在哪些影片里（用来数“不同影片数”） */
-export const adFingerprintVideos = pgTable(
-  'ad_fingerprint_videos',
-  {
-    key: text('key')
-      .notNull()
-      .references(() => adFingerprints.key, { onDelete: 'cascade' }),
-    videoId: integer('video_id')
-      .notNull()
-      .references(() => videos.id, { onDelete: 'cascade' }),
-  },
-  (t) => [primaryKey({ columns: [t.key, t.videoId] }), index('ad_fingerprint_videos_video_idx').on(t.videoId)],
-);
-
 /** 待确认合并：videoId 是新出现的影片，targetId 是疑似同一部的已有影片 */
 export const mergeCandidates = pgTable(
   'merge_candidates',
@@ -431,7 +442,10 @@ export const mergeCandidates = pgTable(
     createdAt: createdAt(),
     resolvedAt: timestamp('resolved_at', { withTimezone: true }),
   },
-  (t) => [uniqueIndex('merge_candidates_pair_uq').on(t.videoId, t.targetId), index('merge_candidates_status_idx').on(t.status)],
+  (t) => [
+    uniqueIndex('merge_candidates_pair_uq').on(t.videoId, t.targetId),
+    index('merge_candidates_status_idx').on(t.status),
+  ],
 );
 
 /** 最新集数变化记录（更新日历用） */
@@ -471,7 +485,6 @@ export const users = pgTable('users', {
   hiddenCategories: text('hidden_categories').array().notNull().default(sql`'{}'::text[]`),
   /** 改密码、停用、“退出所有设备”时加一，旧的登录 cookie 随之失效 */
   sessionVersion: integer('session_version').notNull().default(1),
-  inviteId: integer('invite_id'),
   invitedBy: text('invited_by'),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
   // ---- 两步验证（M10）：密钥用 COOKIE_SECRET 派生的密钥加密保存
@@ -505,20 +518,6 @@ export const userSessions = pgTable(
   (t) => [index('user_sessions_user_idx').on(t.userKey)],
 );
 
-/** 邀请码 */
-export const invites = pgTable('invites', {
-  id: serial('id').primaryKey(),
-  code: text('code').notNull().unique(),
-  note: text('note').notNull().default(''),
-  role: text('role').$type<UserRole>().notNull().default('user'),
-  maxUses: integer('max_uses').notNull().default(1),
-  uses: integer('uses').notNull().default(0),
-  expiresAt: timestamp('expires_at', { withTimezone: true }),
-  createdBy: text('created_by'),
-  revokedAt: timestamp('revoked_at', { withTimezone: true }),
-  createdAt: createdAt(),
-});
-
 // ---------------------------------------------------------------- M7 收藏与观看统计
 
 /** 收藏分组（M8） */
@@ -546,7 +545,10 @@ export const favorites = pgTable(
     note: text('note').notNull().default(''),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.userKey, t.videoId] }), index('favorites_user_created_idx').on(t.userKey, t.createdAt.desc())],
+  (t) => [
+    primaryKey({ columns: [t.userKey, t.videoId] }),
+    index('favorites_user_created_idx').on(t.userKey, t.createdAt.desc()),
+  ],
 );
 
 /**
@@ -568,7 +570,11 @@ export const watchDays = pgTable(
     completed: integer('completed').notNull().default(0),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.userKey, t.day, t.videoId] }), index('watch_days_user_day_idx').on(t.userKey, t.day)],
+  (t) => [
+    primaryKey({ columns: [t.userKey, t.day, t.videoId] }),
+    index('watch_days_user_day_idx').on(t.userKey, t.day),
+    index('watch_days_video_user_idx').on(t.videoId, t.userKey),
+  ],
 );
 
 /**

@@ -3,10 +3,10 @@ import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import { categories, favorites, sources, users, videoSources, videos, watchDays } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
-import { FRESH_CAP_SEC, creditFor, csvCell, streaks } from '../src/services/stats.ts';
+import { creditFor, csvCell, FRESH_CAP_SEC, streaks } from '../src/services/stats.ts';
 import { VideosAdminService } from '../src/services/videos-admin.ts';
 
 let handle: DbHandle;
@@ -23,17 +23,32 @@ async function call(method: string, url: string, body?: unknown) {
   return { status: res.statusCode, body: res.body ? res.json() : null };
 }
 const play = (videoId: number, epKey: string, positionSec: number, durationSec = 1000) =>
-  call('PUT', '/api/history', { videoId, epKey, epLabel: `第${epKey.slice(1)}集`, lineId: null, positionSec, durationSec });
+  call('PUT', '/api/history', {
+    videoId,
+    epKey,
+    epLabel: `第${epKey.slice(1)}集`,
+    lineId: null,
+    positionSec,
+    durationSec,
+  });
 
 beforeAll(async () => {
   handle = await openDb('memory:');
   await handle.migrate();
   await seed(handle.db);
   const cats = new Map((await handle.db.select().from(categories)).map((c) => [c.slug, c.id]));
-  const [src] = await handle.db.insert(sources).values({ name: '测试源', apiUrl: 'http://example.invalid/api' }).returning({ id: sources.id });
+  const [src] = await handle.db
+    .insert(sources)
+    .values({ name: '测试源', apiUrl: 'http://example.invalid/api' })
+    .returning({ id: sources.id });
   const add = async (title: string, slug: string) => {
-    const [v] = await handle.db.insert(videos).values({ title, titleNorm: title, categoryId: cats.get(slug)!, latestEp: 10 }).returning({ id: videos.id });
-    await handle.db.insert(videoSources).values({ videoId: v!.id, sourceId: src!.id, remoteVodId: String(v!.id), remoteTitle: title });
+    const [v] = await handle.db
+      .insert(videos)
+      .values({ title, titleNorm: title, categoryId: cats.get(slug)!, latestEp: 10 })
+      .returning({ id: videos.id });
+    await handle.db
+      .insert(videoSources)
+      .values({ videoId: v!.id, sourceId: src!.id, remoteVodId: String(v!.id), remoteTitle: title });
     return v!.id;
   };
   tv = await add('长河', 'tv');
@@ -50,10 +65,18 @@ afterAll(async () => {
 describe('观看时长计算', () => {
   const at = (sec: number) => new Date(1_000_000_000_000 + sec * 1000);
   const t = (sec: number) => at(sec).getTime();
-  const next = (epKey: string, positionSec: number, durationSec = 1000) => ({ videoId: 1, epKey, positionSec, durationSec });
+  const next = (epKey: string, positionSec: number, durationSec = 1000) => ({
+    videoId: 1,
+    epKey,
+    positionSec,
+    durationSec,
+  });
 
   it('正常播放按进度前进量计算', () => {
-    expect(creditFor({ epKey: 'n1', positionSec: 100, updatedAt: at(0) }, next('n1', 115), t(15))).toEqual({ seconds: 15, completed: false });
+    expect(creditFor({ epKey: 'n1', positionSec: 100, updatedAt: at(0) }, next('n1', 115), t(15))).toEqual({
+      seconds: 15,
+      completed: false,
+    });
   });
 
   it('拖动进度条最多按 2 倍速 + 5 秒计算；后退不算', () => {
@@ -62,19 +85,31 @@ describe('观看时长计算', () => {
   });
 
   it('间隔太久或第一次上报时最多记 20 秒', () => {
-    expect(creditFor({ epKey: 'n1', positionSec: 100, updatedAt: at(0) }, next('n1', 400), t(3600)).seconds).toBe(FRESH_CAP_SEC);
+    expect(creditFor({ epKey: 'n1', positionSec: 100, updatedAt: at(0) }, next('n1', 400), t(3600)).seconds).toBe(
+      FRESH_CAP_SEC,
+    );
     expect(creditFor(null, next('n1', 400), t(0)).seconds).toBe(FRESH_CAP_SEC);
     expect(creditFor(null, next('n1', 8), t(0)).seconds).toBe(8);
   });
 
   it('换集时按新一集的进度算', () => {
-    expect(creditFor({ epKey: 'n1', positionSec: 990, updatedAt: at(0) }, next('n2', 12), t(15))).toEqual({ seconds: 12, completed: false });
+    expect(creditFor({ epKey: 'n1', positionSec: 990, updatedAt: at(0) }, next('n2', 12), t(15))).toEqual({
+      seconds: 12,
+      completed: false,
+    });
   });
 
   it('越过 90% 算看完一集，只算一次；太短的视频不算', () => {
-    expect(creditFor({ epKey: 'n1', positionSec: 890, updatedAt: at(0) }, next('n1', 905), t(15))).toEqual({ seconds: 15, completed: true });
-    expect(creditFor({ epKey: 'n1', positionSec: 905, updatedAt: at(0) }, next('n1', 920), t(15)).completed).toBe(false);
-    expect(creditFor({ epKey: 'n1', positionSec: 40, updatedAt: at(0) }, next('n1', 50, 55), t(15)).completed).toBe(false);
+    expect(creditFor({ epKey: 'n1', positionSec: 890, updatedAt: at(0) }, next('n1', 905), t(15))).toEqual({
+      seconds: 15,
+      completed: true,
+    });
+    expect(creditFor({ epKey: 'n1', positionSec: 905, updatedAt: at(0) }, next('n1', 920), t(15)).completed).toBe(
+      false,
+    );
+    expect(creditFor({ epKey: 'n1', positionSec: 40, updatedAt: at(0) }, next('n1', 50, 55), t(15)).completed).toBe(
+      false,
+    );
   });
 
   it('连续观看天数', () => {
@@ -82,7 +117,9 @@ describe('观看时长计算', () => {
     expect(streaks([], today)).toEqual({ current: 0, longest: 0 });
     // 今天还没看：从昨天往前数
     expect(streaks(['2026-11-19', '2026-11-20', '2026-11-21'], today)).toEqual({ current: 3, longest: 3 });
-    expect(streaks(['2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-21', '2026-11-22'], today)).toEqual({ current: 2, longest: 4 });
+    expect(
+      streaks(['2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-21', '2026-11-22'], today),
+    ).toEqual({ current: 2, longest: 4 });
     expect(streaks(['2026-11-19', '2026-11-20'], today)).toEqual({ current: 0, longest: 2 });
     // 跨月
     expect(streaks(['2026-02-28', '2026-03-01'], '2026-03-01')).toEqual({ current: 2, longest: 2 });
@@ -201,7 +238,10 @@ describe('收藏', () => {
 
     const favs = await handle.db.select().from(favorites).where(eq(favorites.userKey, 'owner'));
     expect(favs.map((f) => f.videoId)).toEqual([anime]);
-    const days = await handle.db.select().from(watchDays).where(and(eq(watchDays.userKey, 'owner'), eq(watchDays.day, today)));
+    const days = await handle.db
+      .select()
+      .from(watchDays)
+      .where(and(eq(watchDays.userKey, 'owner'), eq(watchDays.day, today)));
     expect(days).toHaveLength(1);
     expect(days[0]).toMatchObject({ videoId: anime, seconds: 150, completed: 2 });
     expect([...days[0]!.episodes].sort()).toEqual(['n1', 'n2', 'n3']);
@@ -212,7 +252,9 @@ describe('收藏', () => {
 describe('片库偏好：隐藏分类', () => {
   it('校验分类，至少保留一个', async () => {
     expect((await call('PATCH', '/api/account', { hiddenCategories: ['nope'] })).status).toBe(400);
-    expect((await call('PATCH', '/api/account', { hiddenCategories: ['tv', 'movie', 'variety', 'anime'] })).status).toBe(400);
+    expect(
+      (await call('PATCH', '/api/account', { hiddenCategories: ['tv', 'movie', 'variety', 'anime'] })).status,
+    ).toBe(400);
     const res = await call('PATCH', '/api/account', { hiddenCategories: ['anime', 'anime'] });
     expect(res.status).toBe(200);
     expect(res.body.hiddenCategories).toEqual(['anime']);
@@ -249,7 +291,10 @@ describe('收藏分组与备注', () => {
 
     let data = (await call('GET', '/api/favorites')).body;
     expect(data.folders).toEqual([{ id: folderId, name: '周末补', count: 1 }]);
-    expect(data.items.find((f: { video: { id: number } }) => f.video.id === tv)).toMatchObject({ folderId, note: '第二季开始好看' });
+    expect(data.items.find((f: { video: { id: number } }) => f.video.id === tv)).toMatchObject({
+      folderId,
+      note: '第二季开始好看',
+    });
 
     expect((await call('PATCH', `/api/favorite-folders/${folderId}`, { name: '下饭' })).status).toBe(200);
     expect((await call('GET', '/api/favorites')).body.folders[0].name).toBe('下饭');
@@ -257,7 +302,10 @@ describe('收藏分组与备注', () => {
     expect((await call('DELETE', `/api/favorite-folders/${folderId}`)).status).toBe(200);
     data = (await call('GET', '/api/favorites')).body;
     expect(data.folders).toEqual([]);
-    expect(data.items.find((f: { video: { id: number } }) => f.video.id === tv)).toMatchObject({ folderId: null, note: '第二季开始好看' });
+    expect(data.items.find((f: { video: { id: number } }) => f.video.id === tv)).toMatchObject({
+      folderId: null,
+      note: '第二季开始好看',
+    });
   });
 });
 

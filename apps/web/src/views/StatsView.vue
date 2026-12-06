@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { StatsRange, WatchStats } from '@vodhub/shared';
-import { computed, nextTick, reactive, ref, useTemplateRef, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { api } from '../api.ts';
+import { api, isAbortError } from '../api.ts';
+import BaseSheet from '../components/BaseSheet.vue';
 import MyTabs from '../components/MyTabs.vue';
-import { WEEKDAYS, dateLong, daysBetween, dur, durText, monthDay, weekdayOf } from '../lib/duration.ts';
+import StatsHeatmapCard from '../components/stats/StatsHeatmapCard.vue';
+import { dateLong, daysBetween, dur, durText, monthDay, WEEKDAYS, weekdayOf } from '../lib/duration.ts';
 import { buildCategoryShares, buildStatsInsight, selectTopShows, topShowSharePct } from '../lib/myPages.ts';
 
 const route = useRoute();
@@ -31,20 +33,39 @@ const error = ref('');
 const clearConfirmOpen = ref(false);
 const clearing = ref(false);
 
-async function load() {
+let statsCtrl: AbortController | null = null;
+async function load(signal?: AbortSignal) {
+  statsCtrl?.abort();
+  const ctrl = signal ? null : new AbortController();
+  const sig = signal ?? ctrl!.signal;
+  statsCtrl = ctrl;
   loading.value = true;
   error.value = '';
   try {
-    data.value = await api.stats(range.value);
-    if (range.value === 365 || range.value === 0) yearData.value = null;
-    else if (!yearData.value) yearData.value = await api.stats(365);
+    const curRange = range.value;
+    const d = await api.stats(curRange, sig);
+    if (sig.aborted) return;
+    data.value = d;
+    if (curRange === 365 || curRange === 0) yearData.value = null;
+    else if (!yearData.value) {
+      const yd = await api.stats(365, sig);
+      if (!sig.aborted) yearData.value = yd;
+    }
   } catch (e) {
-    error.value = (e as Error).message;
+    if (!isAbortError(e)) error.value = (e as Error).message;
   } finally {
-    loading.value = false;
+    if (!sig.aborted) loading.value = false;
   }
 }
-watch(range, load, { immediate: true });
+watch(
+  range,
+  (_r, _prev, onCleanup) => {
+    const ctrl = new AbortController();
+    onCleanup(() => ctrl.abort());
+    void load(ctrl.signal);
+  },
+  { immediate: true },
+);
 
 async function confirmClearAll() {
   clearing.value = true;
@@ -165,7 +186,9 @@ const readoutText = ref('悬停或点击柱条与热力格查看单日详情');
 watch(cols, (list) => {
   const last = list[list.length - 1];
   selectedBarKey.value = last?.key ?? null;
-  readoutText.value = last ? `${last.tip} · ${last.seconds ? durText(last.seconds) : '未观看'}` : '悬停或点击柱条查看详情';
+  readoutText.value = last
+    ? `${last.tip} · ${last.seconds ? durText(last.seconds) : '未观看'}`
+    : '悬停或点击柱条查看详情';
 });
 
 const barColor = (c: Col) =>
@@ -203,45 +226,11 @@ const wdBest = computed(() => {
   return max > 0 ? { day: WEEKDAYS[w.indexOf(max)]!, seconds: max } : null;
 });
 
-// ---------------------------------------------------------------- 热力图（最近一年）
-
-const LEVELS = [
-  { max: 0, label: '没看' },
-  { max: 1800, label: '不到 30 分钟' },
-  { max: 3600, label: '30 分钟–1 小时' },
-  { max: 7200, label: '1–2 小时' },
-  { max: Infinity, label: '2 小时以上' },
-];
-const level = (s: number) => (s <= 0 ? 0 : LEVELS.findIndex((l, i) => i > 0 && s < l.max));
 const yearDaily = computed(() => {
   const d = data.value;
   if (!d) return [];
   return d.range === 365 || d.range === 0 ? d.daily : (yearData.value?.daily ?? []);
 });
-const heat = computed(() => {
-  const days = yearDaily.value;
-  if (!days.length) return { cells: [], months: [], cols: 0, active: 0 };
-  const pad = weekdayOf(days[0]!.date);
-  const cells: ({ date: string; seconds: number; lv: number } | null)[] = [
-    ...Array(pad).fill(null),
-    ...days.map((d) => ({ ...d, lv: level(d.seconds) })),
-  ];
-  const colsCount = Math.ceil(cells.length / 7);
-  const months: { col: number; text: string }[] = [];
-  cells.forEach((c, i) => {
-    if (c && c.date.endsWith('-01')) months.push({ col: Math.floor(i / 7) + 1, text: `${Number(c.date.slice(5, 7))}月` });
-  });
-  return { cells, months, cols: colsCount, active: days.filter((d) => d.seconds >= 60).length };
-});
-
-const heatScroll = useTemplateRef<HTMLElement>('heatScroll');
-watch(
-  () => heat.value.cols,
-  async () => {
-    await nextTick();
-    if (heatScroll.value) heatScroll.value.scrollLeft = heatScroll.value.scrollWidth;
-  },
-);
 </script>
 
 <template>
@@ -462,43 +451,7 @@ watch(
       </div>
 
       <!-- Annual Activity Heatmap -->
-      <section class="panel sec" aria-labelledby="h-year">
-        <div class="sec-head">
-          <h2 id="h-year">
-            最近一年观影轨迹
-            <span class="sec-sub">共 {{ heat.active }} 天有观看 · 当前连续 {{ data.streak.current }} 天，最长连续 {{ data.streak.longest }} 天</span>
-          </h2>
-          <div class="legend" aria-label="色阶">
-            少
-            <span v-for="(l, i) in LEVELS" :key="i" class="cell" :class="`lv${i}`" :title="l.label" />
-            多
-          </div>
-        </div>
-        <p v-if="!heat.cols" class="faint small">加载中…</p>
-        <div v-else ref="heatScroll" class="heat-scroll">
-          <div class="heat-plot">
-            <div class="months mono" :style="{ gridTemplateColumns: `repeat(${heat.cols}, 13px)` }" aria-hidden="true">
-              <span v-for="m in heat.months" :key="m.col" :style="{ gridColumn: `${m.col} / span 3` }">{{ m.text }}</span>
-            </div>
-            <div class="heat-row">
-              <div class="wd-labels" aria-hidden="true"><span>一</span><span /><span>三</span><span /><span>五</span><span /><span>日</span></div>
-              <div class="heat" role="img" :aria-label="`最近一年每天的观看时长热力图，共 ${heat.active} 天有观看`">
-                <button
-                  v-for="(c, i) in heat.cells"
-                  :key="i"
-                  type="button"
-                  class="cell"
-                  :class="c ? `lv${c.lv}` : 'pad'"
-                  :disabled="!c"
-                  :aria-label="c ? `${dateLong(c.date)}：${c.seconds ? durText(c.seconds) : '没有观看'}` : undefined"
-                  @pointerenter="c && inspectHeat(c.date, c.seconds)"
-                  @click="c && inspectHeat(c.date, c.seconds)"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <StatsHeatmapCard :daily="yearDaily" :streak="data.streak" @inspect="inspectHeat" />
 
       <div class="foot">
         <span class="grow">统计从 {{ data.since }} 开始，按实际播放时长记录（拖动进度条不算）；删除观看记录不影响统计。</span>
@@ -507,23 +460,25 @@ watch(
       </div>
     </div>
 
-    <!-- Inline Clear Stats Confirmation Modal (replaces native confirm()) -->
-    <Teleport to="body">
-      <div v-if="clearConfirmOpen" class="cd-backdrop" @click.self="clearConfirmOpen = false">
-        <div class="cd-card" role="dialog" aria-modal="true" aria-labelledby="clear-title">
-          <h2 id="clear-title" class="title-serif">清空全部观看统计？</h2>
-          <p class="faint small" style="margin: 0">
-            这会清除所有观看时长与连续天数记录，且无法撤销；观看记录（每部剧看到哪一集）不受影响。
-          </p>
-          <div class="cd-ops">
-            <button type="button" class="btn ghost small" :disabled="clearing" @click="clearConfirmOpen = false">取消</button>
-            <button type="button" class="btn small danger" :disabled="clearing" @click="confirmClearAll">
-              {{ clearing ? '清空中…' : '确认清空' }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
+    <!-- Clear Stats Confirmation Modal -->
+    <BaseSheet
+      :open="clearConfirmOpen"
+      title="清空全部观看统计？"
+      :width="400"
+      :dismissible="!clearing"
+      @close="clearConfirmOpen = false"
+    >
+      <p class="faint small" style="margin: 0">
+        这会清除所有观看时长与连续天数记录，且无法撤销；观看记录（每部剧看到哪一集）不受影响。
+      </p>
+      <template #footer>
+        <span class="grow" />
+        <button type="button" class="btn ghost small" :disabled="clearing" @click="clearConfirmOpen = false">取消</button>
+        <button type="button" class="btn small danger" :disabled="clearing" @click="confirmClearAll">
+          {{ clearing ? '清空中…' : '确认清空' }}
+        </button>
+      </template>
+    </BaseSheet>
   </div>
 </template>
 
@@ -744,51 +699,8 @@ td { padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
 .wd-name { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
 .wd-val.peak, .wd-name.peak { color: var(--accent-text); font-weight: 600; }
 
-/* Heatmap */
-.heat-scroll { overflow-x: auto; padding-top: 2px; }
-.heat-plot { width: max-content; }
-.months { display: grid; margin-left: 24px; column-gap: 3px; height: 18px; font-size: 11px; color: var(--text-3); }
-.months span { white-space: nowrap; }
-.heat-row { display: flex; gap: 6px; }
-.wd-labels { display: grid; grid-template-rows: repeat(7, 13px); row-gap: 3px; width: 18px; font-size: 10.5px; line-height: 13px; color: var(--text-3); }
-.heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 13px); grid-auto-columns: 13px; gap: 3px; }
-.cell { display: block; width: 13px; height: 13px; padding: 0; border: 0; border-radius: 3px; cursor: pointer; }
-.cell:disabled { cursor: default; }
-.heat .cell:not(.pad):hover { outline: 1px solid var(--text); }
-.lv0 { background: var(--surface-2); }
-.lv1 { background: rgb(var(--accent-rgb) / 0.22); }
-.lv2 { background: rgb(var(--accent-rgb) / 0.44); }
-.lv3 { background: rgb(var(--accent-rgb) / 0.7); }
-.lv4 { background: var(--accent-text); }
-.pad { background: transparent; }
-.legend { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-3); }
-
 .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-3); }
 .foot .grow { flex: 1 1 320px; }
-
-/* Clear Confirmation Dialog */
-.cd-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 95;
-  background: rgb(var(--bg-rgb) / 0.72);
-  backdrop-filter: blur(6px);
-  display: grid;
-  place-items: center;
-  padding: 20px;
-}
-.cd-card {
-  width: min(380px, 100%);
-  padding: 20px 22px;
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow-lg), var(--rim);
-  display: grid;
-  gap: 14px;
-}
-.cd-card h2 { font-size: 18px; }
-.cd-ops { display: flex; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 1080px) {
   .ledger { grid-template-columns: minmax(0, 1fr); }

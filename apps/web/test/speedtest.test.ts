@@ -59,7 +59,8 @@ describe('speedtest', () => {
       const url = String(input);
       if (url === 'http://cdn.test/master.m3u8') return new Response(master, { status: 200 });
       if (url === 'http://cdn.test/720p/index.m3u8') return new Response(media, { status: 200 });
-      if (url === 'http://cdn.test/720p/chunk.ts') return new Response(streamFromChunks([new Uint8Array(32 * 1024)]), { status: 200 });
+      if (url === 'http://cdn.test/720p/chunk.ts')
+        return new Response(streamFromChunks([new Uint8Array(32 * 1024)]), { status: 200 });
       return new Response('not found', { status: 404 });
     });
     vi.stubGlobal('fetch', fetchMock);

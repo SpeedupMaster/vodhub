@@ -1,4 +1,4 @@
-import { parsePlaylist, type Playlist } from '@vodhub/shared';
+import { type Playlist, parsePlaylist } from '@vodhub/shared';
 
 export interface SpeedResult {
   ok: boolean;

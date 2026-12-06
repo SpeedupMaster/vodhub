@@ -25,7 +25,13 @@ export function wireBreakerAlerts(db: Db, health: HealthService, notify: NotifyS
               body: `暂停 ${e.cooldownMin} 分钟后自动探测；播放时会优先用其他源。${e.detail ? `原因：${e.detail.slice(0, 120)}` : ''}`,
               href: '/admin/sources',
             }
-          : { userKey, kind: 'line', title: `线路恢复：${name}`, body: '探测成功，已恢复采集和播放排序', href: '/admin/sources' },
+          : {
+              userKey,
+              kind: 'line',
+              title: `线路恢复：${name}`,
+              body: '探测成功，已恢复采集和播放排序',
+              href: '/admin/sources',
+            },
       );
     }
   });

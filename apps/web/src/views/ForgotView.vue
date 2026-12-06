@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { api, ApiError } from '../api.ts';
+import { ApiError, api } from '../api.ts';
 import BrandMark from '../components/BrandMark.vue';
 import TwoFactorStep from '../components/TwoFactorStep.vue';
 import { loadMe } from '../lib/session.ts';
+import { storageGet, storageSet } from '../lib/storage.ts';
 
 const LAST_USER = 'vodhub:lastUser';
 
 const step = ref<'ask' | 'reset' | 'code'>('ask');
-const login = ref(localStorage.getItem(LAST_USER) ?? '');
+const login = ref(storageGet(LAST_USER) ?? '');
 const code = ref('');
 const password = ref('');
 const password2 = ref('');
@@ -33,7 +34,8 @@ async function send() {
   try {
     await api.forgot(login.value.trim());
     step.value = 'reset';
-    info.value = '如果这个账号在“推送设置”里验证过邮箱，验证码已经发过去了（15 分钟内有效）。没收到可以看看垃圾邮件，或 1 分钟后重发。';
+    info.value =
+      '如果这个账号在“推送设置”里验证过邮箱，验证码已经发过去了（15 分钟内有效）。没收到可以看看垃圾邮件，或 1 分钟后重发。';
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : '发送失败，请检查网络';
   } finally {
@@ -50,7 +52,7 @@ async function reset() {
   error.value = '';
   try {
     const r = await api.resetPassword(login.value.trim(), code.value.trim(), password.value);
-    if (!login.value.includes('@')) localStorage.setItem(LAST_USER, login.value.trim().toLowerCase());
+    if (!login.value.includes('@')) storageSet(LAST_USER, login.value.trim().toLowerCase());
     // 开了两步验证：密码已经改好，还要输入验证器的数字才能登录
     if (r.twoFactor) step.value = 'code';
     else location.assign('/'); // 已经登录了；其他设备都已退出

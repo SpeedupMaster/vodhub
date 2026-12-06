@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 
 const dirs: string[] = [];
 const handles: DbHandle[] = [];
@@ -15,7 +15,10 @@ function makeTempDir(prefix: string): string {
 
 afterEach(async () => {
   while (handles.length) {
-    await handles.pop()!.close().catch(() => {});
+    await handles
+      .pop()!
+      .close()
+      .catch(() => {});
   }
   while (dirs.length) {
     rmSync(dirs.pop()!, { recursive: true, force: true });

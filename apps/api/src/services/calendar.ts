@@ -1,16 +1,16 @@
 import type { CalendarDay, CalendarEntry, CalendarWeek, VideoCard } from '@vodhub/shared';
 import { addDays, isoWeekday, serverTimeZone, zonedDate, zonedHm, zonedTimeToUtc } from '@vodhub/shared';
 import { and, desc, eq, gte, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
+import { chunk } from '../db/batch.ts';
 import type { Db } from '../db/client.ts';
 import { categories, episodeUpdates, subscriptions, videos } from '../db/schema.ts';
-import { cardColumns, toCard } from './catalog.ts';
+import { cardColumns, toCard } from './video-cards.ts';
 
 const DAY = 86400_000;
 /** “全站”视图每天最多列多少部 */
 const ALL_PER_DAY = 60;
 /** 推测更新规律时回看几周 */
 const PATTERN_WEEKS = 4;
-
 
 /**
  * 更新日历：
@@ -43,7 +43,12 @@ export class CalendarService {
     const dayOf = (date: string) => days.find((d) => d.date === date);
 
     const followed = new Set(
-      (await this.db.select({ id: subscriptions.videoId }).from(subscriptions).where(eq(subscriptions.userKey, userKey))).map((r) => r.id),
+      (
+        await this.db
+          .select({ id: subscriptions.videoId })
+          .from(subscriptions)
+          .where(eq(subscriptions.userKey, userKey))
+      ).map((r) => r.id),
     );
     if (scope === 'following' && followed.size === 0) return { scope, offset, days };
     const hiddenIds =
@@ -53,9 +58,15 @@ export class CalendarService {
             sql`, `,
           )}))`
         : null;
+    const inFollowed = (col: typeof videos.id | typeof episodeUpdates.videoId) =>
+      sql`${col} in (select ${subscriptions.videoId} from ${subscriptions} where ${subscriptions.userKey} = ${userKey})`;
     const visible = (col: typeof videos.id | typeof episodeUpdates.videoId) =>
-      hiddenIds ? (followed.size ? or(inArray(col, [...followed]), sql`${col} not in ${hiddenIds}`) : sql`${col} not in ${hiddenIds}`) : undefined;
-    const inScope = scope === 'following' ? inArray(episodeUpdates.videoId, [...followed]) : visible(episodeUpdates.videoId);
+      hiddenIds
+        ? followed.size
+          ? or(inFollowed(col), sql`${col} not in ${hiddenIds}`)
+          : sql`${col} not in ${hiddenIds}`
+        : undefined;
+    const inScope = scope === 'following' ? inFollowed(episodeUpdates.videoId) : visible(episodeUpdates.videoId);
 
     // 1. 已更新：每部剧每天合并成一条（取当天最大集数、最后更新时间）
     const updates = await this.db
@@ -73,7 +84,10 @@ export class CalendarService {
     const perDay = new Map<string, number>();
     const picked: typeof updates = [];
     // 全站视图：追的剧优先，其余按时间，每天最多 ALL_PER_DAY 部
-    const sorted = scope === 'all' ? [...updates].sort((a, b) => Number(followed.has(b.videoId)) - Number(followed.has(a.videoId))) : updates;
+    const sorted =
+      scope === 'all'
+        ? [...updates].sort((a, b) => Number(followed.has(b.videoId)) - Number(followed.has(a.videoId)))
+        : updates;
     for (const u of sorted) {
       const n = perDay.get(u.day) ?? 0;
       if (scope === 'all' && n >= ALL_PER_DAY) continue;
@@ -91,7 +105,7 @@ export class CalendarService {
             and(
               eq(videos.isFinished, false),
               scope === 'following'
-                ? inArray(videos.id, [...followed])
+                ? inFollowed(videos.id)
                 : sql`(${videos.airDates} is not null or ${videos.id} in (select ${episodeUpdates.videoId} from ${episodeUpdates} where ${episodeUpdates.at} >= ${new Date(now.getTime() - PATTERN_WEEKS * 7 * DAY)}))`,
               scope === 'all' ? visible(videos.id) : undefined,
             ),
@@ -110,15 +124,19 @@ export class CalendarService {
     }
     if (noSchedule.length) {
       const since = new Date(now.getTime() - PATTERN_WEEKS * 7 * DAY);
-      const hist = await this.db
-        .select({
-          videoId: episodeUpdates.videoId,
-          wd: sql<number>`extract(isodow from ${episodeUpdates.at} at time zone ${tz})::int`,
-          n: sql<number>`count(distinct date_trunc('day', ${episodeUpdates.at} at time zone ${tz}))::int`,
-        })
-        .from(episodeUpdates)
-        .where(and(gte(episodeUpdates.at, since), inArray(episodeUpdates.videoId, noSchedule.map((v) => v.id))))
-        .groupBy(episodeUpdates.videoId, sql`2`);
+      const hist: { videoId: number; wd: number; n: number }[] = [];
+      for (const batch of chunk(noSchedule.map((v) => v.id))) {
+        const part = await this.db
+          .select({
+            videoId: episodeUpdates.videoId,
+            wd: sql<number>`extract(isodow from ${episodeUpdates.at} at time zone ${tz})::int`,
+            n: sql<number>`count(distinct date_trunc('day', ${episodeUpdates.at} at time zone ${tz}))::int`,
+          })
+          .from(episodeUpdates)
+          .where(and(gte(episodeUpdates.at, since), inArray(episodeUpdates.videoId, batch)))
+          .groupBy(episodeUpdates.videoId, sql`2`);
+        hist.push(...part);
+      }
       const updatedToday = new Set(picked.filter((u) => u.day === today).map((u) => u.videoId));
       for (const h of hist) {
         if (h.n < 2) continue;
@@ -131,20 +149,31 @@ export class CalendarService {
     }
     // 全站视图下推测条目太多时只保留追的剧和 TMDB 排期
     const plannedKept =
-      scope === 'all' && planned.length > ALL_PER_DAY * 7 ? planned.filter((p) => p.kind === 'aired' || followed.has(p.videoId)) : planned;
+      scope === 'all' && planned.length > ALL_PER_DAY * 7
+        ? planned.filter((p) => p.kind === 'aired' || followed.has(p.videoId))
+        : planned;
 
     // 3. 补上卡片信息
     const ids = [...new Set([...picked.map((u) => u.videoId), ...plannedKept.map((p) => p.videoId)])];
     const cards = new Map<number, VideoCard>();
-    if (ids.length) {
-      const rows = await this.db.select(cardColumns).from(videos).where(and(inArray(videos.id, ids), isNotNull(videos.id)));
+    for (const batch of chunk(ids)) {
+      const rows = await this.db
+        .select(cardColumns)
+        .from(videos)
+        .where(and(inArray(videos.id, batch), isNotNull(videos.id)));
       for (const r of rows) cards.set(r.id, toCard(r));
     }
     for (const u of picked) {
       const card = cards.get(u.videoId);
       const d = dayOf(u.day);
       if (!card || !d) continue;
-      d.entries.push({ video: card, kind: 'updated', ep: u.ep, time: zonedHm(new Date(u.at).getTime(), tz), following: followed.has(u.videoId) });
+      d.entries.push({
+        video: card,
+        kind: 'updated',
+        ep: u.ep,
+        time: zonedHm(new Date(u.at).getTime(), tz),
+        following: followed.has(u.videoId),
+      });
     }
     for (const p of plannedKept) {
       const card = cards.get(p.videoId);

@@ -78,7 +78,9 @@ export function loadConfig(envInput?: NodeJS.ProcessEnv): AppConfig {
   const cookieSecret = env.COOKIE_SECRET ?? '';
   if (isProd && cookieSecret.length < 32) throw new Error('生产环境必须设置至少 32 位的 COOKIE_SECRET');
 
-  const webDistCandidates = [env.WEB_DIST, resolve(here, '../../web/dist'), resolve(here, '../web')].filter(Boolean) as string[];
+  const webDistCandidates = [env.WEB_DIST, resolve(here, '../../web/dist'), resolve(here, '../web')].filter(
+    Boolean,
+  ) as string[];
   const allowPrivateRaw = env.ALLOW_PRIVATE_URLS?.trim();
 
   return {

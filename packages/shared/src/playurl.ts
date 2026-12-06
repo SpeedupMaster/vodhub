@@ -36,7 +36,10 @@ export function parsePlayData(playFrom: string, playUrl: string, separator = '$$
   const lines: ParsedLine[] = [];
   groups.forEach((group, i) => {
     const name = (froms[i] ?? '').trim() || `线路${i + 1}`;
-    const items = group.split('#').map((s) => s.trim()).filter(Boolean);
+    const items = group
+      .split('#')
+      .map((s) => s.trim())
+      .filter(Boolean);
 
     const episodes: ParsedEpisode[] = [];
     for (const item of items) {

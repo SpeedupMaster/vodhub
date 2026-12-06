@@ -1,5 +1,5 @@
 import type { CalendarDay, FavoriteItem, WatchStats, WatchStatsTop } from '@vodhub/shared';
-import { WEEKDAYS, durText } from './duration.ts';
+import { durText, WEEKDAYS } from './duration.ts';
 
 export type FavoriteFolderFilter = 'all' | 'none' | number;
 export type FavoriteStatusFilter = 'all' | 'unseen' | 'started' | 'following';
@@ -60,9 +60,7 @@ export function summarizeCalendarWeek(days: CalendarDay[]) {
   const totalCount = days.reduce((sum, d) => sum + d.entries.length, 0);
   if (today) {
     const freshToday = new Set(today.entries.filter((e) => e.kind === 'updated').map((e) => e.video.id)).size;
-    const upcomingCount = days
-      .filter((d) => d.date > today.date)
-      .reduce((sum, d) => sum + d.entries.length, 0);
+    const upcomingCount = days.filter((d) => d.date > today.date).reduce((sum, d) => sum + d.entries.length, 0);
     return {
       hasToday: true,
       freshToday,
@@ -101,7 +99,10 @@ export function buildCategoryShares(
   categories: { slug: string | null; name: string; seconds: number }[],
 ): CategoryShareRow[] {
   if (!categories.length) return [];
-  const total = Math.max(1, categories.reduce((sum, c) => sum + c.seconds, 0));
+  const total = Math.max(
+    1,
+    categories.reduce((sum, c) => sum + c.seconds, 0),
+  );
   const main = categories.slice(0, 5);
   const rest = categories.slice(5).reduce((sum, c) => sum + c.seconds, 0);
   const rows = main.map((c) => ({ key: c.slug ?? c.name, name: c.name, seconds: c.seconds }));

@@ -1,4 +1,4 @@
-import type { AdminDashboard, AdminTask, SourceSummary } from '@vodhub/shared';
+import type { AdminDashboard, SourceSummary } from '@vodhub/shared';
 import { describe, expect, it } from 'vitest';
 import {
   computeAdHits7d,
@@ -9,44 +9,13 @@ import {
   isUptimeSourceIssue,
   sourceHasIssue,
   usernameMatchesDeleteConfirm,
-  visibleAdminTasks,
-  visibleAdminTodos,
-  visibleBuiltinAdRules,
 } from '../src/lib/adminHelpers.ts';
 
-function makeTask(overrides: Partial<AdminTask> = {}): AdminTask {
-  return {
-    name: 'collect',
-    label: '增量采集',
-    intervalMin: 30,
-    running: false,
-    lastRunAt: null,
-    nextRunAt: null,
-    lastResult: null,
-    lastError: null,
-    ...overrides,
-  };
-}
-
 describe('adminHelpers', () => {
-  it('filters out offsite tasks and offsite task todos', () => {
-    const tasks = [makeTask({ name: 'collect' }), makeTask({ name: 'offsite', label: '异地备份' }), makeTask({ name: 'backup', label: '数据库备份' })];
-    expect(visibleAdminTasks(tasks).map((t) => t.name)).toEqual(['collect', 'backup']);
-
-    const todos: AdminDashboard['todos'] = [
-      { kind: 'task', text: '异地备份失败', sub: 'err', href: '/admin', task: 'offsite' },
-      { kind: 'task', text: '增量采集失败', sub: 'err', href: '/admin', task: 'collect' },
-      { kind: 'backup', text: '还没有数据库备份', sub: '本地备份', href: '/admin/system' },
-    ];
-    expect(visibleAdminTodos(todos)).toHaveLength(2);
-    expect(visibleAdminTodos(todos).some((t) => t.task === 'offsite')).toBe(false);
-  });
-
   it('computes navBadges with overview holding failed tasks and system holding local backups only', () => {
     const dash = {
       pendingMerges: 3,
       todos: [
-        { kind: 'task', text: '异地备份失败', sub: '', href: '/admin', task: 'offsite' },
         { kind: 'task', text: '增量采集失败', sub: '', href: '/admin', task: 'collect' },
         { kind: 'breaker', text: '卧龙熔断', sub: '', href: '/admin/sources?id=2', sourceId: 2 },
         { kind: 'stale', text: '卧龙停更', sub: '', href: '/admin/sources?id=2', sourceId: 2 },
@@ -62,14 +31,13 @@ describe('adminHelpers', () => {
     expect(computeNavBadges(null)).toEqual({});
   });
 
-  it('filters R6 from builtin ad rules and excludes R6 from 7-day hit totals', () => {
+  it('sums 7-day hits across builtin and custom rules', () => {
     const builtin = [
       { id: 'R1', name: '路径不同', points: 40, desc: '', hits7d: 10 },
-      { id: 'R6', name: '指纹库命中', points: 100, desc: '', hits7d: 99 },
+      { id: 'R2', name: '域名不同', points: 30, desc: '', hits7d: 4 },
     ];
     const custom = [{ hits7d: 5 }];
-    expect(visibleBuiltinAdRules(builtin).map((r) => r.id)).toEqual(['R1']);
-    expect(computeAdHits7d(builtin, custom)).toBe(15);
+    expect(computeAdHits7d(builtin, custom)).toBe(19);
   });
 
   it('formats bytes, watch hours, and task intervals accurately', () => {

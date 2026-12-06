@@ -1,15 +1,27 @@
 import { isSafeRegexPattern } from '@vodhub/shared';
 import { z } from 'zod';
+import { AppError } from '../errors.ts';
 
 export const id = z.coerce.number().int().positive();
 export const idParam = z.object({ id });
 export const page = z.coerce.number().int().min(1).max(10000).default(1);
-export const seconds = z.number().min(0).max(6 * 3600).nullable();
+export const seconds = z
+  .number()
+  .min(0)
+  .max(6 * 3600)
+  .nullable();
 export const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间格式应为 HH:MM');
 export const userKeyParam = z.object({ key: z.string().min(1).max(40) });
 
 /** 兼容 sendBeacon 的 text/plain 字符串 JSON 请求体 */
-export const parseTextBody = (body: unknown) => (typeof body === 'string' ? JSON.parse(body) : body);
+export const parseTextBody = (body: unknown) => {
+  if (typeof body !== 'string') return body;
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new AppError('请求体不是合法的 JSON', 400);
+  }
+};
 
 /** 采集源字段（不带默认值，PATCH 只更新传入的字段） */
 export const sourceFields = z.object({

@@ -1,5 +1,5 @@
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
-import { and, desc, eq, isNull, type SQL } from 'drizzle-orm';
+import { createHmac, randomInt } from 'node:crypto';
+import { and, desc, eq, gt, gte, isNull, lt, lte, or, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { emailCodes } from '../db/schema.ts';
 
@@ -30,7 +30,9 @@ export class EmailCodes {
   ) {}
 
   private hash(userKey: string, purpose: CodePurpose, channelId: number | null, code: string) {
-    return createHmac('sha256', `vodhub-code:${this.secret}`).update(`${purpose}:${userKey}:${channelId ?? ''}:${code}`).digest('base64url');
+    return createHmac('sha256', `vodhub-code:${this.secret}`)
+      .update(`${purpose}:${userKey}:${channelId ?? ''}:${code}`)
+      .digest('base64url');
   }
 
   private where(userKey: string, purpose: CodePurpose, channelId: number | null): SQL {
@@ -72,22 +74,35 @@ export class EmailCodes {
     return code;
   }
 
-  /** 校验验证码；对了就删掉，错了累计次数 */
+  /** 原子校验验证码；匹配即删（防并发重放），失败则原子递增错误次数并清理超限/过期记录 */
   async consume(userKey: string, purpose: CodePurpose, channelId: number | null, code: string): Promise<boolean> {
-    const row = await this.latest(userKey, purpose, channelId);
-    if (!row) return false;
-    if (row.expiresAt.getTime() <= this.now() || row.attempts >= CODE_MAX_ATTEMPTS) {
-      await this.db.delete(emailCodes).where(eq(emailCodes.id, row.id));
-      return false;
-    }
-    const given = Buffer.from(this.hash(userKey, purpose, channelId, code.trim()));
-    const stored = Buffer.from(row.codeHash);
-    if (given.length === stored.length && timingSafeEqual(given, stored)) {
-      await this.db.delete(emailCodes).where(this.where(userKey, purpose, channelId));
+    const scope = this.where(userKey, purpose, channelId);
+    const now = new Date(this.now());
+    const codeHash = this.hash(userKey, purpose, channelId, code.trim());
+
+    const matched = await this.db
+      .delete(emailCodes)
+      .where(
+        and(
+          scope,
+          eq(emailCodes.codeHash, codeHash),
+          gt(emailCodes.expiresAt, now),
+          lt(emailCodes.attempts, CODE_MAX_ATTEMPTS),
+        ),
+      )
+      .returning({ id: emailCodes.id });
+    if (matched.length > 0) {
+      await this.db.delete(emailCodes).where(scope);
       return true;
     }
-    if (row.attempts + 1 >= CODE_MAX_ATTEMPTS) await this.db.delete(emailCodes).where(eq(emailCodes.id, row.id));
-    else await this.db.update(emailCodes).set({ attempts: row.attempts + 1 }).where(eq(emailCodes.id, row.id));
+
+    await this.db
+      .update(emailCodes)
+      .set({ attempts: sql`${emailCodes.attempts} + 1` })
+      .where(and(scope, gt(emailCodes.expiresAt, now)));
+    await this.db
+      .delete(emailCodes)
+      .where(and(scope, or(lte(emailCodes.expiresAt, now), gte(emailCodes.attempts, CODE_MAX_ATTEMPTS))));
     return false;
   }
 }

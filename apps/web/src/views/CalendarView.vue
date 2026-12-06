@@ -2,7 +2,7 @@
 import type { CalendarDay, CalendarEntry, CalendarWeek } from '@vodhub/shared';
 import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { api } from '../api.ts';
+import { api, isAbortError } from '../api.ts';
 import MyTabs from '../components/MyTabs.vue';
 import { summarizeCalendarWeek, visibleCalendarDays } from '../lib/myPages.ts';
 import { user } from '../lib/session.ts';
@@ -25,16 +25,19 @@ const offset = computed(() => {
 
 watch(
   [scope, offset],
-  async () => {
+  async (_cur, _prev, onCleanup) => {
+    const ctrl = new AbortController();
+    onCleanup(() => ctrl.abort());
     selectedDate.value = null;
     loading.value = true;
     error.value = '';
     try {
-      week.value = await api.calendar(scope.value, offset.value);
+      const w = await api.calendar(scope.value, offset.value, ctrl.signal);
+      if (!ctrl.signal.aborted) week.value = w;
     } catch (e) {
-      error.value = (e as Error).message;
+      if (!isAbortError(e)) error.value = (e as Error).message;
     } finally {
-      loading.value = false;
+      if (!ctrl.signal.aborted) loading.value = false;
     }
   },
   { immediate: true },

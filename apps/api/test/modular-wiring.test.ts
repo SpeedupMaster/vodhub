@@ -1,13 +1,13 @@
-import { normalizeTitle } from '@vodhub/shared';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { normalizeTitle } from '@vodhub/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { titlePinyin } from '../src/collector/collector.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
-import { seed } from '../src/db/seed.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import { categories, episodes, playLines, sources, subscriptions, videoSources, videos } from '../src/db/schema.ts';
+import { seed } from '../src/db/seed.ts';
 
 describe('Phase 3 模块化路由与全局串联', () => {
   let handle: DbHandle;
@@ -110,49 +110,30 @@ describe('Phase 3 模块化路由与全局串联', () => {
     }
   });
 
-  it('buildApp 配置 oldSecretKey 时，旧密钥加密的 TMDB / 推送渠道 / 异地备份数据均可正常解密读取', async () => {
+  it('buildApp 配置 oldSecretKey 时，旧密钥加密的 TMDB / 推送渠道数据均可正常解密读取', async () => {
     const oldKey = 'old-secret-key-for-rotation-test-001';
     const newKey = 'new-secret-key-for-rotation-test-002';
 
     const tmdbSeen: { url: string; auth: string | null }[] = [];
     const notifySeen: string[] = [];
-    const offsiteSeen: { url: string; auth: string | null }[] = [];
 
     const mockTmdbFetch = async (url: string, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
       tmdbSeen.push({ url, auth: headers.get('authorization') });
-      return new Response(JSON.stringify({ results: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify({ results: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
     };
     const mockNotifyFetch = async (url: string) => {
       notifySeen.push(url);
-      return new Response(JSON.stringify({ code: 200 }), { status: 200, headers: { 'content-type': 'application/json' } });
-    };
-    const expectedBasic = `Basic ${Buffer.from('alice:old-dav-password').toString('base64')}`;
-    const davFiles = new Set<string>();
-    const mockOffsiteFetch = async (url: string, init?: RequestInit) => {
-      const headers = new Headers(init?.headers);
-      const auth = headers.get('authorization');
-      offsiteSeen.push({ url, auth });
-      if (auth !== expectedBasic) return new Response('Unauthorized', { status: 401 });
-      const method = (init?.method ?? 'GET').toUpperCase();
-      const pathname = new URL(url).pathname;
-      if (method === 'MKCOL') return new Response('', { status: 405 });
-      if (method === 'PUT') {
-        davFiles.add(pathname);
-        return new Response('', { status: 201 });
-      }
-      if (method === 'DELETE') {
-        davFiles.delete(pathname);
-        return new Response(null, { status: 204 });
-      }
-      if (method === 'PROPFIND') {
-        const hrefs = ['/vodhub/', ...davFiles].map((k) => `<d:response><d:href>${encodeURI(k)}</d:href></d:response>`).join('');
-        return new Response(`<d:multistatus xmlns:d="DAV:">${hrefs}</d:multistatus>`, { status: 207 });
-      }
-      return new Response('', { status: 200 });
+      return new Response(JSON.stringify({ code: 200 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
     };
 
-    // 1. 使用旧密钥写入 TMDB、Bark 渠道与 WebDAV 异地备份配置
+    // 1. 使用旧密钥写入 TMDB 与 Bark 渠道配置
     const oldApp = await buildApp({
       db: handle.db,
       sitePassword: '',
@@ -161,7 +142,6 @@ describe('Phase 3 模块化路由与全局串联', () => {
       secretKey: oldKey,
       tmdbFetch: mockTmdbFetch,
       notifyFetch: mockNotifyFetch,
-      offsiteFetch: mockOffsiteFetch,
       tmdbDelayMs: 0,
     });
     let barkChannelId = 0;
@@ -183,20 +163,14 @@ describe('Phase 3 模块化路由与全局串联', () => {
       expect(rChan.statusCode).toBe(201);
       barkChannelId = rChan.json<{ id: number }>().id;
 
-      const rOffsite = await oldApp.inject({
-        method: 'PUT',
-        url: '/api/admin/offsite',
-        payload: {
-          kind: 'webdav',
-          keep: 3,
-          webdav: { url: 'https://dav.example.test/vodhub', user: 'alice', password: 'old-dav-password' },
-        },
-      });
-      expect(rOffsite.statusCode).toBe(200);
-
       const [v] = await handle.db
         .insert(videos)
-        .values({ title: '轮换测试剧', titleNorm: normalizeTitle('轮换测试剧'), titlePinyin: titlePinyin('轮换测试剧').full, categoryId: tvId })
+        .values({
+          title: '轮换测试剧',
+          titleNorm: normalizeTitle('轮换测试剧'),
+          titlePinyin: titlePinyin('轮换测试剧').full,
+          categoryId: tvId,
+        })
         .returning({ id: videos.id });
       videoId = v!.id;
     } finally {
@@ -213,7 +187,6 @@ describe('Phase 3 模块化路由与全局串联', () => {
       oldSecretKey: oldKey,
       tmdbFetch: mockTmdbFetch,
       notifyFetch: mockNotifyFetch,
-      offsiteFetch: mockOffsiteFetch,
       tmdbDelayMs: 0,
     });
     try {
@@ -227,15 +200,13 @@ describe('Phase 3 模块化路由与全局串联', () => {
         payload: { action: 'rematch' },
       });
       expect(rematch.statusCode).toBe(200);
-      expect(tmdbSeen.some((r) => r.url.includes('tmdb-legacy-secret-123') || r.auth?.includes('tmdb-legacy-secret-123'))).toBe(true);
+      expect(
+        tmdbSeen.some((r) => r.url.includes('tmdb-legacy-secret-123') || r.auth?.includes('tmdb-legacy-secret-123')),
+      ).toBe(true);
 
       const testPush = await rotatedApp.inject({ method: 'POST', url: `/api/push/channels/${barkChannelId}/test` });
       expect(testPush.statusCode).toBe(200);
       expect(notifySeen).toContain('https://api.day.app/oldBarkToken');
-
-      const testOffsite = await rotatedApp.inject({ method: 'POST', url: '/api/admin/offsite/test' });
-      expect(testOffsite.statusCode).toBe(200);
-      expect(offsiteSeen.some((r) => r.auth === expectedBasic)).toBe(true);
     } finally {
       await rotatedApp.close();
     }
@@ -248,14 +219,11 @@ describe('Phase 3 模块化路由与全局串联', () => {
       cookieSecure: false,
       secretKey: newKey,
       notifyFetch: mockNotifyFetch,
-      offsiteFetch: mockOffsiteFetch,
     });
     try {
       const testPushFail = await withoutOld.inject({ method: 'POST', url: `/api/push/channels/${barkChannelId}/test` });
       expect(testPushFail.statusCode).toBe(200);
       expect(testPushFail.json<{ ok: boolean; error: string | null }>().ok).toBe(false);
-      const testOffsiteFail = await withoutOld.inject({ method: 'POST', url: '/api/admin/offsite/test' });
-      expect(testOffsiteFail.statusCode).toBe(400);
     } finally {
       await withoutOld.close();
     }
@@ -304,7 +272,7 @@ describe('Phase 3 模块化路由与全局串联', () => {
     const h = await openDb('memory:');
     await h.migrate();
     await seed(h.db);
-    let now = Date.UTC(2026, 10, 27, 12, 0, 0);
+    const now = Date.UTC(2026, 10, 27, 12, 0, 0);
     const app = await buildApp({
       db: h.db,
       sitePassword: '',
@@ -314,8 +282,14 @@ describe('Phase 3 模块化路由与全局串联', () => {
     });
     try {
       const [tv] = await h.db.select({ id: categories.id }).from(categories).where(eq(categories.slug, 'tv'));
-      const [s1] = await h.db.insert(sources).values({ name: '缓存测试源1', apiUrl: 'http://cache1.test/api.php' }).returning({ id: sources.id });
-      const [s2] = await h.db.insert(sources).values({ name: '缓存测试源2', apiUrl: 'http://cache2.test/api.php' }).returning({ id: sources.id });
+      const [s1] = await h.db
+        .insert(sources)
+        .values({ name: '缓存测试源1', apiUrl: 'http://cache1.test/api.php' })
+        .returning({ id: sources.id });
+      const [s2] = await h.db
+        .insert(sources)
+        .values({ name: '缓存测试源2', apiUrl: 'http://cache2.test/api.php' })
+        .returning({ id: sources.id });
 
       const addVid = async (title: string, sourceId: number) => {
         const [v] = await h.db
@@ -332,7 +306,9 @@ describe('Phase 3 模块化路由与全局串联', () => {
             year: 2026,
           })
           .returning({ id: videos.id });
-        await h.db.insert(videoSources).values({ videoId: v!.id, sourceId, remoteVodId: `r-${v!.id}`, remoteTitle: title });
+        await h.db
+          .insert(videoSources)
+          .values({ videoId: v!.id, sourceId, remoteVodId: `r-${v!.id}`, remoteTitle: title });
         return v!.id;
       };
 
@@ -345,7 +321,14 @@ describe('Phase 3 模块化路由与全局串联', () => {
         method: 'POST',
         url: '/api/history',
         headers: { 'content-type': 'text/plain' },
-        payload: JSON.stringify({ videoId: vA, epKey: 'n1', epLabel: '第1集', lineId: null, positionSec: 600, durationSec: 2400 }),
+        payload: JSON.stringify({
+          videoId: vA,
+          epKey: 'n1',
+          epLabel: '第1集',
+          lineId: null,
+          positionSec: 600,
+          durationSec: 2400,
+        }),
       });
       expect(histRes.statusCode).toBe(200);
 
@@ -406,7 +389,10 @@ describe('Phase 3 模块化路由与全局串联', () => {
     });
     try {
       const [tv] = await h.db.select({ id: categories.id }).from(categories).where(eq(categories.slug, 'tv'));
-      const [src] = await h.db.insert(sources).values({ name: '内网测试源', apiUrl: `http://127.0.0.1:${port}/api.php` }).returning({ id: sources.id });
+      const [src] = await h.db
+        .insert(sources)
+        .values({ name: '内网测试源', apiUrl: `http://127.0.0.1:${port}/api.php` })
+        .returning({ id: sources.id });
       const [vid] = await h.db
         .insert(videos)
         .values({
@@ -418,8 +404,14 @@ describe('Phase 3 模块化路由与全局串联', () => {
           updatedAt: new Date(now - 20 * 60_000),
         })
         .returning({ id: videos.id });
-      const [vs] = await h.db.insert(videoSources).values({ videoId: vid!.id, sourceId: src!.id, remoteVodId: 'ssrf-1', remoteTitle: '私网探测测试剧' }).returning({ id: videoSources.id });
-      const [line] = await h.db.insert(playLines).values({ videoSourceId: vs!.id, name: '线路1', sort: 0 }).returning({ id: playLines.id });
+      const [vs] = await h.db
+        .insert(videoSources)
+        .values({ videoId: vid!.id, sourceId: src!.id, remoteVodId: 'ssrf-1', remoteTitle: '私网探测测试剧' })
+        .returning({ id: videoSources.id });
+      const [line] = await h.db
+        .insert(playLines)
+        .values({ videoSourceId: vs!.id, name: '线路1', sort: 0 })
+        .returning({ id: playLines.id });
       await h.db.insert(episodes).values({ lineId: line!.id, label: '第2集', epNo: 2, sort: 1, url: localM3u8 });
 
       // 1. HealthService.checkPlay 默认拦截 127.0.0.1，不发出真实请求
@@ -430,7 +422,9 @@ describe('Phase 3 模块化路由与全局串联', () => {
       expect(hits).toBe(0);
 
       // 2. FollowService.check 默认可播放校验同样拦截 127.0.0.1，不发出真实请求且延后提醒
-      await h.db.insert(subscriptions).values({ userKey: 'owner', videoId: vid!.id, notify: true, lastNotifiedEp: 1, seenLatestEp: 1 });
+      await h.db
+        .insert(subscriptions)
+        .values({ userKey: 'owner', videoId: vid!.id, notify: true, lastNotifiedEp: 1, seenLatestEp: 1 });
       const followRes = await app.follow.check();
       expect(followRes.deferred).toBe(1);
       expect(followRes.episodes).toBe(0);

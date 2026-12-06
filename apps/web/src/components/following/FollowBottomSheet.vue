@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { FollowItem } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted } from 'vue';
+import ToggleSwitch from '../ToggleSwitch.vue';
 import EpisodeWindow from './EpisodeWindow.vue';
 
 const props = defineProps<{
@@ -60,16 +61,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
             <div class="bs-sw-title">新集更新提醒</div>
             <div class="bs-sw-sub">采集源更新后按你的推送设置提醒</div>
           </div>
-          <button
-            type="button"
-            class="toggle-pill"
-            role="switch"
-            :aria-checked="item.notify"
-            :aria-label="`${item.video.title} 更新提醒`"
-            @click="emit('toggleNotify')"
-          >
-            <span class="toggle-knob" />
-          </button>
+          <ToggleSwitch
+            :model-value="item.notify"
+            :label="`${item.video.title} 更新提醒`"
+            @update:model-value="emit('toggleNotify')"
+          />
         </div>
 
         <div class="bs-actions">
@@ -134,35 +130,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 }
 .bs-sw-title { font-size: 13.5px; font-weight: 600; }
 .bs-sw-sub { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
-
-.toggle-pill {
-  position: relative;
-  width: 46px;
-  height: 26px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface-3);
-  padding: 0;
-  cursor: pointer;
-  flex: none;
-  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
-}
-.toggle-pill[aria-checked='true'] {
-  background: var(--accent);
-  border-color: var(--accent-text);
-}
-.toggle-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 2px 5px rgb(0 0 0 / 0.35);
-  transition: transform var(--t-fast) var(--ease);
-}
-.toggle-pill[aria-checked='true'] .toggle-knob { transform: translateX(20px); }
 
 .bs-actions { display: flex; gap: 8px; }
 .bs-play { flex: 1; min-height: 44px; }

@@ -2,6 +2,7 @@
 import type { EpisodeRef } from '@vodhub/shared';
 import { computed, nextTick, ref, watch } from 'vue';
 import type { RouteLocationRaw } from 'vue-router';
+import { storageGet, storageSet } from '../lib/storage.ts';
 
 /**
  * 选集网格：集数多时按每 50 集分组，只显示一组；可切换正序 / 倒序。
@@ -33,10 +34,10 @@ const GROUP = 50;
 const GROUP_AFTER = 60;
 const ORDER_KEY = 'vh.epDesc';
 
-const desc = ref(localStorage.getItem(ORDER_KEY) === '1');
+const desc = ref(storageGet(ORDER_KEY) === '1');
 function toggleOrder() {
   desc.value = !desc.value;
-  localStorage.setItem(ORDER_KEY, desc.value ? '1' : '0');
+  storageSet(ORDER_KEY, desc.value ? '1' : '0');
 }
 
 /** 带原始序号，倒序时分组标签仍按集的先后写 */

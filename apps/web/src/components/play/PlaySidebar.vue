@@ -38,7 +38,10 @@ const nextAir = computed(() => {
   if (!n) return null;
   const d = new Date(`${n.date}T00:00:00`);
   const wd = '日一二三四五六'[d.getDay()];
-  return { head: `${n.ep ? `第 ${n.ep} 集` : '下一集'}预计`, date: `${d.getMonth() + 1} 月 ${d.getDate()} 日 周${wd}更新` };
+  return {
+    head: `${n.ep ? `第 ${n.ep} 集` : '下一集'}预计`,
+    date: `${d.getMonth() + 1} 月 ${d.getDate()} 日 周${wd}更新`,
+  };
 });
 
 const epCountText = computed(() => {

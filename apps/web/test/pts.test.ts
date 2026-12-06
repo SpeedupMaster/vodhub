@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findNearbyBufferedStart, isTimeBuffered, type BufferedLike } from '../src/lib/pts.ts';
+import { type BufferedLike, findNearbyBufferedStart, isTimeBuffered } from '../src/lib/pts.ts';
 
 function ranges(pairs: [number, number][]): BufferedLike {
   return {

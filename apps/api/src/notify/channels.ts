@@ -1,7 +1,7 @@
 import type { PushChannelKind } from '@vodhub/shared';
 import * as webpush from 'web-push';
 import type { FetchLike } from '../collector/applecms.ts';
-import { safeFetch, type LookupFn } from '../net/safe-fetch.ts';
+import { type LookupFn, readTextLimited, safeFetch } from '../net/safe-fetch.ts';
 import { maskEmail, renderMail } from './mail.ts';
 
 /** 一条要推出去的消息 */
@@ -90,14 +90,27 @@ export function channelSummary(kind: PushChannelKind, config: ChannelConfig | nu
 
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+const MAX_WEBHOOK_RESP_BYTES = 64 * 1024;
+const MAX_TELEGRAM_RESP_BYTES = 2 * 1024 * 1024;
+
 /** 读响应，识别常见推送服务“HTTP 200 但业务失败”的返回 */
 async function ensureOk(res: Response, what: string) {
-  const text = await res.text().catch(() => '');
+  const text = await readTextLimited(res, MAX_WEBHOOK_RESP_BYTES).catch(() => '');
   if (!res.ok) throw new ChannelError(`${what} 返回 HTTP ${res.status}${text ? `：${text.slice(0, 120)}` : ''}`);
+  if (!text) return;
   try {
-    const j = JSON.parse(text) as { errcode?: number; errmsg?: string; code?: number; message?: string; msg?: string; ok?: boolean; description?: string };
+    const j = JSON.parse(text) as {
+      errcode?: number;
+      errmsg?: string;
+      code?: number;
+      message?: string;
+      msg?: string;
+      ok?: boolean;
+      description?: string;
+    };
     if (typeof j.errcode === 'number' && j.errcode !== 0) throw new ChannelError(`${what}：${j.errmsg ?? j.errcode}`);
-    if (typeof j.code === 'number' && j.code !== 0 && j.code !== 200) throw new ChannelError(`${what}：${j.message ?? j.msg ?? j.code}`);
+    if (typeof j.code === 'number' && j.code !== 0 && j.code !== 200)
+      throw new ChannelError(`${what}：${j.message ?? j.msg ?? j.code}`);
     if (j.ok === false) throw new ChannelError(`${what}：${j.description ?? '失败'}`);
   } catch (err) {
     if (err instanceof ChannelError) throw err;
@@ -114,7 +127,9 @@ async function call(ctx: SendContext, url: string, init: RequestInit, what: stri
       { fetch: ctx.fetch, allowPrivate: ctx.allowPrivateUrls, lookup: ctx.lookup, maxRedirects: 3 },
     );
   } catch (err) {
-    throw new ChannelError(`${what} 请求失败：${err instanceof Error ? (err.name === 'TimeoutError' ? '超时' : err.message) : String(err)}`);
+    throw new ChannelError(
+      `${what} 请求失败：${err instanceof Error ? (err.name === 'TimeoutError' ? '超时' : err.message) : String(err)}`,
+    );
   }
   return res;
 }
@@ -126,7 +141,15 @@ export async function telegramApi<T>(ctx: SendContext, token: string, method: st
     { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
     'Telegram',
   );
-  const j = (await res.json().catch(() => null)) as { ok?: boolean; result?: T; description?: string } | null;
+  const raw = await readTextLimited(res, MAX_TELEGRAM_RESP_BYTES, 'Telegram 响应过大').catch(() => '');
+  let j: { ok?: boolean; result?: T; description?: string } | null = null;
+  if (raw) {
+    try {
+      j = JSON.parse(raw) as { ok?: boolean; result?: T; description?: string };
+    } catch {
+      j = null;
+    }
+  }
   if (!res.ok || !j?.ok) throw new ChannelError(`Telegram：${j?.description ?? `HTTP ${res.status}`}`);
   return j.result as T;
 }
@@ -145,23 +168,42 @@ async function sendWebhook(ctx: SendContext, url: string, msg: PushMessage) {
   const host = new URL(url).host;
   let payload: unknown;
   if (host === 'qyapi.weixin.qq.com') {
-    payload = { msgtype: 'markdown', markdown: { content: `**${msg.title}**\n${msg.body}${msg.url ? `\n[打开](${msg.url})` : ''}` } };
+    payload = {
+      msgtype: 'markdown',
+      markdown: { content: `**${msg.title}**\n${msg.body}${msg.url ? `\n[打开](${msg.url})` : ''}` },
+    };
   } else if (host.endsWith('dingtalk.com')) {
     payload = { msgtype: 'text', text: { content: withLink } };
   } else if (host.endsWith('feishu.cn') || host.endsWith('larksuite.com')) {
     payload = { msg_type: 'text', content: { text: withLink } };
   } else {
     // 通用：Server酱（title + desp）、PushPlus（title + content）等都能直接用
-    payload = { title: msg.title, content: msg.body, desp: msg.url ? `${msg.body}\n\n${msg.url}` : msg.body, text: withLink, url: msg.url };
+    payload = {
+      title: msg.title,
+      content: msg.body,
+      desp: msg.url ? `${msg.body}\n\n${msg.url}` : msg.body,
+      text: withLink,
+      url: msg.url,
+    };
   }
-  const res = await call(ctx, url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) }, 'Webhook');
+  const res = await call(
+    ctx,
+    url,
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) },
+    'Webhook',
+  );
   return ensureOk(res, 'Webhook');
 }
 
 async function sendBark(ctx: SendContext, url: string, msg: PushMessage) {
   const body: Record<string, string> = { title: msg.title, body: msg.body || msg.title, group: 'VodHub' };
   if (msg.url) body.url = msg.url;
-  const res = await call(ctx, url.replace(/\/+$/, ''), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, 'Bark');
+  const res = await call(
+    ctx,
+    url.replace(/\/+$/, ''),
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+    'Bark',
+  );
   return ensureOk(res, 'Bark');
 }
 
@@ -174,7 +216,9 @@ async function sendTelegram(ctx: SendContext, cfg: TelegramConfig, msg: PushMess
     parse_mode: 'HTML',
     link_preview_options: { is_disabled: true },
     // 按钮只接受公网 http(s) 地址；没有 PUBLIC_URL 时不带按钮
-    ...(msg.url && /^https?:\/\//.test(msg.url) ? { reply_markup: { inline_keyboard: [[{ text: '去看看', url: msg.url }]] } } : {}),
+    ...(msg.url && /^https?:\/\//.test(msg.url)
+      ? { reply_markup: { inline_keyboard: [[{ text: '去看看', url: msg.url }]] } }
+      : {}),
   });
 }
 
@@ -190,7 +234,11 @@ async function sendWebPush(ctx: SendContext, cfg: WebPushConfig, msg: PushMessag
   const res = await call(
     ctx,
     details.endpoint,
-    { method: details.method, headers: details.headers as Record<string, string>, body: details.body as unknown as Uint8Array },
+    {
+      method: details.method,
+      headers: details.headers as Record<string, string>,
+      body: details.body as unknown as Uint8Array,
+    },
     '浏览器推送',
   );
   if (res.status === 404 || res.status === 410) throw new ChannelError('浏览器推送订阅已失效', true);

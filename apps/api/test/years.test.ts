@@ -2,7 +2,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { validYear } from '../src/collector/applecms.ts';
 import { Collector, type Logger } from '../src/collector/collector.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import { videos } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
 
@@ -52,7 +52,12 @@ describe('清掉已入库的离谱年份', () => {
     const after = await handle.db
       .select({ title: videos.title, year: videos.year })
       .from(videos)
-      .where(inArray(videos.id, rows.map((r) => r.id)));
+      .where(
+        inArray(
+          videos.id,
+          rows.map((r) => r.id),
+        ),
+      );
     const byTitle = Object.fromEntries(after.map((r) => [r.title, r.year]));
     expect(byTitle).toEqual({ 甲: null, 乙: null, 丙: 2026, 丁: null, 戊: null });
 

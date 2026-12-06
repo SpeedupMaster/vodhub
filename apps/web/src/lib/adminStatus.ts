@@ -5,7 +5,7 @@
 import type { AdminDashboard } from '@vodhub/shared';
 import { computed, ref } from 'vue';
 import { api } from '../api.ts';
-import { computeNavBadges, visibleAdminTodos, type BadgeTone, type NavBadge } from './adminHelpers.ts';
+import { type BadgeTone, computeNavBadges, type NavBadge } from './adminHelpers.ts';
 
 export type { BadgeTone as Tone, NavBadge };
 
@@ -32,7 +32,7 @@ export function refreshAdminStatus(): Promise<void> {
 
 export const navBadges = computed(() => computeNavBadges(adminStatus.value));
 
-export const visibleTodoCount = computed(() => (adminStatus.value ? visibleAdminTodos(adminStatus.value.todos).length : 0));
+export const visibleTodoCount = computed(() => (adminStatus.value ? adminStatus.value.todos.length : 0));
 
 /** 增量采集任务：页头摘要展示下次运行时间 */
 export const collectTask = computed(() => adminStatus.value?.tasks.find((t) => t.name === 'collect') ?? null);
@@ -49,5 +49,11 @@ export const ago = (iso: string | null) => {
 export const until = (iso: string | null) => {
   if (!iso) return '—';
   const min = Math.round((Date.now() - new Date(iso).getTime()) / -60000);
-  return min <= 0 ? '即将' : min < 60 ? `${min} 分钟后` : min < 1440 ? `${Math.round(min / 60)} 小时后` : `${Math.round(min / 1440)} 天后`;
+  return min <= 0
+    ? '即将'
+    : min < 60
+      ? `${min} 分钟后`
+      : min < 1440
+        ? `${Math.round(min / 60)} 小时后`
+        : `${Math.round(min / 1440)} 天后`;
 };

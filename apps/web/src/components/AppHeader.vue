@@ -52,7 +52,9 @@ const visibleNav = computed(() => {
 });
 
 const isMyRoute = computed(() =>
-  ['/following', '/favorites', '/stats', '/settings', '/calendar', '/account'].some((p) => route.path === p || route.path.startsWith(`${p}/`)),
+  ['/following', '/favorites', '/stats', '/settings', '/calendar', '/account'].some(
+    (p) => route.path === p || route.path.startsWith(`${p}/`),
+  ),
 );
 
 function submit() {

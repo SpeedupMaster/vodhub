@@ -1,23 +1,19 @@
-import { SPEED_MAX_PLAUSIBLE, speedKey, type PlayCandidate, type PlayInfo } from '@vodhub/shared';
+import { type PlayCandidate, type PlayInfo, SPEED_MAX_PLAUSIBLE, speedKey } from '@vodhub/shared';
 import Hls, { ErrorDetails, ErrorTypes, Events } from 'hls.js';
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, type Ref, ref, shallowRef, watch } from 'vue';
 import { api, type HistoryInput } from '../api.ts';
 import { fmtClock } from '../lib/clock.ts';
 import { saveSpeed } from '../lib/linePrefs.ts';
+import { handlePlayerKeydown } from '../lib/playerShortcuts.ts';
 import { isInIntroWindow } from '../lib/playMode.ts';
 import { findNearbyBufferedStart, isTimeBuffered } from '../lib/pts.ts';
+import { usePlayerViewport } from './usePlayerViewport.ts';
 
 /** 首帧超时：超过这个时间还没加载出画面，就换下一条线路 */
 const FIRST_FRAME_TIMEOUT_MS = 15_000;
 const SAVE_INTERVAL_MS = 15_000;
 /** 连续缓冲超过这个时长，提示是否有更快的可用线路 */
 const STALL_SUGGEST_MS = 6_000;
-
-export interface AdInfo {
-  removed: number;
-  seconds: number;
-  skipped: boolean;
-}
 
 export interface LineFailure {
   lineId: number;
@@ -50,21 +46,6 @@ export interface UseHlsPlayerOptions {
   onEscape?: () => boolean;
 }
 
-/** 解析代理返回的 x-vodhub-ads 响应头，例如 "removed=2; seconds=20.62" */
-function parseAdsHeader(v: string | null | undefined): AdInfo | null {
-  if (!v) return null;
-  const kv = Object.fromEntries(v.split(';').map((p) => p.trim().split('=') as [string, string]));
-  return { removed: Number(kv.removed ?? 0), seconds: Number(kv.seconds ?? 0), skipped: kv.skipped === '1' };
-}
-
-/** hls.js 的 networkDetails 可能是 XMLHttpRequest（默认加载器）或 fetch 的 Response */
-function headerFrom(details: unknown): string | null {
-  const d = details as { getResponseHeader?: (n: string) => string | null; headers?: Headers } | null;
-  if (!d) return null;
-  if (typeof d.getResponseHeader === 'function') return d.getResponseHeader('x-vodhub-ads');
-  return d.headers?.get?.('x-vodhub-ads') ?? null;
-}
-
 export function useHlsPlayer(opts: UseHlsPlayerOptions) {
   const playerEl = ref<HTMLElement | null>(null);
   const videoEl = ref<HTMLVideoElement | null>(null);
@@ -73,7 +54,6 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
   const failures = ref<LineFailure[]>([]);
   const switchedNotice = ref('');
   const hls = shallowRef<Hls | null>(null);
-  const adInfo = ref<AdInfo | null>(null);
   /** 已经因代理失败而改走原始地址的候选（按下标） */
   const rawFallback = ref(new Set<number>());
 
@@ -95,12 +75,7 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
   const volume = ref(1);
   const muted = ref(false);
   const rate = ref(1);
-  const webFullscreen = ref(false);
-  const fullscreen = ref(false);
-  const pipSupported = typeof document !== 'undefined' && 'pictureInPictureEnabled' in document && document.pictureInPictureEnabled;
-  const pipActive = ref(false);
   const controlsVisible = ref(true);
-  const shutterFlash = ref(false);
 
   let firstFrameTimer: ReturnType<typeof setTimeout> | undefined;
   let saveTimer: ReturnType<typeof setInterval> | undefined;
@@ -108,8 +83,25 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
   let seekWatchdogTimer: ReturnType<typeof setTimeout> | undefined;
   let hideControlsTimer: ReturnType<typeof setTimeout> | undefined;
   let clickToggleTimer: ReturnType<typeof setTimeout> | undefined;
-  let shutterTimer: ReturnType<typeof setTimeout> | undefined;
   let stallSuggestTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const {
+    webFullscreen,
+    fullscreen,
+    pipSupported,
+    pipActive,
+    shutterFlash,
+    togglePip,
+    toggleWebFullscreen,
+    toggleFullscreen,
+    captureScreenshot,
+  } = usePlayerViewport({
+    playerEl,
+    videoEl,
+    info: opts.info,
+    showToast: opts.showToast,
+    bumpControls: () => bumpControls(),
+  });
   let seekSeq = 0;
   let mediaRecovered = false;
   let introDone = false;
@@ -132,7 +124,9 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
   const displayPos = computed(() => scrubSec.value ?? seekingTo.value ?? pos.value);
   const posPct = computed(() => (dur.value > 0 ? Math.max(0, Math.min(1, displayPos.value / dur.value)) : 0));
   /** 去广告失败时可以提供“关掉去广告再试” */
-  const canDropAdFilter = computed(() => opts.adFilter.value && (opts.info.value?.candidates ?? []).some((c) => c.adFiltered));
+  const canDropAdFilter = computed(
+    () => opts.adFilter.value && (opts.info.value?.candidates ?? []).some((c) => c.adFiltered),
+  );
   /** 当前处于片头跳过窗口且未自动跳过（或已撤回）时显示画面内「跳过片头」胶囊 */
   const inIntroWindow = computed(
     () =>
@@ -205,7 +199,7 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     if ((opts.skipAllowed && !opts.skipAllowed.value) || !introSec || state.value !== 'ready') return;
     introDone = true;
     introUndone.value = false;
-    seekTo(introSec);
+    seekTo(introSec, { keepOutro: true });
     if (opts.onIntroAutoSkipped) opts.onIntroAutoSkipped(introSec);
     else opts.showToast(`已跳过片头 ${fmtClock(introSec)}`);
   }
@@ -214,7 +208,7 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     if (state.value !== 'ready') return;
     introDone = true;
     introUndone.value = true;
-    seekTo(0);
+    seekTo(0, { keepOutro: true });
     opts.showToast('已回到片头');
   }
 
@@ -262,6 +256,7 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     const at = videoEl.value?.currentTime ?? 0;
     const resumeAt = at > 1 ? at : pendingStart;
     if (usesProxy(candIdx.value)) {
+      saveSpeed(speedKey(c.sourceId, true), 0);
       rawFallback.value = new Set(rawFallback.value).add(candIdx.value);
       switchedNotice.value = `${c.label} 经去广告代理加载失败（${reason}），已改用原始地址重试`;
       start(candIdx.value, resumeAt);
@@ -295,7 +290,6 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     pendingStart = startAt;
     resumeFrom.value = startAt;
     state.value = 'loading';
-    adInfo.value = null;
     mediaRecovered = false;
     const url = usesProxy(i) ? c.url : c.rawUrl;
 
@@ -311,15 +305,6 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
 
     if (Hls.isSupported()) {
       const h = new Hls({ startPosition: startAt > 0 ? startAt : -1, enableWorker: true });
-      // 代理在响应头里报告去掉了多少广告；master 列表的数字在子列表（LEVEL_LOADED）上
-      const readAds = (_e: unknown, data: { networkDetails?: unknown }) => {
-        const parsed = parseAdsHeader(headerFrom(data.networkDetails));
-        if (parsed) adInfo.value = parsed;
-      };
-      if (url !== c.rawUrl) {
-        h.on(Events.MANIFEST_LOADED, readAds);
-        h.on(Events.LEVEL_LOADED, readAds);
-      }
       // 播放时顺便记下分片下载速度（排除太小的分片以及命中浏览器磁盘/内存缓存导致的极短耗时假高值）
       const sampleKey = speedKey(c.sourceId, url !== c.rawUrl);
       h.on(Events.FRAG_LOADED, (_e, data) => {
@@ -367,14 +352,14 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
       h.attachMedia(v);
       hls.value = h;
     } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
-      // Safari / iOS 原生 HLS：另外请求一次列表来读响应头（服务端有缓存）
       v.src = url;
-      if (url !== c.rawUrl) {
-        void fetch(url, { credentials: 'same-origin' })
-          .then((r) => (adInfo.value = parseAdsHeader(r.headers.get('x-vodhub-ads'))))
-          .catch(() => {});
-      }
-      v.addEventListener('loadedmetadata', () => startAt > 0 && (v.currentTime = startAt), { once: true, signal });
+      v.addEventListener(
+        'loadedmetadata',
+        () => {
+          if (startAt > 0) v.currentTime = startAt;
+        },
+        { once: true, signal },
+      );
       v.addEventListener('error', () => fail('播放器错误'), { once: true, signal });
     } else {
       clearTimers();
@@ -391,7 +376,8 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     opts.onCancelCountdown();
     failures.value = [];
     switchedNotice.value = '';
-    start(i, videoEl.value?.currentTime ?? 0);
+    const at = videoEl.value?.currentTime ?? 0;
+    start(i, at > 1 ? at : pendingStart);
   }
 
   function retry() {
@@ -412,16 +398,17 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
   function toggleAdFilter() {
     opts.adFilter.value = !opts.adFilter.value;
     rawFallback.value = new Set();
-    if (current.value?.adFiltered && state.value !== 'idle') start(candIdx.value, videoEl.value?.currentTime ?? 0);
+    const at = videoEl.value?.currentTime ?? 0;
+    if (current.value?.adFiltered && state.value !== 'idle') start(candIdx.value, at > 1 ? at : pendingStart);
   }
 
-  function seekTo(sec: number) {
+  function seekTo(sec: number, options?: { keepOutro?: boolean }) {
     const v = videoEl.value;
     const total = v && Number.isFinite(v.duration) && v.duration > 0 ? v.duration : dur.value;
     if (!v || total <= 0) return;
     const target = Math.max(0, Math.min(sec, Math.max(0, total - 0.5)));
     introDone = true;
-    outroDone = true;
+    if (!options?.keepOutro) outroDone = true;
     clearSeekState();
     seekingTo.value = target;
     pos.value = target;
@@ -432,7 +419,7 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
       if (seekSeq === seq && seekingTo.value !== null) seekPending.value = true;
     }, 150);
 
-    // 兜底：若 3.5 秒后仍卡在 seeking（如 backward seek 被旧分片阻塞、或断点处有微小 PTS 空洞），主动唤醒加载或对齐到已缓冲起点
+    // 兜底：若 3.5 秒后仍卡在 seeking（如 backward seek 被旧分片阻塞、或断点处有微小 PTS 空洞），主动唤醒加载或对齐到已缓冲起点，并再设最终清理避免永久卡死
     seekWatchdogTimer = setTimeout(() => {
       if (seekSeq !== seq || seekingTo.value === null) return;
       const cur = videoEl.value;
@@ -443,12 +430,16 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
       const holeStart = findNearbyBufferedStart(cur.buffered, target);
       if (holeStart !== null) {
         cur.currentTime = holeStart;
-        return;
-      }
-      if (hls.value) {
+      } else if (hls.value) {
         hls.value.startLoad(target);
         cur.currentTime = target;
+      } else {
+        clearSeekState();
+        return;
       }
+      seekWatchdogTimer = setTimeout(() => {
+        if (seekSeq === seq) clearSeekState();
+      }, 4500);
     }, 3500);
 
     v.currentTime = target;
@@ -556,92 +547,6 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     save();
   }
 
-  async function togglePip() {
-    const v = videoEl.value;
-    if (!v || !pipSupported) return;
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-      } else {
-        await v.requestPictureInPicture();
-      }
-    } catch {
-      opts.showToast('当前无法切换画中画');
-    }
-  }
-
-  async function toggleWebFullscreen() {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen().catch(() => {});
-    }
-    webFullscreen.value = !webFullscreen.value;
-    bumpControls();
-  }
-
-  async function toggleFullscreen() {
-    const el = playerEl.value;
-    const v = videoEl.value as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else if (el?.requestFullscreen) {
-        webFullscreen.value = false;
-        await el.requestFullscreen();
-      } else if (v?.webkitEnterFullscreen) {
-        v.webkitEnterFullscreen();
-      }
-    } catch {
-      opts.showToast('当前浏览器不支持全屏');
-    }
-    bumpControls();
-  }
-
-  function onFullscreenChange() {
-    fullscreen.value = !!document.fullscreenElement;
-    bumpControls();
-  }
-
-  function captureScreenshot() {
-    const v = videoEl.value;
-    if (!v || v.videoWidth === 0 || v.videoHeight === 0) {
-      opts.showToast('画面尚未就绪，稍后再试');
-      return;
-    }
-    const w = v.videoWidth;
-    const h = v.videoHeight;
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    try {
-      ctx.drawImage(v, 0, 0, w, h);
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          opts.showToast('截图失败，请重试');
-          return;
-        }
-        const clean = (s: string) => s.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
-        const t = fmtClock(v.currentTime).replace(/:/g, '-');
-        const name = [clean(opts.info.value?.video.title ?? 'VodHub'), clean(opts.info.value?.episode.label ?? ''), t].filter(Boolean).join('-') + '.png';
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        shutterFlash.value = true;
-        clearTimeout(shutterTimer);
-        shutterTimer = setTimeout(() => (shutterFlash.value = false), 220);
-        opts.showToast(`已保存截图（${w}×${h}）`);
-      }, 'image/png');
-    } catch {
-      opts.showToast('当前播放源受跨域限制，无法直接截图');
-    }
-  }
-
   function onEnded() {
     // 看完了：进度记为片长；开了自动连播就倒数后进入下一集
     save();
@@ -681,17 +586,24 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
       if (seekingTo.value === null) pos.value = v.currentTime;
       if (Number.isFinite(v.duration) && v.duration > 0) dur.value = v.duration;
     }
-    if (!v || state.value !== 'ready' || !opts.skipEnabled.value || (opts.skipAllowed && !opts.skipAllowed.value)) return;
+    if (!v || state.value !== 'ready' || !opts.skipEnabled.value || (opts.skipAllowed && !opts.skipAllowed.value))
+      return;
     const { introSec, outroSec } = skip.value;
     if (!introDone && introSec && v.currentTime < introSec - 1) {
       introDone = true;
-      v.currentTime = introSec;
+      seekTo(introSec, { keepOutro: true });
       if (opts.onIntroAutoSkipped) opts.onIntroAutoSkipped(introSec);
       else opts.showToast(`已跳过片头 ${fmtClock(introSec)}`);
       return;
     }
     if (v.currentTime > 5) introDone = true;
-    if (!outroDone && outroSec && Number.isFinite(v.duration) && v.duration > outroSec + 30 && v.currentTime >= v.duration - outroSec) {
+    if (
+      !outroDone &&
+      outroSec &&
+      Number.isFinite(v.duration) &&
+      v.duration > outroSec + 30 &&
+      v.currentTime >= v.duration - outroSec
+    ) {
       outroDone = true;
       if (opts.autoNext.value && opts.info.value?.next) {
         opts.onStartCountdown(true);
@@ -702,63 +614,41 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
   }
 
   function onGlobalKey(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const target = e.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
-
-    if (e.key === 'Escape') {
-      if (opts.onEscape?.()) {
-        e.preventDefault();
-        return;
-      }
-      if (webFullscreen.value) {
-        e.preventDefault();
+    handlePlayerKeydown(e, {
+      ready: state.value === 'ready',
+      inIntroWindow: inIntroWindow.value,
+      webFullscreen: webFullscreen.value,
+      fullscreen: fullscreen.value,
+      hasPrev: Boolean(opts.info.value?.prev),
+      hasNext: Boolean(opts.info.value?.next),
+      onEscape: opts.onEscape,
+      exitWebFullscreen: () => {
         webFullscreen.value = false;
-        return;
-      }
-    }
-    if (state.value !== 'ready') return;
-    const k = e.key.toLowerCase();
-    if (k === 'i' && inIntroWindow.value) {
-      e.preventDefault();
-      skipIntroNow();
-    } else if (e.key === ' ' || k === 'k') {
-      if (e.key === ' ' && target && (target.tagName === 'BUTTON' || target.tagName === 'A' || target.tagName === 'SUMMARY')) return;
-      e.preventDefault();
-      togglePlay();
-    } else if (k === 'f') {
-      e.preventDefault();
-      void toggleFullscreen();
-    } else if (k === 't') {
-      e.preventDefault();
-      void toggleWebFullscreen();
-    } else if (k === 's') {
-      e.preventDefault();
-      captureScreenshot();
-    } else if (k === 'm') {
-      e.preventDefault();
-      toggleMute();
-    } else if (k === 'e' && opts.onToggleSide) {
-      e.preventDefault();
-      opts.onToggleSide();
-    } else if (e.shiftKey && k === 'p' && opts.info.value?.prev) {
-      e.preventDefault();
-      opts.onPrev();
-    } else if (e.shiftKey && k === 'n' && opts.info.value?.next) {
-      e.preventDefault();
-      opts.onNext();
-    } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && target?.getAttribute('role') !== 'slider') {
-      e.preventDefault();
-      const step = e.shiftKey ? 15 : 5;
-      seekTo(displayPos.value + (e.key === 'ArrowRight' ? step : -step));
-      bumpControls();
-    } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && (webFullscreen.value || fullscreen.value)) {
-      e.preventDefault();
-      const next = Math.max(0, Math.min(1, (muted.value ? 0 : volume.value) + (e.key === 'ArrowUp' ? 0.1 : -0.1)));
-      setVolume(next);
-      opts.showToast(`音量 ${Math.round(next * 100)}%`);
-      bumpControls();
-    }
+      },
+      skipIntroNow,
+      togglePlay,
+      toggleFullscreen: () => {
+        void toggleFullscreen();
+      },
+      toggleWebFullscreen: () => {
+        void toggleWebFullscreen();
+      },
+      captureScreenshot,
+      toggleMute,
+      onToggleSide: opts.onToggleSide,
+      onPrev: opts.onPrev,
+      onNext: opts.onNext,
+      seekBy: (deltaSec) => {
+        seekTo(displayPos.value + deltaSec);
+        bumpControls();
+      },
+      stepVolume: (delta) => {
+        const next = Math.max(0, Math.min(1, (muted.value ? 0 : volume.value) + delta));
+        setVolume(next);
+        opts.showToast(`音量 ${Math.round(next * 100)}%`);
+        bumpControls();
+      },
+    });
   }
 
   watch([buffering, state, seekPending, playing], ([buf, st, pending]) => {
@@ -777,28 +667,20 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     }
   });
 
-  watch(webFullscreen, (on) => {
-    document.body.style.overflow = on ? 'hidden' : '';
-  });
-
   onMounted(() => {
     saveTimer = setInterval(() => {
       if (videoEl.value && !videoEl.value.paused) save();
     }, SAVE_INTERVAL_MS);
     window.addEventListener('pagehide', saveOnUnload);
     window.addEventListener('keydown', onGlobalKey);
-    document.addEventListener('fullscreenchange', onFullscreenChange);
   });
 
   onBeforeUnmount(() => {
     clearInterval(saveTimer);
     clearTimeout(hideControlsTimer);
     clearTimeout(clickToggleTimer);
-    clearTimeout(shutterTimer);
     window.removeEventListener('pagehide', saveOnUnload);
     window.removeEventListener('keydown', onGlobalKey);
-    document.removeEventListener('fullscreenchange', onFullscreenChange);
-    document.body.style.overflow = '';
     teardown();
   });
 
@@ -809,7 +691,6 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     state,
     failures,
     switchedNotice,
-    adInfo,
     pos,
     dur,
     resumeFrom,

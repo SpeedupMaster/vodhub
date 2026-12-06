@@ -1,16 +1,22 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createECDH, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { Collector, type Logger } from '../src/collector/collector.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import { seed } from '../src/db/seed.ts';
 import { computeScore, cooldownMin } from '../src/health/service.ts';
-import { createECDH, randomBytes } from 'node:crypto';
 import { adPlaylist, buildSource, cmsHandler } from './fixtures/cms.ts';
 
 const quiet: Logger = { info() {}, warn() {}, error() {} };
 
-const MASTER = ['#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=200000', 'low.m3u8', '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720', 'hd/index.m3u8'].join('\n');
+const MASTER = [
+  '#EXTM3U',
+  '#EXT-X-STREAM-INF:BANDWIDTH=200000',
+  'low.m3u8',
+  '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720',
+  'hd/index.m3u8',
+].join('\n');
 
 /** 假 fetch：a.test / b.test 两个模拟资源站；a.test/hls/ 下是插了广告的 m3u8；b2.test 是 b 的备用域名 */
 /** 源A的影片列表，追剧测试里改它模拟资源站更新 */
@@ -41,7 +47,9 @@ const fakeFetch = async (input: string, init?: RequestInit) => {
       const method = url.pathname.split('/').pop();
       if (method === 'getMe') return Response.json({ ok: true, result: { id: 1, username: 'vodhub_bot' } });
       if (method === 'getUpdates') {
-        const result = tgStartText ? [{ update_id: 7, message: { text: tgStartText, chat: { id: 4242, username: 'tester' } } }] : [];
+        const result = tgStartText
+          ? [{ update_id: 7, message: { text: tgStartText, chat: { id: 4242, username: 'tester' } } }]
+          : [];
         return Response.json({ ok: true, result });
       }
       return Response.json({ ok: true, result: {} });
@@ -66,7 +74,15 @@ beforeAll(async () => {
   await handle.migrate();
   await seed(handle.db);
   collector = new Collector(handle.db, quiet, fakeFetch);
-  app = await buildApp({ db: handle.db, collector, sitePassword: '', cookieSecret: 'x'.repeat(32), cookieSecure: false, hlsFetch: fakeFetch, now: () => Date.now() + clockOffset });
+  app = await buildApp({
+    db: handle.db,
+    collector,
+    sitePassword: '',
+    cookieSecret: 'x'.repeat(32),
+    cookieSecure: false,
+    hlsFetch: fakeFetch,
+    now: () => Date.now() + clockOffset,
+  });
 });
 
 afterAll(async () => {
@@ -84,17 +100,43 @@ describe('采集与合并', () => {
   let b: number;
 
   it('创建采集源并测试连接', async () => {
-    a = (await json('POST', '/api/admin/sources', { name: '源A', apiUrl: 'http://a.test/api.php/provide/vod', weight: 100, requestIntervalMs: 0 })).body.id;
-    b = (await json('POST', '/api/admin/sources', { name: '源B', apiUrl: 'http://b.test/api.php/provide/vod', weight: 50, requestIntervalMs: 0 })).body.id;
+    a = (
+      await json('POST', '/api/admin/sources', {
+        name: '源A',
+        apiUrl: 'http://a.test/api.php/provide/vod',
+        weight: 100,
+        requestIntervalMs: 0,
+      })
+    ).body.id;
+    b = (
+      await json('POST', '/api/admin/sources', {
+        name: '源B',
+        apiUrl: 'http://b.test/api.php/provide/vod',
+        weight: 50,
+        requestIntervalMs: 0,
+      })
+    ).body.id;
     const test = await json('POST', `/api/admin/sources/${a}/test`);
     expect(test.body).toMatchObject({ ok: true, categories: 7 });
     expect(test.body.sample[0]).toMatchObject({ lines: 2, hlsLines: 1 });
   });
 
   it('部分更新只改传入的字段', async () => {
-    const extra = (await json('POST', '/api/admin/sources', { name: '临时', apiUrl: 'http://c.test/api.php/provide/vod', weight: 7, requestIntervalMs: 0 })).body.id;
+    const extra = (
+      await json('POST', '/api/admin/sources', {
+        name: '临时',
+        apiUrl: 'http://c.test/api.php/provide/vod',
+        weight: 7,
+        requestIntervalMs: 0,
+      })
+    ).body.id;
     expect((await json('PATCH', `/api/admin/sources/${extra}`, { enabled: false })).status).toBe(200);
-    const list = (await json('GET', '/api/admin/sources')).body as { id: number; weight: number; enabled: boolean; requestIntervalMs: number }[];
+    const list = (await json('GET', '/api/admin/sources')).body as {
+      id: number;
+      weight: number;
+      enabled: boolean;
+      requestIntervalMs: number;
+    }[];
     expect(list.find((s) => s.id === extra)).toMatchObject({ weight: 7, enabled: false, requestIntervalMs: 0 });
     await app.inject({ method: 'DELETE', url: `/api/admin/sources/${extra}` });
   });
@@ -108,7 +150,10 @@ describe('采集与合并', () => {
     const run = await collector.run(a, 'full');
     expect(run).toMatchObject({ status: 'ok', added: 17, skipped: 1, pages: 3 });
 
-    const cats = (await json('GET', `/api/admin/sources/${a}/categories`)).body as { remoteName: string; categoryId: number | null }[];
+    const cats = (await json('GET', `/api/admin/sources/${a}/categories`)).body as {
+      remoteName: string;
+      categoryId: number | null;
+    }[];
     const byName = Object.fromEntries(cats.map((c) => [c.remoteName, c.categoryId]));
     expect(byName['国产剧']).not.toBeNull();
     expect(byName['伦理片']).toBeNull();
@@ -123,11 +168,19 @@ describe('采集与合并', () => {
     const detail = (await json('GET', `/api/videos/${search.items[0].id}`)).body;
     expect(detail.video.title).toBe('雾港来信');
     expect(detail.video.latestEp).toBe(10);
-    expect(detail.lines.map((l: { sourceName: string; name: string }) => `${l.sourceName}/${l.name}`)).toEqual(['源A/am3u8', '源B/bm3u8']);
+    expect(detail.lines.map((l: { sourceName: string; name: string }) => `${l.sourceName}/${l.name}`)).toEqual([
+      '源A/am3u8',
+      '源B/bm3u8',
+    ]);
   });
 
   it('采集源列表的统计数字正确', async () => {
-    const list = (await json('GET', '/api/admin/sources')).body as { id: number; videoCount: number; categoriesTotal: number; categoriesMapped: number }[];
+    const list = (await json('GET', '/api/admin/sources')).body as {
+      id: number;
+      videoCount: number;
+      categoriesTotal: number;
+      categoriesMapped: number;
+    }[];
     expect(list.find((s) => s.id === a)).toMatchObject({ videoCount: 17, categoriesTotal: 7, categoriesMapped: 6 });
     expect(list.find((s) => s.id === b)).toMatchObject({ videoCount: 8, categoriesTotal: 7 });
   });
@@ -184,7 +237,14 @@ describe('前台接口', () => {
     const id = (await json('GET', '/api/search?q=雾港来信')).body.items[0].id;
     const detail = (await json('GET', `/api/videos/${id}`)).body;
     const lineB = detail.lines[1].id;
-    const saved = await json('PUT', '/api/history', { videoId: id, epKey: 'n3', epLabel: '第03集', lineId: lineB, positionSec: 600, durationSec: 2700 });
+    const saved = await json('PUT', '/api/history', {
+      videoId: id,
+      epKey: 'n3',
+      epLabel: '第03集',
+      lineId: lineB,
+      positionSec: 600,
+      durationSec: 2700,
+    });
     expect(saved.status).toBe(200);
 
     const play = (await json('GET', `/api/play/${id}`)).body;
@@ -195,9 +255,18 @@ describe('前台接口', () => {
     const home = (await json('GET', '/api/home')).body;
     expect(home.continueWatching[0].video.title).toBe('雾港来信');
     // 第 3 集看到 600/2700 秒，没看完：进“接着看”，按钮是继续这一集
-    expect(home.upNext[0]).toMatchObject({ following: false, cta: { label: '继续 第03集', epKey: 'n3' }, history: { positionSec: 600 } });
+    expect(home.upNext[0]).toMatchObject({
+      following: false,
+      cta: { label: '继续 第03集', epKey: 'n3' },
+      history: { positionSec: 600 },
+    });
     expect(home.latest.every((l: { todayCount: number }) => typeof l.todayCount === 'number')).toBe(true);
-    expect(home.latest.map((l: { category: { slug: string } }) => l.category.slug)).toEqual(['tv', 'movie', 'variety', 'anime']);
+    expect(home.latest.map((l: { category: { slug: string } }) => l.category.slug)).toEqual([
+      'tv',
+      'movie',
+      'variety',
+      'anime',
+    ]);
   });
 
   it('电影（无集号）用顺序作为选集键', async () => {
@@ -260,7 +329,10 @@ describe('去广告代理', () => {
   it('嵌套列表的签名不对时拒绝', async () => {
     const [a] = await pick();
     const u = Buffer.from('http://evil.test/x.m3u8').toString('base64url');
-    const res = await app.inject({ method: 'GET', url: `/api/hls/sub.m3u8?e=${a!.episodeId}&u=${u}&s=AAAAAAAAAAAAAAAAAAAAAA` });
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/hls/sub.m3u8?e=${a!.episodeId}&u=${u}&s=AAAAAAAAAAAAAAAAAAAAAA`,
+    });
     expect(res.statusCode).toBe(403);
   });
 
@@ -279,16 +351,25 @@ describe('去广告代理', () => {
     const bad = await json('POST', '/api/admin/ads/rules', { name: '坏规则', kind: 'regex', pattern: '([' });
     expect(bad).toMatchObject({ status: 400, body: { error: '正则表达式无效' } });
 
-    const created = await json('POST', '/api/admin/ads/rules', { name: '测试广告域', kind: 'path', pattern: '/pts_shift/', points: 100 });
+    const created = await json('POST', '/api/admin/ads/rules', {
+      name: '测试广告域',
+      kind: 'path',
+      pattern: '/pts_shift/',
+      points: 100,
+    });
     expect(created.status).toBe(201);
     const ruleId = created.body.id as number;
     expect((await json('PATCH', `/api/admin/ads/rules/${ruleId}`, { enabled: false })).status).toBe(200);
 
     const overview = (await json('GET', '/api/admin/ads')).body;
     expect(overview.settings).toMatchObject({ enabled: true, threshold: 60 });
-    expect(overview.builtin.map((r: { id: string }) => r.id)).toEqual(['R1', 'R2', 'R3', 'R4', 'R5', 'R6']);
+    expect(overview.builtin.map((r: { id: string }) => r.id)).toEqual(['R1', 'R2', 'R3', 'R4', 'R5']);
     expect(overview.builtin.find((r: { id: string }) => r.id === 'R1').hits7d).toBeGreaterThan(0);
-    expect(overview.rules.find((r: { id: number }) => r.id === ruleId)).toMatchObject({ enabled: false, kind: 'path', sourceId: null });
+    expect(overview.rules.find((r: { id: number }) => r.id === ruleId)).toMatchObject({
+      enabled: false,
+      kind: 'path',
+      sourceId: null,
+    });
 
     expect((await app.inject({ method: 'DELETE', url: `/api/admin/ads/rules/${ruleId}` })).statusCode).toBe(200);
     expect((await json('GET', '/api/admin/ads')).body.rules).toHaveLength(0);
@@ -320,7 +401,10 @@ describe('片头片尾与影片管理', () => {
     expect((await json('POST', `/api/admin/video-sources/${lone}/split`)).status).toBe(400);
 
     // 再采集一次，拆出来的片源不会被自动并回去
-    await collector.run((await json('GET', '/api/admin/sources')).body.find((s: { name: string }) => s.name === '源B').id, 'full');
+    await collector.run(
+      (await json('GET', '/api/admin/sources')).body.find((s: { name: string }) => s.name === '源B').id,
+      'full',
+    );
     expect((await json('GET', '/api/search?q=雾港来信')).body.total).toBe(2);
 
     expect((await json('POST', `/api/admin/videos/${id}/merge`, { fromId: newId })).status).toBe(200);
@@ -341,11 +425,29 @@ describe('片头片尾与影片管理', () => {
 });
 
 describe('健康检测与熔断', () => {
-  type Src = { id: number; name: string; backupUrls: string[]; health: { status: string; score: number | null; breaker: string; consecutiveFails: number; openCount: number; openUntil: string | null } };
-  const sourceByName = async (name: string) => ((await json('GET', '/api/admin/sources')).body as Src[]).find((s) => s.name === name)!;
+  type Src = {
+    id: number;
+    name: string;
+    backupUrls: string[];
+    health: {
+      status: string;
+      score: number | null;
+      breaker: string;
+      consecutiveFails: number;
+      openCount: number;
+      openUntil: string | null;
+    };
+  };
+  const sourceByName = async (name: string) =>
+    ((await json('GET', '/api/admin/sources')).body as Src[]).find((s) => s.name === name)!;
   const playFog = async () => {
     const id = (await json('GET', '/api/search?q=雾港来信')).body.items[0].id;
-    return (await json('GET', `/api/play/${id}?ep=n1`)).body.candidates as { lineId: number; sourceName: string; health: string; demoted: boolean }[];
+    return (await json('GET', `/api/play/${id}?ep=n1`)).body.candidates as {
+      lineId: number;
+      sourceName: string;
+      health: string;
+      demoted: boolean;
+    }[];
   };
 
   it('健康分公式与冷却时长', () => {
@@ -364,7 +466,15 @@ describe('健康检测与熔断', () => {
     expect(perfect?.score).toBe(100);
     expect(computeScore({ checks: [], latestDataAt: null, userOk: 0, userFail: 0, now })).toBeNull();
     // 只有一次失败的接口检测：可用率 0、响应 0、无播放样本给 0.6 速度分、新鲜度未知 0.5
-    expect(computeScore({ checks: [{ ok: false, layer: 'api', latencyMs: null, speedKBps: null }], latestDataAt: null, userOk: 0, userFail: 0, now })?.score).toBe(30);
+    expect(
+      computeScore({
+        checks: [{ ok: false, layer: 'api', latencyMs: null, speedKBps: null }],
+        latestDataAt: null,
+        userOk: 0,
+        userFail: 0,
+        now,
+      })?.score,
+    ).toBe(30);
   });
 
   it('立即探测：接口层 + 播放层，计算健康分', async () => {
@@ -385,7 +495,9 @@ describe('健康检测与熔断', () => {
     const res = await json('POST', `/api/admin/sources/${b.id}/probe`);
     expect(res.body.api.ok).toBe(true);
     expect(res.body.play.length).toBeGreaterThan(0);
-    expect(res.body.play.every((p: { ok: boolean; detail: string }) => !p.ok && p.detail.includes('m3u8 404'))).toBe(true);
+    expect(res.body.play.every((p: { ok: boolean; detail: string }) => !p.ok && p.detail.includes('m3u8 404'))).toBe(
+      true,
+    );
     const detail = (await json('GET', `/api/admin/sources/${b.id}/health`)).body;
     expect(detail.layers.play).toMatchObject({ ok: 0, avgSpeedKBps: null });
     expect(detail.health.score).toBeLessThan(70);
@@ -396,7 +508,10 @@ describe('健康检测与熔断', () => {
     const before = await playFog();
     const lineA = before.find((c) => c.sourceName === '源A')!.lineId;
     expect((await json('POST', '/api/play/report', { lineId: 999999, kind: 'fail' })).body.ok).toBe(false);
-    for (let i = 0; i < 3; i++) expect((await json('POST', '/api/play/report', { lineId: lineA, kind: 'fail', reason: 'test' })).body.ok).toBe(true);
+    for (let i = 0; i < 3; i++)
+      expect((await json('POST', '/api/play/report', { lineId: lineA, kind: 'fail', reason: 'test' })).body.ok).toBe(
+        true,
+      );
     const after = await playFog();
     expect(after.at(-1)).toMatchObject({ sourceName: '源A', demoted: true });
     expect(after[0]).toMatchObject({ sourceName: '源B', demoted: false });
@@ -422,10 +537,21 @@ describe('健康检测与熔断', () => {
       expect((await playFog()).at(-1)).toMatchObject({ sourceName: '源B', health: 'down' });
       const dash = (await json('GET', '/api/admin/dashboard')).body;
       expect(dash.kpis).toMatchObject({ sourcesTotal: 2, sourcesOpen: 1, sourcesUsable: 1 });
-      expect(dash.todos.some((t: { kind: string; text: string }) => t.kind === 'breaker' && t.text.includes('源B'))).toBe(true);
+      expect(
+        dash.todos.some((t: { kind: string; text: string }) => t.kind === 'breaker' && t.text.includes('源B')),
+      ).toBe(true);
       expect(dash.uptime).toHaveLength(2);
       expect(dash.uptime[0].cells).toHaveLength(24);
-      expect(dash.tasks.map((t: { name: string }) => t.name)).toEqual(['collect', 'health-api', 'health-play', 'cleanup', 'follow', 'push', 'tmdb', 'merge-scan']);
+      expect(dash.tasks.map((t: { name: string }) => t.name)).toEqual([
+        'collect',
+        'health-api',
+        'health-play',
+        'cleanup',
+        'follow',
+        'push',
+        'tmdb',
+        'merge-scan',
+      ]);
       expect(dash.schedulerOn).toBe(false);
       await app.tasks.runNow('health-api');
       expect(app.tasks.get('health-api')!.lastResult).toContain('跳过 1');
@@ -445,8 +571,16 @@ describe('健康检测与熔断', () => {
       down.delete('b.test');
       const res = await json('POST', '/api/admin/tasks/health-api/run', { wait: true });
       expect(res.body.lastResult).toContain('检测 2 个源');
-      expect((await sourceByName('源B')).health).toMatchObject({ breaker: 'closed', consecutiveFails: 0, openCount: 0 });
-      const log = (await json('GET', `/api/admin/sources/${b.id}/health`)).body.log as { layer: string; ok: boolean; detail: string }[];
+      expect((await sourceByName('源B')).health).toMatchObject({
+        breaker: 'closed',
+        consecutiveFails: 0,
+        openCount: 0,
+      });
+      const log = (await json('GET', `/api/admin/sources/${b.id}/health`)).body.log as {
+        layer: string;
+        ok: boolean;
+        detail: string;
+      }[];
       const events = log.filter((l) => l.layer === 'breaker').map((l) => l.detail);
       expect(events[0]).toContain('熔断已解除');
       expect(events[1]).toContain('半开探测失败');
@@ -511,16 +645,25 @@ describe('追剧与通知', () => {
     await app.follow.refresh();
     return app.follow.check();
   };
-  const inbox = async () => (await json('GET', '/api/notifications')).body as { items: { id: number; kind: string; title: string; href: string; push: string; deliveredVia: string[] }[]; unread: number };
-  const hooks = () => sent.filter((s) => s.host === 'hook.test').map((s) => JSON.parse(s.body) as { title: string; content: string; url: string | null });
+  const inbox = async () =>
+    (await json('GET', '/api/notifications')).body as {
+      items: { id: number; kind: string; title: string; href: string; push: string; deliveredVia: string[] }[];
+      unread: number;
+    };
+  const hooks = () =>
+    sent
+      .filter((s) => s.host === 'hook.test')
+      .map((s) => JSON.parse(s.body) as { title: string; content: string; url: string | null });
 
   beforeAll(async () => {
     // 前面的熔断测试可能留下状态，这里先恢复
-    for (const s of (await json('GET', '/api/admin/sources')).body as { id: number }[]) await json('POST', `/api/admin/sources/${s.id}/reset`);
+    for (const s of (await json('GET', '/api/admin/sources')).body as { id: number }[])
+      await json('POST', `/api/admin/sources/${s.id}/reset`);
     down.clear();
     // 采集写入的 updatedAt 用真实时间，防抖判断要和它对齐
     clockOffset = 0;
-    const find = async (q: string) => (await json('GET', `/api/search?q=${encodeURIComponent(q)}`)).body.items[0].id as number;
+    const find = async (q: string) =>
+      (await json('GET', `/api/search?q=${encodeURIComponent(q)}`)).body.items[0].id as number;
     videoId = await find('雾港来信');
     videoId2 = await find('长夜灯塔');
   });
@@ -537,8 +680,14 @@ describe('追剧与通知', () => {
 
   it('添加 Webhook / Bark 渠道，校验地址', async () => {
     expect((await json('POST', '/api/push/channels', { kind: 'webhook', url: 'ftp://x' })).status).toBe(400);
-    expect((await json('POST', '/api/push/channels', { kind: 'webhook', url: 'http://hook.test/send' })).status).toBe(201);
-    const bark = await json('POST', '/api/push/channels', { kind: 'bark', url: 'http://bark.test/SECRETKEY', name: '我的手机' });
+    expect((await json('POST', '/api/push/channels', { kind: 'webhook', url: 'http://hook.test/send' })).status).toBe(
+      201,
+    );
+    const bark = await json('POST', '/api/push/channels', {
+      kind: 'bark',
+      url: 'http://bark.test/SECRETKEY',
+      name: '我的手机',
+    });
     expect(bark.body).toMatchObject({ kind: 'bark', name: '我的手机', summary: 'bark.test/••••', enabled: true });
     // 加密存储：数据库里看不到地址
     const raw = await handle.db.execute('select config_enc from push_channels' as never);
@@ -556,7 +705,12 @@ describe('追剧与通知', () => {
     r = await app.follow.check();
     expect(r.episodes).toBe(1);
     const n = (await inbox()).items[0]!;
-    expect(n).toMatchObject({ kind: 'episode', title: `《雾港来信》一次更新 2 集，至第 ${latest} 集`, href: `/play/${videoId}?ep=n${latest - 1}`, push: 'sent' });
+    expect(n).toMatchObject({
+      kind: 'episode',
+      title: `《雾港来信》一次更新 2 集，至第 ${latest} 集`,
+      href: `/play/${videoId}?ep=n${latest - 1}`,
+      push: 'sent',
+    });
     expect(n.deliveredVia.sort()).toEqual(['Bark', 'Webhook']);
     expect(hooks().at(-1)).toMatchObject({ title: n.title, url: null });
     const bark = sent.filter((s) => s.host === 'bark.test').at(-1)!;
@@ -566,12 +720,20 @@ describe('追剧与通知', () => {
     // 已提醒过的集数不会重复提醒
     expect((await app.follow.check()).episodes).toBe(0);
     // 追剧列表：有新集，追剧以后新出的 2 集标成“新”
-    const followItem = async () => (await json('GET', '/api/following')).body.items.find((i: { video: { id: number } }) => i.video.id === videoId);
+    const followItem = async () =>
+      (await json('GET', '/api/following')).body.items.find((i: { video: { id: number } }) => i.video.id === videoId);
     const item = await followItem();
     expect(item.group).toBe('new');
     expect(item.freshEps).toBe(2);
     // 看过以后“新”标记清掉，没看完的集还在
-    await json('PUT', '/api/history', { videoId, epKey: 'n1', epLabel: '第01集', lineId: null, positionSec: 60, durationSec: 2700 });
+    await json('PUT', '/api/history', {
+      videoId,
+      epKey: 'n1',
+      epLabel: '第01集',
+      lineId: null,
+      positionSec: 60,
+      durationSec: 2700,
+    });
     const seen = await followItem();
     expect(seen).toMatchObject({ group: 'new', freshEps: 0 });
     expect(seen.newEps).toBeGreaterThan(0);
@@ -591,7 +753,11 @@ describe('追剧与通知', () => {
   it('免打扰时段暂存，结束后多条合并成一条推送', async () => {
     await json('PUT', `/api/follows/${videoId2}`, {});
     const t = nowMs();
-    await json('PUT', '/api/push/prefs', { quietEnabled: true, quietStart: hhmm(t - 3600_000), quietEnd: hhmm(t + 3 * 3600_000) });
+    await json('PUT', '/api/push/prefs', {
+      quietEnabled: true,
+      quietStart: hhmm(t - 3600_000),
+      quietEnd: hhmm(t + 3 * 3600_000),
+    });
     const before = hooks().length;
     bump(vod, vod.eps + 1);
     bump(vod2, vod2.eps + 1);
@@ -632,7 +798,11 @@ describe('追剧与通知', () => {
     expect((await cycle()).finished).toBe(0); // 同样等防抖
     clockOffset += 11 * 60_000;
     expect((await app.follow.check()).finished).toBe(1);
-    expect((await inbox()).items.find((i) => i.kind === 'finished')).toMatchObject({ kind: 'finished', title: `《雾港来信》已完结，共 ${vod.eps} 集`, body: '已完结，可以一口气看完了' } as never);
+    expect((await inbox()).items.find((i) => i.kind === 'finished')).toMatchObject({
+      kind: 'finished',
+      title: `《雾港来信》已完结，共 ${vod.eps} 集`,
+      body: '已完结，可以一口气看完了',
+    } as never);
     expect((await app.follow.check()).finished).toBe(0);
   });
 
@@ -641,8 +811,19 @@ describe('追剧与通知', () => {
     const kws = (await json('POST', '/api/following/keywords', { keyword: '星河彼岸' })).body;
     expect(kws[0]).toMatchObject({ keyword: '星河彼岸', matched: null });
 
-    aVods.push({ id: 1900, name: '星河彼岸', typeId: 13, year: 2026, area: '内地', eps: 3, remarks: '更新至第3集', time: '2026-11-22 12:00:00' });
-    const src = ((await json('GET', '/api/admin/sources')).body as { id: number; name: string }[]).find((s) => s.name === '源A')!;
+    aVods.push({
+      id: 1900,
+      name: '星河彼岸',
+      typeId: 13,
+      year: 2026,
+      area: '内地',
+      eps: 3,
+      remarks: '更新至第3集',
+      time: '2026-11-22 12:00:00',
+    });
+    const src = ((await json('GET', '/api/admin/sources')).body as { id: number; name: string }[]).find(
+      (s) => s.name === '源A',
+    )!;
     await collector.run(src.id, 'incremental');
     const r = await app.follow.check();
     expect(r.online).toBe(1);
@@ -654,7 +835,9 @@ describe('追剧与通知', () => {
   });
 
   it('线路异常提醒：首次熔断和恢复时通知（默认关闭）', async () => {
-    const src = ((await json('GET', '/api/admin/sources')).body as { id: number; name: string }[]).find((s) => s.name === '源B')!;
+    const src = ((await json('GET', '/api/admin/sources')).body as { id: number; name: string }[]).find(
+      (s) => s.name === '源B',
+    )!;
     const count = async () => (await inbox()).items.filter((i) => i.kind === 'line').length;
     for (let i = 0; i < 5; i++) await app.health.recordOutcome(src.id, false, 'HTTP 502');
     expect(await count()).toBe(0);
@@ -702,7 +885,10 @@ describe('追剧与通知', () => {
     expect(setup.webpush.publicKey).toMatch(/^[\w-]{80,}$/);
     const ecdh = createECDH('prime256v1');
     ecdh.generateKeys();
-    const subscription = { endpoint: 'https://push.test/sub/1', keys: { p256dh: ecdh.getPublicKey('base64url'), auth: randomBytes(16).toString('base64url') } };
+    const subscription = {
+      endpoint: 'https://push.test/sub/1',
+      keys: { p256dh: ecdh.getPublicKey('base64url'), auth: randomBytes(16).toString('base64url') },
+    };
     const wp = (await json('POST', '/api/push/webpush', { subscription, name: '这台电脑' })).body;
     expect(wp).toMatchObject({ kind: 'webpush', name: '这台电脑' });
     expect((await json('POST', `/api/push/channels/${wp.id}/test`)).body.ok).toBe(true);
@@ -711,13 +897,17 @@ describe('追剧与通知', () => {
 
     pushStatus = 410;
     expect((await json('POST', `/api/push/channels/${wp.id}/test`)).body.ok).toBe(false);
-    expect(((await json('GET', '/api/push/setup')).body.channels as { kind: string }[]).some((c) => c.kind === 'webpush')).toBe(false);
+    expect(
+      ((await json('GET', '/api/push/setup')).body.channels as { kind: string }[]).some((c) => c.kind === 'webpush'),
+    ).toBe(false);
   });
 
   it('站内信：未读数与全部已读', async () => {
     const box = await inbox();
     expect(box.unread).toBeGreaterThan(0);
-    expect((await json('POST', '/api/notifications/read', { ids: [box.items[0]!.id] })).body.unread).toBe(box.unread - 1);
+    expect((await json('POST', '/api/notifications/read', { ids: [box.items[0]!.id] })).body.unread).toBe(
+      box.unread - 1,
+    );
     await json('POST', '/api/notifications/read-all');
     expect((await json('GET', '/api/notifications/unread')).body.unread).toBe(0);
   });
@@ -736,10 +926,18 @@ describe('追剧与通知', () => {
 
 describe('鉴权', () => {
   it('设置了站点密码时需要登录', async () => {
-    const locked = await buildApp({ db: handle.db, collector, sitePassword: 'secret-pass', cookieSecret: 'y'.repeat(32), cookieSecure: false });
+    const locked = await buildApp({
+      db: handle.db,
+      collector,
+      sitePassword: 'secret-pass',
+      cookieSecret: 'y'.repeat(32),
+      cookieSecure: false,
+    });
     try {
       expect((await locked.inject({ method: 'GET', url: '/api/home' })).statusCode).toBe(401);
-      expect((await locked.inject({ method: 'POST', url: '/api/auth/login', payload: { password: 'wrong' } })).statusCode).toBe(401);
+      expect(
+        (await locked.inject({ method: 'POST', url: '/api/auth/login', payload: { password: 'wrong' } })).statusCode,
+      ).toBe(401);
       const ok = await locked.inject({ method: 'POST', url: '/api/auth/login', payload: { password: 'secret-pass' } });
       expect(ok.statusCode).toBe(200);
       const cookie = ok.cookies.find((c) => c.name === 'vh_session')!;

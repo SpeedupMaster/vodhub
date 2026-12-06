@@ -27,7 +27,20 @@ const CLASSES = [
   { type_id: 34, type_name: '伦理片', type_pid: 1 },
 ];
 
-const TITLES_TV = ['雾港来信', '长夜灯塔', '第七站台', '山海旧事', '深蓝回声', '逆光少年', '旧城夜话', '归途有灯', '半山听雨', '北纬三十度', '青衫故人', '不眠之海'];
+const TITLES_TV = [
+  '雾港来信',
+  '长夜灯塔',
+  '第七站台',
+  '山海旧事',
+  '深蓝回声',
+  '逆光少年',
+  '旧城夜话',
+  '归途有灯',
+  '半山听雨',
+  '北纬三十度',
+  '青衫故人',
+  '不眠之海',
+];
 const TITLES_MOVIE = ['南方以南', '无光岭', '迟到的证人', '晚潮', '空城纪事'];
 
 function pad(n: number) {
@@ -53,10 +66,29 @@ export function buildSource(which: 'a' | 'b'): MockVod[] {
     });
   });
   const movieTitles = which === 'a' ? TITLES_MOVIE : TITLES_MOVIE.slice(1, 3);
-  movieTitles.forEach((name, i) =>
-    list.push({ id: id++, name, typeId: 6, year: 2025, area: '内地', eps: 1, remarks: 'HD', time: `2026-11-20 1${i}:00:00` }),
-  );
-  if (which === 'a') list.push({ id: id++, name: '不应被采集', typeId: 34, year: 2025, area: '未知', eps: 1, remarks: 'HD', time: '2026-11-20 10:00:00' });
+  for (const [i, name] of movieTitles.entries()) {
+    list.push({
+      id: id++,
+      name,
+      typeId: 6,
+      year: 2025,
+      area: '内地',
+      eps: 1,
+      remarks: 'HD',
+      time: `2026-11-20 1${i}:00:00`,
+    });
+  }
+  if (which === 'a')
+    list.push({
+      id: id++,
+      name: '不应被采集',
+      typeId: 34,
+      year: 2025,
+      area: '未知',
+      eps: 1,
+      remarks: 'HD',
+      time: '2026-11-20 10:00:00',
+    });
   return list;
 }
 
@@ -65,7 +97,10 @@ export function buildSource(which: 'a' | 'b'): MockVod[] {
  * 用 DISCONTINUITY 插入另一个测试流的分片冒充广告（路径不同、时长不同）。
  */
 export function adPlaylist(): string {
-  const main = (i: number) => [`#EXTINF:${i === 63 ? '4.584' : '10.000'},`, `https://test-streams.mux.dev/x36xhzz/url_0/url_${462 + i}/193039199_mp4_h264_aac_hd_7.ts`];
+  const main = (i: number) => [
+    `#EXTINF:${i === 63 ? '4.584' : '10.000'},`,
+    `https://test-streams.mux.dev/x36xhzz/url_0/url_${462 + i}/193039199_mp4_h264_aac_hd_7.ts`,
+  ];
   const ad = (durations: string[]) => [
     '#EXT-X-DISCONTINUITY',
     ...durations.flatMap((d, i) => [`#EXTINF:${d},`, `https://test-streams.mux.dev/pts_shift/media-utfyj9x5i_${i}.ts`]),
@@ -83,19 +118,26 @@ export function adPlaylist(): string {
 
 function playUrl(v: MockVod, which: 'a' | 'b', brokenBaseUrl?: string, hlsBaseUrl?: string) {
   const stream = (i: number) => (which === 'a' && hlsBaseUrl ? `${hlsBaseUrl}/hls/${v.id}/${i + 1}.m3u8` : TEST_STREAM);
-  const eps = Array.from({ length: v.eps }, (_, i) => (v.eps === 1 ? `正片$${stream(i)}` : `第${pad(i + 1)}集$${stream(i)}`));
+  const eps = Array.from({ length: v.eps }, (_, i) =>
+    v.eps === 1 ? `正片$${stream(i)}` : `第${pad(i + 1)}集$${stream(i)}`,
+  );
   const m3u8 = eps.join('#');
   if (which === 'a') {
     // 第二条线路是网页解析线路（非 m3u8），应被丢弃
     return { from: `${which}m3u8$$$${which}yun`, url: `${m3u8}$$$第01集$https://share.example.com/x` };
   }
   // b 源的地址故意是失效的，用来演示播放失败自动切换
-  const broken = brokenBaseUrl ? eps.map((e) => e.replace(TEST_STREAM, `${brokenBaseUrl}/broken/${v.id}.m3u8`)).join('#') : m3u8;
+  const broken = brokenBaseUrl
+    ? eps.map((e) => e.replace(TEST_STREAM, `${brokenBaseUrl}/broken/${v.id}.m3u8`)).join('#')
+    : m3u8;
   return { from: `${which}m3u8`, url: broken };
 }
 
 /** 生成一个模拟资源站的请求处理函数（返回 JSON） */
-export function cmsHandler(which: 'a' | 'b', opts: { brokenBaseUrl?: string; hlsBaseUrl?: string; pageSize?: number; vods?: MockVod[] } = {}) {
+export function cmsHandler(
+  which: 'a' | 'b',
+  opts: { brokenBaseUrl?: string; hlsBaseUrl?: string; pageSize?: number; vods?: MockVod[] } = {},
+) {
   // 传入 vods 时直接引用这个数组，测试里可以改集数 / 加新片模拟资源站更新
   const all = opts.vods ?? buildSource(which);
   const pageSize = opts.pageSize ?? 6;
@@ -116,7 +158,14 @@ export function cmsHandler(which: 'a' | 'b', opts: { brokenBaseUrl?: string; hls
         limit: String(pageSize),
         total: filtered.length,
         class: CLASSES,
-        list: slice.map((v) => ({ vod_id: v.id, vod_name: v.name, type_id: v.typeId, vod_remarks: v.remarks, vod_time: v.time, vod_play_from: playUrl(v, which).from })),
+        list: slice.map((v) => ({
+          vod_id: v.id,
+          vod_name: v.name,
+          type_id: v.typeId,
+          vod_remarks: v.remarks,
+          vod_time: v.time,
+          vod_play_from: playUrl(v, which).from,
+        })),
       };
     }
     return {

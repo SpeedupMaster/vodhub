@@ -2,19 +2,19 @@
 import type { AdminDashboard, AdminTask } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../../api.ts';
-import { formatTaskInterval, isUptimeSourceIssue, visibleAdminTasks, visibleAdminTodos } from '../../lib/adminHelpers.ts';
-import { adminStatus as data, adminStatusError as error, ago, refreshAdminStatus as refresh, until } from '../../lib/adminStatus.ts';
+import { useToast } from '../../composables/useToast.ts';
+import { formatTaskInterval, isUptimeSourceIssue } from '../../lib/adminHelpers.ts';
+import {
+  ago,
+  adminStatus as data,
+  adminStatusError as error,
+  refreshAdminStatus as refresh,
+  until,
+} from '../../lib/adminStatus.ts';
 
-const toast = ref('');
+const { message: toast, show: flash } = useToast(4000);
 const busy = ref<string | null>(null);
 let pollTimer: ReturnType<typeof setInterval> | undefined;
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-
-function flash(msg: string) {
-  toast.value = msg;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toast.value = ''), 4000);
-}
 
 onMounted(async () => {
   await refresh();
@@ -27,7 +27,6 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   clearInterval(pollTimer);
-  clearTimeout(toastTimer);
 });
 
 async function run(name: string, label: string) {
@@ -74,7 +73,8 @@ const TODO_ICON: Record<Todo['kind'], string> = {
   task: 'M12 8v5M12 16.5h.01M10.3 4l-7.6 13.2A2 2 0 0 0 4.4 20h15.2a2 2 0 0 0 1.7-2.8L13.7 4a2 2 0 0 0-3.4 0z',
   stale: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   categories: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
-  backup: 'M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  backup:
+    'M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
   merge: 'M7 4v6a5 5 0 0 0 5 5h5M14 12l3 3-3 3M7 20v-4',
 };
 const TODO_CTA: Record<Todo['kind'], string> = {
@@ -87,8 +87,8 @@ const TODO_CTA: Record<Todo['kind'], string> = {
   backup: '去备份',
 };
 
-const todos = computed(() => (data.value ? visibleAdminTodos(data.value.todos) : []));
-const tasks = computed(() => (data.value ? visibleAdminTasks(data.value.tasks) : []));
+const todos = computed(() => data.value?.todos ?? []);
+const tasks = computed(() => data.value?.tasks ?? []);
 const recentRuns = computed(() => (data.value?.runs ?? []).slice(0, 5));
 const taskLabel = (name: string) => tasks.value.find((t) => t.name === name)?.label ?? name;
 
@@ -107,7 +107,8 @@ const restSummary = computed(() => {
   const measured = r.filter((u) => u.pct != null);
   const names = r.map((u) => u.name).join('、');
   if (!measured.length) return `${r.length} 个采集源尚无 24h 检测数据：${names}`;
-  if (measured.length === r.length) return `${uptimeIssues.value.length ? '其余' : '全部'} ${r.length} 个采集源近 24 小时 100% 正常：${names}`;
+  if (measured.length === r.length)
+    return `${uptimeIssues.value.length ? '其余' : '全部'} ${r.length} 个采集源近 24 小时 100% 正常：${names}`;
   return `${measured.length} 个采集源正常，${r.length - measured.length} 个暂无检测数据`;
 });
 const sourceTone = (pct: number | null) => (pct == null ? '' : pct >= 95 ? 'ok' : pct >= 80 ? 'warn' : 'bad');
@@ -120,7 +121,12 @@ const taskTone = (t: AdminTask) => (t.running ? 'run' : t.lastError ? 'bad' : t.
 const clock = (iso: string) => {
   const d = new Date(iso);
   const today = new Date().toDateString() === d.toDateString();
-  return d.toLocaleString('zh-CN', today ? { hour: '2-digit', minute: '2-digit' } : { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString(
+    'zh-CN',
+    today
+      ? { hour: '2-digit', minute: '2-digit' }
+      : { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' },
+  );
 };
 </script>
 

@@ -1,4 +1,4 @@
-import type { AdminDashboard, AdminTask, AdRulesOverview, SourceSummary } from '@vodhub/shared';
+import type { AdminDashboard, AdRulesOverview, SourceSummary } from '@vodhub/shared';
 
 export type BadgeTone = 'ok' | 'warn' | 'bad';
 export interface NavBadge {
@@ -8,27 +8,12 @@ export interface NavBadge {
 
 const SOURCE_TODO_KINDS = new Set(['breaker', 'degraded', 'stale', 'categories']);
 
-/** 过滤掉已从管理 UI 移除的异地备份任务 */
-export function visibleAdminTasks(tasks: AdminTask[]): AdminTask[] {
-  return tasks.filter((t) => t.name !== 'offsite');
-}
-
-/** 过滤掉异地备份产生的任务失败待办 */
-export function visibleAdminTodos(todos: AdminDashboard['todos']): AdminDashboard['todos'] {
-  return todos.filter((t) => !(t.kind === 'task' && t.task === 'offsite'));
-}
-
-/** 过滤掉已从去广告 UI 移除的 R6 指纹库内置规则 */
-export function visibleBuiltinAdRules<T extends { id: string }>(rules: T[]): T[] {
-  return rules.filter((r) => r.id !== 'R6');
-}
-
-/** 7 天命中数合计（与展示的内置规则保持一致，剔除 R6） */
+/** 7 天命中数合计 */
 export function computeAdHits7d(
   builtin: Pick<AdRulesOverview['builtin'][number], 'id' | 'hits7d'>[],
   custom: { hits7d: number }[],
 ): number {
-  const bSum = visibleBuiltinAdRules(builtin).reduce((n, r) => n + r.hits7d, 0);
+  const bSum = builtin.reduce((n, r) => n + r.hits7d, 0);
   const cSum = custom.reduce((n, r) => n + r.hits7d, 0);
   return bSum + cSum;
 }
@@ -36,7 +21,7 @@ export function computeAdHits7d(
 /** 计算 AdminTabs 胶囊角标：概览=失败后台任务，采集源=问题源数，影片=待合并数，系统=本地备份提醒 */
 export function computeNavBadges(d: AdminDashboard | null): Record<string, NavBadge | null> {
   if (!d) return {};
-  const todos = visibleAdminTodos(d.todos);
+  const todos = d.todos;
   const failedTasks = todos.filter((t) => t.kind === 'task').length;
   const srcTodos = todos.filter((t) => SOURCE_TODO_KINDS.has(t.kind));
   const srcIds = new Set(srcTodos.map((t) => t.sourceId ?? t.href));
@@ -54,7 +39,11 @@ export function sourceHasIssue(s: SourceSummary): boolean {
   const noCat = s.categoriesTotal > 0 && s.categoriesMapped === 0;
   return (
     s.enabled &&
-    (s.health.breaker !== 'closed' || s.health.status === 'degraded' || s.health.status === 'down' || s.health.stale || noCat)
+    (s.health.breaker !== 'closed' ||
+      s.health.status === 'degraded' ||
+      s.health.status === 'down' ||
+      s.health.stale ||
+      noCat)
   );
 }
 

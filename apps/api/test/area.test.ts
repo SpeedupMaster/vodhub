@@ -2,7 +2,7 @@ import { inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { areaTokens, normalizeArea } from '../src/collector/area.ts';
 import { Collector, type Logger } from '../src/collector/collector.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import { videos } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
 import { topAreas } from '../src/services/catalog.ts';
@@ -74,7 +74,12 @@ describe('统一已入库的地区', () => {
     const after = await handle.db
       .select({ title: videos.title, area: videos.area })
       .from(videos)
-      .where(inArray(videos.id, rows.map((r) => r.id)));
+      .where(
+        inArray(
+          videos.id,
+          rows.map((r) => r.id),
+        ),
+      );
     expect(Object.fromEntries(after.map((r) => [r.title, r.area]))).toEqual({
       甲: '中国大陆',
       乙: '中国大陆',

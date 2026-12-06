@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { VideoCard } from '@vodhub/shared';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { useMediaQuery } from '../../composables/useMediaQuery.ts';
 import { sliceRailPage } from '../../lib/homeHelpers.ts';
 import PosterCard from '../PosterCard.vue';
 
@@ -16,35 +17,10 @@ const props = defineProps<{
 }>();
 
 const page = ref(0);
-const pageSize = ref(6);
-
-let mqlTablet: MediaQueryList | null = null;
-let mqlMobile: MediaQueryList | null = null;
-
-function syncPageSize() {
-  if (mqlMobile?.matches) {
-    // 移动端 3 列 × 2 排 = 6 部满格，不放繁琐翻页按钮
-    pageSize.value = 6;
-  } else if (mqlTablet?.matches) {
-    pageSize.value = 4;
-  } else {
-    pageSize.value = 6;
-  }
-}
-
-onMounted(() => {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    mqlTablet = window.matchMedia('(max-width: 1024px)');
-    mqlMobile = window.matchMedia('(max-width: 760px)');
-    syncPageSize();
-    mqlTablet.addEventListener('change', syncPageSize);
-    mqlMobile.addEventListener('change', syncPageSize);
-  }
-});
-onBeforeUnmount(() => {
-  mqlTablet?.removeEventListener('change', syncPageSize);
-  mqlMobile?.removeEventListener('change', syncPageSize);
-});
+const isTablet = useMediaQuery('(max-width: 1024px)');
+const isMobile = useMediaQuery('(max-width: 760px)');
+// 移动端 3 列 × 2 排 = 6 部满格，不放繁琐翻页按钮；平板 4 列；桌面 6 列
+const pageSize = computed(() => (isMobile.value ? 6 : isTablet.value ? 4 : 6));
 
 const paged = computed(() => sliceRailPage(props.items, page.value, pageSize.value));
 

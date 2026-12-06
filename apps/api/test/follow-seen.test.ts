@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { Collector, type Logger } from '../src/collector/collector.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
-import { episodes, playLines, sources, subscriptions, videos, videoSources } from '../src/db/schema.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
+import { episodes, playLines, sources, subscriptions, videoSources, videos } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
 
 const quiet: Logger = { info() {}, warn() {}, error() {} };
@@ -22,7 +22,13 @@ beforeAll(async () => {
   await handle.migrate();
   await seed(handle.db);
   const collector = new Collector(handle.db, quiet);
-  app = await buildApp({ db: handle.db, collector, sitePassword: '', cookieSecret: 'x'.repeat(32), cookieSecure: false });
+  app = await buildApp({
+    db: handle.db,
+    collector,
+    sitePassword: '',
+    cookieSecret: 'x'.repeat(32),
+    cookieSecure: false,
+  });
 
   const [src] = await handle.db
     .insert(sources)
@@ -39,7 +45,10 @@ beforeAll(async () => {
     .insert(videoSources)
     .values({ videoId: shortVideoId, sourceId: src!.id, remoteVodId: '101', remoteTitle: '独一无二的浪漫' })
     .returning();
-  const [lineShort] = await handle.db.insert(playLines).values({ videoSourceId: vsShort!.id, name: '主线路', sort: 0 }).returning();
+  const [lineShort] = await handle.db
+    .insert(playLines)
+    .values({ videoSourceId: vsShort!.id, name: '主线路', sort: 0 })
+    .returning();
   await handle.db.insert(episodes).values(
     Array.from({ length: 8 }, (_, idx) => ({
       lineId: lineShort!.id,
@@ -60,7 +69,10 @@ beforeAll(async () => {
     .insert(videoSources)
     .values({ videoId: varietyVideoId, sourceId: src!.id, remoteVodId: '102', remoteTitle: '周末综艺' })
     .returning();
-  const [lineVar] = await handle.db.insert(playLines).values({ videoSourceId: vsVar!.id, name: '综艺线', sort: 0 }).returning();
+  const [lineVar] = await handle.db
+    .insert(playLines)
+    .values({ videoSourceId: vsVar!.id, name: '综艺线', sort: 0 })
+    .returning();
   await handle.db.insert(episodes).values([
     { lineId: lineVar!.id, sort: 0, label: '20261124期', epNo: null, url: 'http://test.local/var/1.m3u8' },
     { lineId: lineVar!.id, sort: 1, label: '20261201期', epNo: null, url: 'http://test.local/var/2.m3u8' },
@@ -77,7 +89,10 @@ beforeAll(async () => {
     .insert(videoSources)
     .values({ videoId: mixedVideoId, sourceId: src!.id, remoteVodId: '102b', remoteTitle: '带预告的剧' })
     .returning();
-  const [lineMix] = await handle.db.insert(playLines).values({ videoSourceId: vsMix!.id, name: '混排线', sort: 0 }).returning();
+  const [lineMix] = await handle.db
+    .insert(playLines)
+    .values({ videoSourceId: vsMix!.id, name: '混排线', sort: 0 })
+    .returning();
   await handle.db.insert(episodes).values([
     { lineId: lineMix!.id, sort: 0, label: '先导预告', epNo: null, url: 'http://test.local/mix/trailer.m3u8' },
     { lineId: lineMix!.id, sort: 1, label: '第01集', epNo: 1, url: 'http://test.local/mix/1.m3u8' },

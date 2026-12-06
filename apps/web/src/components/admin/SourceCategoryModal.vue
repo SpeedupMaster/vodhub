@@ -84,7 +84,8 @@ const catGroups = computed<CatGroup[]>(() => {
   const byId = new Map(catRows.value.map((r) => [r.remoteTypeId, r]));
   const rootOf = (r: SourceCategory) => {
     let cur = r;
-    for (let i = 0; i < 8 && cur.remoteParentId && byId.has(cur.remoteParentId); i++) cur = byId.get(cur.remoteParentId)!;
+    for (let i = 0; i < 8 && cur.remoteParentId && byId.has(cur.remoteParentId); i++)
+      cur = byId.get(cur.remoteParentId)!;
     return cur;
   };
   const groups = new Map<number, CatGroup>();

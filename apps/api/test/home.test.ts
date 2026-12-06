@@ -1,12 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { HomeData } from '@vodhub/shared';
 import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { Collector, type Logger } from '../src/collector/collector.ts';
-import { openDb, type DbHandle } from '../src/db/client.ts';
+import { type DbHandle, openDb } from '../src/db/client.ts';
 import { categories, sources, videoSources, videos } from '../src/db/schema.ts';
 import { seed } from '../src/db/seed.ts';
 import { stripOverviewHtml } from '../src/services/catalog.ts';
-import type { HomeData } from '@vodhub/shared';
 
 const quiet: Logger = { info() {}, warn() {}, error() {} };
 
@@ -121,8 +121,14 @@ describe('GET /api/home enrichment', () => {
   });
 
   it('returns cleaned overview on upNext (tmdbOverview preferred, HTML description stripped) and omits featuredFallback', async () => {
-    expect((await app.inject({ method: 'PUT', url: `/api/follows/${videoWithTmdbId}`, payload: { notify: true } })).statusCode).toBe(200);
-    expect((await app.inject({ method: 'PUT', url: `/api/follows/${videoWithHtmlDescId}`, payload: { notify: true } })).statusCode).toBe(200);
+    expect(
+      (await app.inject({ method: 'PUT', url: `/api/follows/${videoWithTmdbId}`, payload: { notify: true } }))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: 'PUT', url: `/api/follows/${videoWithHtmlDescId}`, payload: { notify: true } }))
+        .statusCode,
+    ).toBe(200);
     expect(
       (
         await app.inject({

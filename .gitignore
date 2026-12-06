@@ -6,6 +6,7 @@ data/
 .DS_Store
 .tmp/
 .claude/
+.artideck/
 # design canvas: server-local files
 designs/**/.artifact-server.json
 designs/**/.artifact-server.log

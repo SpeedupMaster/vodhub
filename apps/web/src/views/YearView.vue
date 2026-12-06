@@ -46,7 +46,11 @@ const monthAxis = computed(() => {
   const top = Math.ceil(v / step) * step;
   const ticks: number[] = [];
   for (let t = 0; t <= top + 1e-9; t += step) ticks.push(Number(t.toFixed(6)));
-  return { top: top * unit, ticks: ticks.map((t) => ({ value: t * unit, text: String(t) })), label: unit === 60 ? '分钟' : '小时' };
+  return {
+    top: top * unit,
+    ticks: ticks.map((t) => ({ value: t * unit, text: String(t) })),
+    label: unit === 60 ? '分钟' : '小时',
+  };
 });
 const tip = ref<{ left: number; month: number; seconds: number } | null>(null);
 function showTip(e: Event, month: number, seconds: number) {

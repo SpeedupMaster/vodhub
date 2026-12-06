@@ -1,8 +1,9 @@
 import { baseTitle, escapeLike, normalizeTitle, type RecommendItem, type VideoCard } from '@vodhub/shared';
-import { and, desc, eq, inArray, ne, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { type AnyColumn, and, desc, eq, inArray, isNull, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { favorites, subscriptions, videos, watchDays, watchHistory } from '../db/schema.ts';
-import { cardColumns, hasEnabledSource, notHidden, toCard, type UserLookup } from './catalog.ts';
+import { TtlLruCache } from '../lib/lru.ts';
+import { cardColumns, hasEnabledSource, notHidden, toCard, type UserLookup } from './video-cards.ts';
 
 /**
  * 相似影片和“为你推荐”（M10）。只用本站已有的数据：分类、类型、导演和演员、地区、年份、同一部剧的其他季。
@@ -25,8 +26,25 @@ export interface Features {
 
 const SPLIT = /[,，/／、|｜;；]+|\s{2,}|(?<=[\p{Script=Han}·])\s+(?=[\p{Script=Han}])/u;
 const NOISE = new Set([
-  '内详', '未知', '不详', '其他', '其它', '暂无', '无', '佚名', '群星', '主演', '导演', '演员', '编剧',
-  'unknown', 'none', 'n/a', '剧情片', '电视剧', '电影',
+  '内详',
+  '未知',
+  '不详',
+  '其他',
+  '其它',
+  '暂无',
+  '无',
+  '佚名',
+  '群星',
+  '主演',
+  '导演',
+  '演员',
+  '编剧',
+  'unknown',
+  'none',
+  'n/a',
+  '剧情片',
+  '电视剧',
+  '电影',
 ]);
 /** 资源站常把占位的人名写成 [导演]、【主演】 */
 const BRACKETS = /^[[【(（<《]\s*(.*?)\s*[\]】)）>》]$/u;
@@ -57,7 +75,17 @@ const featureColumns = {
   year: videos.year,
   rating: videos.rating,
 };
-type FeatureRow = { id: number; title: string; categoryId: number | null; genres: string | null; actors: string | null; director: string | null; area: string | null; year: number | null; rating: number | null };
+type FeatureRow = {
+  id: number;
+  title: string;
+  categoryId: number | null;
+  genres: string | null;
+  actors: string | null;
+  director: string | null;
+  area: string | null;
+  year: number | null;
+  rating: number | null;
+};
 
 export function features(r: FeatureRow): Features {
   const director = tokens(r.director, 3);
@@ -151,7 +179,10 @@ export function rankForYou(seeds: Seed[], pool: Features[], limit: number) {
  * 出现在候选池里太多影片上的人名（占位符、或者资源站把同一串人名填给了一大批片子）不算“共同主创”：
  * 超过 8 部且超过候选池的 5% 就忽略。返回去掉这些人名后的新特征。
  */
-export function withoutCommonPeople<T extends { f: Features }>(probe: T[], pool: Features[]): { probe: T[]; pool: Features[] } {
+export function withoutCommonPeople<T extends { f: Features }>(
+  probe: T[],
+  pool: Features[],
+): { probe: T[]; pool: Features[] } {
   const df = new Map<string, number>();
   for (const c of pool) for (const p of c.people) df.set(p, (df.get(p) ?? 0) + 1);
   const limit = Math.max(8, pool.length * 0.05);
@@ -174,8 +205,8 @@ const FOR_YOU_TTL_MS = 15 * 60_000;
 const MAX_SEEDS = 30;
 
 export class RecommendService {
-  private readonly similarCache = new Map<string, { at: number; items: VideoCard[] }>();
-  private readonly forYouCache = new Map<string, { at: number; items: RecommendItem[] }>();
+  private readonly similarCache: TtlLruCache<string, VideoCard[]>;
+  private readonly forYouCache: TtlLruCache<string, RecommendItem[]>;
   private readonly now: () => number;
 
   constructor(
@@ -184,17 +215,33 @@ export class RecommendService {
     now?: () => number,
   ) {
     this.now = now ?? Date.now;
+    this.similarCache = new TtlLruCache<string, VideoCard[]>({ maxSize: 500, ttlMs: SIMILAR_TTL_MS, now: this.now });
+    this.forYouCache = new TtlLruCache<string, RecommendItem[]>({ maxSize: 200, ttlMs: FOR_YOU_TTL_MS, now: this.now });
   }
 
   /** 至少有一个类型 / 人名 / 片名对得上的候选，最近更新的在前 */
   private async pool(probe: Features[], extra: SQL[], hidden: string[]): Promise<Features[]> {
     const weight = new Map<string, number>();
     for (const f of probe) for (const t of [...f.genres, ...f.people]) weight.set(t, (weight.get(t) ?? 0) + 1);
-    const top = [...weight.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([t]) => `%${escapeLike(t)}%`);
+    const top = [...weight.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 40)
+      .map(([t]) => `%${escapeLike(t)}%`);
     const stems = [...new Set(probe.map((f) => f.stem).filter(Boolean))].slice(0, 30).map((s) => `${escapeLike(s)}%`);
-    const any = (col: SQL | AnyColumn, pats: string[]) => sql`${col} ilike any (array[${sql.join(pats.map((p) => sql`${p}`), sql`, `)}]::text[])`;
+    const any = (col: SQL | AnyColumn, pats: string[]) =>
+      sql`${col} ilike any (array[${sql.join(
+        pats.map((p) => sql`${p}`),
+        sql`, `,
+      )}]::text[])`;
     const match: SQL[] = [];
-    if (top.length) match.push(any(videos.genres, top), any(sql`coalesce(${videos.actors}, ${videos.tmdbCast})`, top), any(videos.director, top));
+    if (top.length) {
+      match.push(
+        any(videos.genres, top),
+        any(videos.actors, top),
+        and(isNull(videos.actors), any(videos.tmdbCast, top))!,
+        any(videos.director, top),
+      );
+    }
     if (stems.length) match.push(any(videos.titleNorm, stems));
     const cats = [...new Set(probe.map((f) => f.categoryId).filter((c): c is number => c != null))];
     if (!match.length && cats.length) match.push(inArray(videos.categoryId, cats));
@@ -219,7 +266,7 @@ export class RecommendService {
     const hidden = await this.people.hiddenCategories(userKey);
     const ck = `${videoId}|${[...hidden].sort().join()}`;
     const hit = this.similarCache.get(ck);
-    if (hit && this.now() - hit.at < SIMILAR_TTL_MS) return hit.items;
+    if (hit) return hit;
 
     const [row] = await this.db.select(featureColumns).from(videos).where(eq(videos.id, videoId));
     if (!row) return [];
@@ -234,8 +281,7 @@ export class RecommendService {
     const cards = await this.cards(ranked.map((x) => x.c.id));
     const items = ranked.map((x) => cards.get(x.c.id)).filter((c): c is VideoCard => !!c);
 
-    if (this.similarCache.size >= 500) this.similarCache.delete(this.similarCache.keys().next().value!);
-    this.similarCache.set(ck, { at: this.now(), items });
+    this.similarCache.set(ck, items);
     return items;
   }
 
@@ -247,7 +293,10 @@ export class RecommendService {
         .from(watchDays)
         .where(eq(watchDays.userKey, userKey))
         .groupBy(watchDays.videoId),
-      this.db.select({ id: watchHistory.videoId, sec: watchHistory.positionSec }).from(watchHistory).where(eq(watchHistory.userKey, userKey)),
+      this.db
+        .select({ id: watchHistory.videoId, sec: watchHistory.positionSec })
+        .from(watchHistory)
+        .where(eq(watchHistory.userKey, userKey)),
       this.db.select({ id: subscriptions.videoId }).from(subscriptions).where(eq(subscriptions.userKey, userKey)),
       this.db.select({ id: favorites.videoId }).from(favorites).where(eq(favorites.userKey, userKey)),
     ]);
@@ -267,7 +316,15 @@ export class RecommendService {
       .sort((a, b) => b.weight - a.weight)
       .slice(0, MAX_SEEDS);
     if (!weighted.length) return [];
-    const rows = await this.db.select(featureColumns).from(videos).where(inArray(videos.id, weighted.map((s) => s.id)));
+    const rows = await this.db
+      .select(featureColumns)
+      .from(videos)
+      .where(
+        inArray(
+          videos.id,
+          weighted.map((s) => s.id),
+        ),
+      );
     const byId = new Map(rows.map((r) => [r.id, features(r)]));
     return weighted.flatMap((s) => {
       const f = byId.get(s.id);
@@ -278,7 +335,7 @@ export class RecommendService {
   /** 首页“为你推荐”：排除看过、在追和收藏的 */
   async forYou(userKey: string, limit = 12): Promise<RecommendItem[]> {
     const hit = this.forYouCache.get(userKey);
-    if (hit && this.now() - hit.at < FOR_YOU_TTL_MS) return hit.items;
+    if (hit) return hit;
     const seeds = await this.seeds(userKey);
     let items: RecommendItem[] = [];
     if (seeds.length) {
@@ -300,8 +357,7 @@ export class RecommendService {
         return video ? [{ video, reason: reasonText(x.by) }] : [];
       });
     }
-    if (this.forYouCache.size >= 200) this.forYouCache.delete(this.forYouCache.keys().next().value!);
-    this.forYouCache.set(userKey, { at: this.now(), items });
+    this.forYouCache.set(userKey, items);
     return items;
   }
 

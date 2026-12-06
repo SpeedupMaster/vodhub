@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { api, ApiError } from '../api.ts';
+import { ApiError, api } from '../api.ts';
 import BrandMark from '../components/BrandMark.vue';
 import { loadMe } from '../lib/session.ts';
+import { storageSet } from '../lib/storage.ts';
 
 const form = reactive({
   username: '',
@@ -22,7 +23,11 @@ const USERNAME_RE = /^[a-z0-9][a-z0-9_.-]{1,31}$/;
 const usernameOk = computed(() => !form.username || USERNAME_RE.test(form.username.trim().toLowerCase()));
 const mismatch = computed(() => !!form.password2 && form.password !== form.password2);
 const canSubmit = computed(
-  () => registrationOpen.value && USERNAME_RE.test(form.username.trim().toLowerCase()) && form.password.length >= 8 && form.password === form.password2,
+  () =>
+    registrationOpen.value &&
+    USERNAME_RE.test(form.username.trim().toLowerCase()) &&
+    form.password.length >= 8 &&
+    form.password === form.password2,
 );
 
 async function loadStatus() {
@@ -52,7 +57,7 @@ async function submit() {
       password: form.password,
       displayName: form.displayName.trim() || undefined,
     });
-    localStorage.setItem('vodhub:lastUser', clean);
+    storageSet('vodhub:lastUser', clean);
     location.assign('/');
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : '注册失败，请检查网络';

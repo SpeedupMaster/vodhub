@@ -2,7 +2,7 @@ import type { Logger } from '../collector/collector.ts';
 import { EMAIL_RE, maskEmail } from '../notify/mail.ts';
 import type { NotifyService } from '../notify/service.ts';
 import { CodeCooldownError } from './codes.ts';
-import { UserError, validPassword, type UsersService } from './users.ts';
+import { UserError, type UsersService, validPassword } from './users.ts';
 
 /**
  * 忘记密码：给账号在“推送设置”里验证过的邮箱发 6 位验证码，输入验证码后设置新密码。
@@ -53,7 +53,10 @@ export class RecoveryService {
     ].join('\n');
     for (const to of emails) {
       try {
-        await this.notify.sendSystemMail(to, `VodHub 找回密码验证码 ${code}`, { title: `找回密码验证码：${code}`, body });
+        await this.notify.sendSystemMail(to, `VodHub 找回密码验证码 ${code}`, {
+          title: `找回密码验证码：${code}`,
+          body,
+        });
       } catch (err) {
         this.log?.warn({ to: maskEmail(to), err: (err as Error).message }, '找回密码邮件发送失败');
       }

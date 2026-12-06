@@ -1,17 +1,14 @@
-import type { InviteCheck, InviteItem, SessionUser, UserAdminItem, UserRole, UsersOverview } from '@vodhub/shared';
-import { addDays, isTimeZone, serverTimeZone, zonedDate } from '@vodhub/shared';
-import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import type { AdminCreateUserResult, SessionUser, UserAdminItem, UserRole, UsersOverview } from '@vodhub/shared';
+import { addDays, isTimeZone, serverTimeZone, zonedDate } from '@vodhub/shared';
 import { and, count, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { AppError } from '../errors.ts';
-import type { SettingsService } from './settings.ts';
 import {
   categories,
   emailCodes,
   favoriteFolders,
   favorites,
-  invites,
   keywordSubs,
   notifications,
   notifyPrefs,
@@ -23,17 +20,23 @@ import {
   watchDays,
   watchHistory,
 } from '../db/schema.ts';
+import { AppError } from '../errors.ts';
+import type { SettingsService } from './settings.ts';
 
 /** 站长账号的 key：M1–M5 的数据都记在它名下 */
 export const OWNER = 'owner';
 
-const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number, opts: { N: number; r: number; p: number; maxmem: number }) => Promise<Buffer>;
+const scryptAsync = promisify(scrypt) as (
+  pw: string,
+  salt: Buffer,
+  len: number,
+  opts: { N: number; r: number; p: number; maxmem: number },
+) => Promise<Buffer>;
 const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const KEY_LEN = 32;
 
 export const USERNAME_RE = /^[a-z0-9][a-z0-9_.-]{1,31}$/;
 export const PASSWORD_MIN = 8;
-const MAX_INVITE_DAYS = 365;
 
 export class UserError extends AppError {}
 
@@ -59,17 +62,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
 const sha = (s: string) => createHash('sha256').update(s).digest();
 const sameSecret = (a: string, b: string) => timingSafeEqual(sha(a), sha(b));
 
-/** 邀请码：去掉容易看错的字符，4-4-4 分组 */
-function newInviteCode() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = randomBytes(12);
-  let s = '';
-  for (let i = 0; i < 12; i++) s += alphabet[bytes[i]! % alphabet.length];
-  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8)}`;
-}
-const normCode = (code: string) => code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^(.{4})(.{4})(.{4})$/, '$1-$2-$3');
-
-/** 给管理员重置密码时生成的临时密码 */
+/** 给管理员重置密码或手动建号时生成的临时密码 */
 function tempPassword() {
   return randomBytes(9).toString('base64url');
 }
@@ -88,8 +81,13 @@ export function normUsername(name: string) {
 type UserRow = typeof users.$inferSelect;
 
 /** 关闭两步验证时清空的字段 */
-export const NO_2FA = { totpSecret: null, totpPending: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: [] as string[] };
-type InviteRow = typeof invites.$inferSelect;
+export const NO_2FA = {
+  totpSecret: null,
+  totpPending: null,
+  totpEnabledAt: null,
+  totpLastStep: null,
+  recoveryCodes: [] as string[],
+};
 
 export interface UsersOptions {
   /** SITE_PASSWORD：站长没设置自己的密码时用它登录 */
@@ -126,7 +124,13 @@ export class UsersService {
     if (this.opts.resetOwnerPassword) {
       await this.db
         .update(users)
-        .set({ passwordHash: null, disabled: false, role: 'admin', sessionVersion: sql`${users.sessionVersion} + 1`, ...NO_2FA })
+        .set({
+          passwordHash: null,
+          disabled: false,
+          role: 'admin',
+          sessionVersion: sql`${users.sessionVersion} + 1`,
+          ...NO_2FA,
+        })
         .where(eq(users.key, OWNER));
       log?.warn(
         this.opts.sitePassword
@@ -253,13 +257,19 @@ export class UsersService {
   }
 
   async touchLogin(key: string) {
-    await this.db.update(users).set({ lastLoginAt: new Date(this.now()) }).where(eq(users.key, key));
+    await this.db
+      .update(users)
+      .set({ lastLoginAt: new Date(this.now()) })
+      .where(eq(users.key, key));
     this.invalidate();
   }
 
   // ---------------------------------------------------------------- 自己的账号
 
-  async updateProfile(key: string, patch: { displayName?: string; username?: string; timezone?: string | null; hiddenCategories?: string[] }) {
+  async updateProfile(
+    key: string,
+    patch: { displayName?: string; username?: string; timezone?: string | null; hiddenCategories?: string[] },
+  ) {
     const set: Partial<UserRow> = {};
     if (patch.displayName !== undefined) {
       const d = patch.displayName.trim();
@@ -332,74 +342,9 @@ export class UsersService {
     return row.v;
   }
 
-  // ---------------------------------------------------------------- 邀请注册
+  // ---------------------------------------------------------------- 注册与管理员手动建号
 
-  private inviteState(i: InviteRow): InviteItem['state'] {
-    if (i.revokedAt) return 'revoked';
-    if (i.expiresAt && i.expiresAt.getTime() <= this.now()) return 'expired';
-    if (i.uses >= i.maxUses) return 'used';
-    return 'active';
-  }
-
-  private async inviteByCode(code: string) {
-    const [row] = await this.db.select().from(invites).where(eq(invites.code, normCode(code)));
-    return row ?? null;
-  }
-
-  async checkInvite(code: string): Promise<InviteCheck> {
-    if (!(await this.authRequired())) return { valid: false, reason: '站点处于免密码模式，不需要注册', role: null };
-    const i = await this.inviteByCode(code);
-    if (!i) return { valid: false, reason: '邀请码不存在', role: null };
-    const state = this.inviteState(i);
-    const reason = { active: null, used: '邀请码已经用完了', expired: '邀请码已过期', revoked: '邀请码已作废' }[state];
-    return { valid: state === 'active', reason, role: state === 'active' ? i.role : null };
-  }
-
-  async register(input: { code: string; username: string; password: string; displayName?: string }): Promise<UserRow> {
-    const check = await this.checkInvite(input.code);
-    if (!check.valid) throw new UserError(check.reason ?? '邀请码无效');
-    const username = normUsername(input.username);
-    validPassword(input.password);
-    const displayName = (input.displayName ?? '').trim();
-    if (displayName.length > 20) throw new UserError('显示名最多 20 个字');
-    if (await this.byUsername(username)) throw new UserError('这个用户名已经有人用了');
-    const hash = await hashPassword(input.password);
-    const code = normCode(input.code);
-
-    // 先占一个名额（并发注册时不会超过次数）
-    const [taken] = await this.db
-      .update(invites)
-      .set({ uses: sql`${invites.uses} + 1` })
-      .where(and(eq(invites.code, code), sql`${invites.uses} < ${invites.maxUses}`, sql`${invites.revokedAt} is null`))
-      .returning();
-    if (!taken) throw new UserError('邀请码已经用完了');
-    try {
-      const [row] = await this.db
-        .insert(users)
-        .values({
-          key: `u_${randomBytes(6).toString('hex')}`,
-          username,
-          displayName,
-          passwordHash: hash,
-          role: taken.role,
-          inviteId: taken.id,
-          invitedBy: taken.createdBy,
-          lastLoginAt: new Date(this.now()),
-          createdAt: new Date(this.now()),
-        })
-        .returning();
-      this.invalidate();
-      return row!;
-    } catch (err) {
-      await this.db.update(invites).set({ uses: sql`${invites.uses} - 1` }).where(eq(invites.id, taken.id));
-      if (String((err as Error).message).includes('unique') || (err as { code?: string }).code === '23505') {
-        throw new UserError('这个用户名已经有人用了');
-      }
-      throw err;
-    }
-  }
-
-  /** 开放注册（免邀请码）：仅在登录模式且管理员开启注册开关时可用，固定创建普通成员 */
+  /** 开放注册：仅在登录模式且管理员开启注册开关时可用，固定创建普通成员 */
   async registerOpen(input: { username: string; password: string; displayName?: string }): Promise<UserRow> {
     if (!(await this.authRequired())) throw new UserError('站点处于免密码模式，不需要注册');
     if (!(await this.registrationOpen())) throw new UserError('站点当前未开放注册', 403);
@@ -418,7 +363,6 @@ export class UsersService {
           displayName,
           passwordHash: hash,
           role: 'user',
-          inviteId: null,
           invitedBy: null,
           lastLoginAt: new Date(this.now()),
           createdAt: new Date(this.now()),
@@ -434,10 +378,60 @@ export class UsersService {
     }
   }
 
+  /** 管理员手动创建账号；密码留空时自动生成一次性随机密码并返回 */
+  async adminCreate(
+    actorKey: string,
+    input: { username: string; displayName?: string; password?: string; role?: UserRole },
+  ): Promise<AdminCreateUserResult> {
+    if (!(await this.authRequired())) throw new UserError('免密码模式下不能添加账号：请先给站长设置密码');
+    const role: UserRole = input.role ?? 'user';
+    if (role === 'admin' && actorKey !== OWNER) throw new UserError('只有站长能创建管理员', 403);
+    const username = normUsername(input.username);
+    const displayName = (input.displayName ?? '').trim();
+    if (displayName.length > 20) throw new UserError('显示名最多 20 个字');
+    const hasCustom = typeof input.password === 'string' && input.password.length > 0;
+    let passwordToHash: string;
+    let generatedPassword: string | null = null;
+    if (hasCustom) {
+      validPassword(input.password!);
+      passwordToHash = input.password!;
+    } else {
+      generatedPassword = tempPassword();
+      passwordToHash = generatedPassword;
+    }
+    if (await this.byUsername(username)) throw new UserError('这个用户名已经有人用了');
+    const hash = await hashPassword(passwordToHash);
+    try {
+      const [row] = await this.db
+        .insert(users)
+        .values({
+          key: `u_${randomBytes(6).toString('hex')}`,
+          username,
+          displayName,
+          passwordHash: hash,
+          role,
+          invitedBy: actorKey,
+          createdAt: new Date(this.now()),
+        })
+        .returning();
+      this.invalidate();
+      const overview = await this.overview();
+      const user = overview.users.find((u) => u.key === row!.key)!;
+      return { user, generatedPassword, overview };
+    } catch (err) {
+      if (String((err as Error).message).includes('unique') || (err as { code?: string }).code === '23505') {
+        throw new UserError('这个用户名已经有人用了');
+      }
+      throw err;
+    }
+  }
+
   // ---------------------------------------------------------------- 管理
 
   async overview(): Promise<UsersOverview> {
-    const all = [...(await this.all()).values()].sort((a, b) => Number(b.key === OWNER) - Number(a.key === OWNER) || a.id - b.id);
+    const all = [...(await this.all()).values()].sort(
+      (a, b) => Number(b.key === OWNER) - Number(a.key === OWNER) || a.id - b.id,
+    );
     const keys = all.map((u) => u.key);
     const countBy = async (table: typeof subscriptions | typeof watchHistory | typeof pushChannels) => {
       const rows = await this.db
@@ -491,28 +485,11 @@ export class UsersService {
       sessions: sessions.get(u.key) ?? 0,
     }));
 
-    const inviteRows = await this.db.select().from(invites).orderBy(sql`${invites.id} desc`).limit(100);
-    const invitees = new Map<number, string[]>();
-    for (const u of all) if (u.inviteId != null) invitees.set(u.inviteId, [...(invitees.get(u.inviteId) ?? []), u.displayName || u.username]);
     return {
       authRequired: await this.authRequired(),
       sitePassword: this.sitePasswordSet,
       registrationOpen: await this.registrationOpen(),
       users: list,
-      invites: inviteRows.map((i) => ({
-        id: i.id,
-        code: i.code,
-        note: i.note,
-        role: i.role,
-        maxUses: i.maxUses,
-        uses: i.uses,
-        expiresAt: i.expiresAt?.toISOString() ?? null,
-        createdAt: i.createdAt.toISOString(),
-        createdBy: nameOf(i.createdBy),
-        revoked: !!i.revokedAt,
-        state: this.inviteState(i),
-        users: invitees.get(i.id) ?? [],
-      })),
     };
   }
 
@@ -526,7 +503,11 @@ export class UsersService {
     return u;
   }
 
-  async adminUpdate(actorKey: string, key: string, patch: { role?: UserRole; disabled?: boolean; displayName?: string }) {
+  async adminUpdate(
+    actorKey: string,
+    key: string,
+    patch: { role?: UserRole; disabled?: boolean; displayName?: string },
+  ) {
     await this.target(actorKey, key);
     if (patch.role === 'admin' && actorKey !== OWNER) throw new UserError('只有站长能设置管理员', 403);
     const set: Partial<UserRow> = {};
@@ -536,11 +517,11 @@ export class UsersService {
       set.displayName = patch.displayName.trim();
     }
     if (patch.disabled !== undefined) set.disabled = patch.disabled;
-    await this.db
-      .update(users)
-      .set({ ...set, ...(patch.disabled ? { sessionVersion: sql`${users.sessionVersion} + 1` } : {}) })
-      .where(eq(users.key, key));
-    this.invalidate();
+    const values = { ...set, ...(patch.disabled ? { sessionVersion: sql`${users.sessionVersion} + 1` } : {}) };
+    if (Object.keys(values).length > 0) {
+      await this.db.update(users).set(values).where(eq(users.key, key));
+      this.invalidate();
+    }
     return this.overview();
   }
 
@@ -568,43 +549,24 @@ export class UsersService {
   async adminDelete(actorKey: string, key: string) {
     await this.target(actorKey, key);
     await this.db.transaction(async (tx) => {
-      for (const t of [watchHistory, videoPrefs, subscriptions, keywordSubs, notifications, emailCodes, pushChannels, notifyPrefs, favorites, favoriteFolders, watchDays, userSessions]) {
+      for (const t of [
+        watchHistory,
+        videoPrefs,
+        subscriptions,
+        keywordSubs,
+        notifications,
+        emailCodes,
+        pushChannels,
+        notifyPrefs,
+        favorites,
+        favoriteFolders,
+        watchDays,
+        userSessions,
+      ]) {
         await tx.delete(t).where(eq(t.userKey, key));
       }
       await tx.delete(users).where(eq(users.key, key));
     });
     this.invalidate();
-  }
-
-  async createInvite(actorKey: string, input: { role: UserRole; maxUses: number; expiresDays: number | null; note: string }) {
-    if (!(await this.authRequired())) throw new UserError('免密码模式下不能邀请：先给站长设置密码');
-    if (input.role === 'admin' && actorKey !== OWNER) throw new UserError('只有站长能邀请管理员', 403);
-    if (input.expiresDays != null && (input.expiresDays < 1 || input.expiresDays > MAX_INVITE_DAYS)) throw new UserError('有效期为 1–365 天');
-    const [row] = await this.db
-      .insert(invites)
-      .values({
-        code: newInviteCode(),
-        note: input.note.trim().slice(0, 40),
-        role: input.role,
-        maxUses: input.maxUses,
-        expiresAt: input.expiresDays != null ? new Date(this.now() + input.expiresDays * 86400_000) : null,
-        createdBy: actorKey,
-        createdAt: new Date(this.now()),
-      })
-      .returning();
-    return row!.code;
-  }
-
-  async revokeInvite(id: number) {
-    const [row] = await this.db.update(invites).set({ revokedAt: new Date(this.now()) }).where(eq(invites.id, id)).returning({ id: invites.id });
-    if (!row) throw new UserError('邀请码不存在', 404);
-  }
-
-  /** 删除邀请记录（只能删已失效的） */
-  async deleteInvite(id: number) {
-    const [i] = await this.db.select().from(invites).where(eq(invites.id, id));
-    if (!i) throw new UserError('邀请码不存在', 404);
-    if (this.inviteState(i) === 'active') throw new UserError('先作废再删除');
-    await this.db.delete(invites).where(eq(invites.id, id));
   }
 }

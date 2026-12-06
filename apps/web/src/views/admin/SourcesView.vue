@@ -6,6 +6,7 @@ import { api } from '../../api.ts';
 import SourceCategoryModal from '../../components/admin/SourceCategoryModal.vue';
 import SourceDetailSheet from '../../components/admin/SourceDetailSheet.vue';
 import SourceFormModal from '../../components/admin/SourceFormModal.vue';
+import { useToast } from '../../composables/useToast.ts';
 import { sourceHasIssue } from '../../lib/adminHelpers.ts';
 import { adminStatus, ago, refreshAdminStatus } from '../../lib/adminStatus.ts';
 
@@ -15,18 +16,11 @@ const sources = ref<SourceSummary[]>([]);
 const runs = ref<CollectRun[]>([]);
 const siteCategories = ref<Category[]>([]);
 const error = ref('');
-const toast = ref('');
+const { message: toast, show: flash } = useToast(4000);
 const loaded = ref(false);
 const checkingAll = ref(false);
 const collectingId = ref<number | null>(null);
 let pollTimer: ReturnType<typeof setInterval> | undefined;
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-
-function flash(msg: string) {
-  toast.value = msg;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toast.value = ''), 4000);
-}
 
 async function refresh() {
   try {
@@ -62,7 +56,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   clearInterval(pollTimer);
-  clearTimeout(toastTimer);
 });
 
 type ListFilter = 'all' | 'issue' | 'off';
@@ -83,7 +76,12 @@ const shownSources = computed(() => {
     if (listFilter.value === 'off' && s.enabled) return false;
     return !q || s.name.toLowerCase().includes(q) || s.apiUrl.toLowerCase().includes(q);
   });
-  return [...filtered].sort((a, b) => Number(sourceHasIssue(b)) - Number(sourceHasIssue(a)) || Number(b.enabled) - Number(a.enabled) || b.weight - a.weight);
+  return [...filtered].sort(
+    (a, b) =>
+      Number(sourceHasIssue(b)) - Number(sourceHasIssue(a)) ||
+      Number(b.enabled) - Number(a.enabled) ||
+      b.weight - a.weight,
+  );
 });
 
 const hostOf = (url: string) => {
@@ -99,7 +97,9 @@ const CELL_TEXT = { ok: '全部正常', warn: '部分失败', bad: '大部分失
 
 const detailId = ref<number | null>(null);
 const detailSource = computed(() => sources.value.find((s) => s.id === detailId.value) ?? null);
-const detailUptime = computed(() => (detailId.value != null ? (uptimeBySource.value.get(detailId.value) ?? null) : null));
+const detailUptime = computed(() =>
+  detailId.value != null ? (uptimeBySource.value.get(detailId.value) ?? null) : null,
+);
 
 function openDetail(id: number) {
   detailId.value = id;
@@ -161,9 +161,20 @@ async function onDeleted(id: number) {
   await refreshAll();
 }
 
-const STATUS_TEXT: Record<SourceHealth['status'], string> = { healthy: '健康', degraded: '降级', down: '不可用', unknown: '未检测' };
-const STATUS_CLASS: Record<SourceHealth['status'], string> = { healthy: 'ok', degraded: 'warn', down: 'bad', unknown: '' };
-const statusText = (h: SourceHealth) => (h.breaker === 'open' ? '熔断中' : h.breaker === 'half_open' ? '半开' : STATUS_TEXT[h.status]);
+const STATUS_TEXT: Record<SourceHealth['status'], string> = {
+  healthy: '健康',
+  degraded: '降级',
+  down: '不可用',
+  unknown: '未检测',
+};
+const STATUS_CLASS: Record<SourceHealth['status'], string> = {
+  healthy: 'ok',
+  degraded: 'warn',
+  down: 'bad',
+  unknown: '',
+};
+const statusText = (h: SourceHealth) =>
+  h.breaker === 'open' ? '熔断中' : h.breaker === 'half_open' ? '半开' : STATUS_TEXT[h.status];
 const statusClass = (h: SourceHealth) => (h.breaker !== 'closed' ? 'bad' : STATUS_CLASS[h.status]);
 const rowDot = (s: SourceSummary) => (s.running ? 'run' : !s.enabled ? 'off' : statusClass(s.health) || 'off');
 </script>
@@ -217,7 +228,14 @@ const rowDot = (s: SourceSummary) => (s.running ? 'run' : !s.enabled ? 'off' : s
           <span class="dot" :class="rowDot(s)" aria-hidden="true"></span>
           <div class="src-meta">
             <div class="src-top">
-              <button type="button" class="src-name" @click.stop="openDetail(s.id)">{{ s.name }}</button>
+              <button
+                type="button"
+                class="src-name"
+                :aria-label="`查看采集源 ${s.name} 详情`"
+                @click.stop="openDetail(s.id)"
+              >
+                {{ s.name }}
+              </button>
               <span v-if="s.health.breaker !== 'closed'" class="badge bad">{{ statusText(s.health) }}</span>
               <span v-else-if="s.running" class="badge accent">采集中</span>
               <span v-else-if="!s.enabled" class="badge line">已停用</span>

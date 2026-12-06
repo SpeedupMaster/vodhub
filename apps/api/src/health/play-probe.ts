@@ -1,12 +1,13 @@
 import { parsePlaylist } from '@vodhub/shared';
 import type { FetchLike } from '../collector/applecms.ts';
-import { safeFetch, type SafeFetchOptions } from '../net/safe-fetch.ts';
+import { readTextLimited, type SafeFetchOptions, safeFetch } from '../net/safe-fetch.ts';
 
 /** 测速时下载第一个 ts 的前 512KB */
 export const SAMPLE_BYTES = 512 * 1024;
 /** 低于这个速度记为失败 */
 export const MIN_SPEED_KBPS = 300;
 const M3U8_TIMEOUT_MS = 8_000;
+const MAX_PLAYLIST_BYTES = 5 * 1024 * 1024;
 const SEGMENT_TIMEOUT_MS = 15_000;
 
 export interface PlayProbeResult {
@@ -26,14 +27,20 @@ function reason(err: unknown, timeoutMs: number) {
   return String(err);
 }
 
-async function fetchPlaylist(fetchImpl: FetchLike, url: string, headers: Record<string, string>, opts: PlayProbeOptions) {
+async function fetchPlaylist(
+  fetchImpl: FetchLike,
+  url: string,
+  headers: Record<string, string>,
+  opts: PlayProbeOptions,
+) {
   const res = await safeFetch(
     url,
     { headers: { ...UA, ...headers }, signal: AbortSignal.timeout(M3U8_TIMEOUT_MS) },
     { ...opts, fetch: fetchImpl, maxRedirects: opts.maxRedirects ?? 5 },
   );
   if (!res.ok) throw new Error(`m3u8 ${res.status}`);
-  return parsePlaylist(await res.text(), url);
+  const text = await readTextLimited(res, MAX_PLAYLIST_BYTES, 'm3u8 文件过大');
+  return parsePlaylist(text, res.url || url);
 }
 
 /** 读取响应体，最多 limit 字节后中止 */
@@ -73,7 +80,8 @@ export async function probeEpisode(
       const variant = pl.variants[0];
       if (!variant) return { ok: false, latencyMs: null, speedKBps: null, detail: 'master 列表没有子列表' };
       pl = await fetchPlaylist(fetchImpl, variant.uri, headers, opts);
-      if (pl.kind === 'master') return { ok: false, latencyMs: null, speedKBps: null, detail: '子列表仍是 master 列表' };
+      if (pl.kind === 'master')
+        return { ok: false, latencyMs: null, speedKBps: null, detail: '子列表仍是 master 列表' };
     }
     latencyMs = Math.round(performance.now() - t0);
     const first = pl.segments[0];
@@ -99,11 +107,21 @@ export async function probeEpisode(
     const sec = Math.max((performance.now() - t1) / 1000, 0.001);
     const speedKBps = Math.round(bytes / 1024 / sec);
     if (speedKBps < MIN_SPEED_KBPS) {
-      return { ok: false, latencyMs, speedKBps, detail: `m3u8 ${latencyMs}ms · ts ${speedKBps}KB/s 低于 ${MIN_SPEED_KBPS}KB/s` };
+      return {
+        ok: false,
+        latencyMs,
+        speedKBps,
+        detail: `m3u8 ${latencyMs}ms · ts ${speedKBps}KB/s 低于 ${MIN_SPEED_KBPS}KB/s`,
+      };
     }
     return { ok: true, latencyMs, speedKBps, detail: `m3u8 ${latencyMs}ms · ts ${speedKBps}KB/s` };
   } catch (err) {
-    return { ok: false, latencyMs, speedKBps: null, detail: `m3u8 ${latencyMs}ms · ts ${reason(err, SEGMENT_TIMEOUT_MS)}` };
+    return {
+      ok: false,
+      latencyMs,
+      speedKBps: null,
+      detail: `m3u8 ${latencyMs}ms · ts ${reason(err, SEGMENT_TIMEOUT_MS)}`,
+    };
   }
 }
 

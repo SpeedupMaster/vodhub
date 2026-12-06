@@ -28,7 +28,18 @@ function left(h: Item) {
   if (min < 1) return '已看完';
   return min < 60 ? `剩 ${min} 分钟` : `剩 ${Math.floor(min / 60)} 小时 ${min % 60} 分`;
 }
-const meta = (v: VideoCard) => [v.year, v.area, v.isFinished && v.totalEps ? `全 ${v.totalEps} 集` : v.latestEp && v.latestEp > 1 ? `更新至 ${v.latestEp} 集` : null].filter(Boolean).join(' · ');
+const meta = (v: VideoCard) =>
+  [
+    v.year,
+    v.area,
+    v.isFinished && v.totalEps
+      ? `全 ${v.totalEps} 集`
+      : v.latestEp && v.latestEp > 1
+        ? `更新至 ${v.latestEp} 集`
+        : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
 /** 按天分组：今天、昨天、近 7 天、更早 */
 const groups = computed(() => {
@@ -53,7 +64,8 @@ const groups = computed(() => {
   return out;
 });
 /** 今天、昨天只显示几点；更早的显示日期 */
-const when = (label: string, iso: string) => (label === '今天' || label === '昨天' ? clock(iso) : `${date(iso)} ${clock(iso)}`);
+const when = (label: string, iso: string) =>
+  label === '今天' || label === '昨天' ? clock(iso) : `${date(iso)} ${clock(iso)}`;
 
 onMounted(async () => {
   try {

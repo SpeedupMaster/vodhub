@@ -1,13 +1,24 @@
 import { normalizeTitle, parsePlayData, seasonOf, stripVersionSuffix } from '@vodhub/shared';
 import { and, arrayOverlaps, eq, gte, inArray, lt, ne, notInArray, or, sql } from 'drizzle-orm';
-import { pinyin } from 'pinyin-pro';
 import type { Db } from '../db/client.ts';
-import { categories, collectRuns, episodes, episodeUpdates, playLines, sourceCategories, sources, videoSources, videos } from '../db/schema.ts';
+import {
+  categories,
+  collectRuns,
+  episodes,
+  episodeUpdates,
+  playLines,
+  sourceCategories,
+  sources,
+  videoSources,
+  videos,
+} from '../db/schema.ts';
+import { AppError } from '../errors.ts';
+import type { LookupFn } from '../net/safe-fetch.ts';
 import { cleanDoubanId, cleanMetaValue, extractPeopleSet, pickBestCategory } from '../services/video-merge-plan.ts';
-import { AppleCmsClient, CmsError, MIN_YEAR, type CmsVod, type FetchLike } from './applecms.ts';
+import { AppleCmsClient, CmsError, type CmsVod, type FetchLike, MIN_YEAR } from './applecms.ts';
 import { normalizeArea } from './area.ts';
 import { guessCategory } from './category-guess.ts';
-import { AppError } from '../errors.ts';
+import { titlePinyin } from './pinyin.ts';
 
 export type CollectMode = 'full' | 'incremental';
 type ItemResult = 'added' | 'updated' | 'unchanged' | 'skipped';
@@ -17,6 +28,8 @@ export interface CollectOptions {
   hours?: number;
   /** 最多采集多少页（调试 / 测试用） */
   maxPages?: number;
+  /** 进程关闭时用于提前中止采集的信号 */
+  signal?: AbortSignal;
 }
 
 export interface Logger {
@@ -32,14 +45,22 @@ export class SourceBusyError extends AppError {
   }
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-export function titlePinyin(title: string) {
-  const plain = stripVersionSuffix(title).replace(/[\s\p{P}\p{S}]/gu, '');
-  const full = pinyin(plain, { toneType: 'none', type: 'array', nonZh: 'consecutive' }).join('').toLowerCase();
-  const initials = pinyin(plain, { pattern: 'first', toneType: 'none', type: 'array', nonZh: 'consecutive' }).join('').toLowerCase();
-  return { full, initials };
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
+
+export { titlePinyin };
 
 function inferFinished(vod: CmsVod): boolean {
   if (vod.isEnd != null) return vod.isEnd;
@@ -93,6 +114,7 @@ export class Collector {
     private readonly db: Db,
     private readonly log: Logger,
     private readonly fetchImpl?: FetchLike,
+    private readonly netOpts: { allowPrivate?: boolean; lookup?: LookupFn } = {},
   ) {}
 
   isRunning(sourceId: number) {
@@ -106,6 +128,8 @@ export class Collector {
       format: source.format,
       headers: source.headers,
       fetch: this.fetchImpl,
+      allowPrivate: this.netOpts.allowPrivate,
+      lookup: this.netOpts.lookup,
     });
   }
 
@@ -169,12 +193,19 @@ export class Collector {
 
   /** 把以前按原样存的地区统一成标准写法（国产→中国大陆、港台→中国香港,中国台湾…）。返回改了多少部 */
   async normalizeAreas(): Promise<number> {
-    const rows = await this.db.selectDistinct({ area: videos.area }).from(videos).where(sql`${videos.area} is not null`);
+    const rows = await this.db
+      .selectDistinct({ area: videos.area })
+      .from(videos)
+      .where(sql`${videos.area} is not null`);
     let changed = 0;
     for (const { area } of rows) {
       const norm = normalizeArea(area);
       if (norm === area) continue;
-      const r = await this.db.update(videos).set({ area: norm }).where(eq(videos.area, area!)).returning({ id: videos.id });
+      const r = await this.db
+        .update(videos)
+        .set({ area: norm })
+        .where(eq(videos.area, area!))
+        .returning({ id: videos.id });
       changed += r.length;
     }
     return changed;
@@ -216,10 +247,13 @@ export class Collector {
   private async execute(runId: number, sourceId: number, mode: CollectMode, opts: CollectOptions) {
     const stats = { pages: 0, added: 0, updated: 0, unchanged: 0, skipped: 0 };
     const flush = (extra: Partial<typeof collectRuns.$inferInsert> = {}) =>
-      this.db.update(collectRuns).set({ ...stats, ...extra }).where(eq(collectRuns.id, runId));
+      this.db
+        .update(collectRuns)
+        .set({ ...stats, ...extra })
+        .where(eq(collectRuns.id, runId));
 
     try {
-      let source = await this.getSource(sourceId);
+      const source = await this.getSource(sourceId);
       const [{ n }] = (await this.db
         .select({ n: sql<number>`count(*)::int` })
         .from(sourceCategories)
@@ -236,7 +270,12 @@ export class Collector {
       const hours = mode === 'incremental' ? (opts.hours ?? 24) : undefined;
       let pg = mode === 'full' ? (source.fullCursorPage ?? 1) : 1;
 
+      let aborted = false;
       for (;;) {
+        if (opts.signal?.aborted) {
+          aborted = true;
+          break;
+        }
         const page = await client.page({ pg, hours });
         stats.pages++;
         for (const vod of page.list) {
@@ -252,14 +291,24 @@ export class Collector {
             this.log.warn({ err, sourceId, remoteId: vod.remoteId }, '单条影片入库失败，已跳过');
           }
         }
-        const done = pg >= page.pageCount || page.list.length === 0 || (opts.maxPages != null && stats.pages >= opts.maxPages);
+        const done =
+          pg >= page.pageCount || page.list.length === 0 || (opts.maxPages != null && stats.pages >= opts.maxPages);
         if (mode === 'full') {
-          await this.db.update(sources).set({ fullCursorPage: done ? null : pg + 1 }).where(eq(sources.id, sourceId));
+          await this.db
+            .update(sources)
+            .set({ fullCursorPage: done ? null : pg + 1 })
+            .where(eq(sources.id, sourceId));
         }
         await flush();
         if (done) break;
         pg++;
-        await sleep(source.requestIntervalMs);
+        await sleep(source.requestIntervalMs, opts.signal);
+      }
+
+      if (aborted) {
+        await flush({ status: 'error', error: '进程关闭，采集已中止', finishedAt: new Date() });
+        this.log.info({ sourceId, mode, ...stats }, '采集因服务关闭已中止');
+        return;
       }
 
       await this.db.update(sources).set({ lastCollectedAt: new Date() }).where(eq(sources.id, sourceId));
@@ -278,7 +327,12 @@ export class Collector {
    * 追剧专项采集：只按 ID 拉这个源里指定影片的详情并入库，不记采集记录。
    * 该源正在采集时跳过（返回 null），避免和全量 / 增量采集抢同一批数据。
    */
-  async refreshVideos(sourceId: number, remoteIds: string[], batch = 20): Promise<{ updated: number } | null> {
+  async refreshVideos(
+    sourceId: number,
+    remoteIds: string[],
+    batch = 20,
+    signal?: AbortSignal,
+  ): Promise<{ updated: number } | null> {
     if (remoteIds.length === 0) return { updated: 0 };
     if (this.running.has(sourceId)) return null;
     this.running.add(sourceId);
@@ -291,7 +345,9 @@ export class Collector {
       const client = this.clientFor(source);
       let updated = 0;
       for (let i = 0; i < remoteIds.length; i += batch) {
-        if (i > 0) await sleep(source.requestIntervalMs);
+        if (signal?.aborted) break;
+        if (i > 0) await sleep(source.requestIntervalMs, signal);
+        if (signal?.aborted) break;
         const page = await client.page({ pg: 1, ids: remoteIds.slice(i, i + batch) });
         for (const vod of page.list) {
           const categoryId = mapping.get(vod.remoteTypeId);
@@ -329,7 +385,12 @@ export class Collector {
         .from(videoSources)
         .where(and(eq(videoSources.sourceId, source.id), eq(videoSources.remoteVodId, vod.remoteId)));
 
-      if (existing && vod.updatedAt && existing.remoteUpdatedAt && existing.remoteUpdatedAt.getTime() === vod.updatedAt.getTime()) {
+      if (
+        existing &&
+        vod.updatedAt &&
+        existing.remoteUpdatedAt &&
+        existing.remoteUpdatedAt.getTime() === vod.updatedAt.getTime()
+      ) {
         return 'unchanged';
       }
 
@@ -402,7 +463,9 @@ export class Collector {
 
       // 删除本次不再存在的旧线路（级联清理对应剧集）
       const keptLineIds = upsertedLines.map((l) => l.lineId);
-      await tx.delete(playLines).where(and(eq(playLines.videoSourceId, videoSourceId), notInArray(playLines.id, keptLineIds)));
+      await tx
+        .delete(playLines)
+        .where(and(eq(playLines.videoSourceId, videoSourceId), notInArray(playLines.id, keptLineIds)));
 
       const EP_BATCH = 500;
       for (const { lineId, line } of upsertedLines) {
@@ -433,9 +496,19 @@ export class Collector {
         if (epRows.length === 0) {
           await tx.delete(episodes).where(eq(episodes.lineId, lineId));
         } else if (epRows.every((e, idx) => e.sort === idx)) {
-          await tx.delete(episodes).where(and(eq(episodes.lineId, lineId), or(lt(episodes.sort, 0), gte(episodes.sort, epRows.length))));
+          await tx
+            .delete(episodes)
+            .where(and(eq(episodes.lineId, lineId), or(lt(episodes.sort, 0), gte(episodes.sort, epRows.length))));
         } else {
-          await tx.delete(episodes).where(and(eq(episodes.lineId, lineId), notInArray(episodes.sort, epRows.map((e) => e.sort))));
+          await tx.delete(episodes).where(
+            and(
+              eq(episodes.lineId, lineId),
+              notInArray(
+                episodes.sort,
+                epRows.map((e) => e.sort),
+              ),
+            ),
+          );
         }
       }
 
@@ -481,10 +554,7 @@ export class Collector {
       .select({ id: videos.id, year: videos.year })
       .from(videos)
       .where(
-        and(
-          eq(videos.categoryId, categoryId),
-          or(eq(videos.titleNorm, norm), arrayOverlaps(videos.aliases, names)),
-        ),
+        and(eq(videos.categoryId, categoryId), or(eq(videos.titleNorm, norm), arrayOverlaps(videos.aliases, names))),
       );
     if (sameCatRows.length > 0) {
       const exact = sameCatRows.find((r) => r.year != null && r.year === vod.year);
@@ -511,7 +581,15 @@ export class Collector {
     const existingSameSrc = await db
       .select({ videoId: videoSources.videoId })
       .from(videoSources)
-      .where(and(inArray(videoSources.videoId, crossRows.map((r) => r.id)), eq(videoSources.sourceId, sourceId)));
+      .where(
+        and(
+          inArray(
+            videoSources.videoId,
+            crossRows.map((r) => r.id),
+          ),
+          eq(videoSources.sourceId, sourceId),
+        ),
+      );
     const sameSrcIds = new Set(existingSameSrc.map((r) => r.videoId));
 
     const vodSeason = seasonOf(norm);
@@ -537,7 +615,13 @@ export class Collector {
     db: Db,
     videoId: number,
     vod: CmsVod,
-    attach: { categoryId: number; sourceId: number; sourceWeight: number; attachedNewSource: boolean; incomingMaxEp: number },
+    attach: {
+      categoryId: number;
+      sourceId: number;
+      sourceWeight: number;
+      attachedNewSource: boolean;
+      incomingMaxEp: number;
+    },
   ) {
     const [agg] = (await db
       .select({ latest: sql<number | null>`max(coalesce(${episodes.epNo}, ${episodes.sort} + 1))::int` })
@@ -607,6 +691,7 @@ export class Collector {
       })
       .where(eq(videos.id, videoId));
     // 更新日历用：记录每次集数增长（第一次采集到不算更新）
-    if (grew && cur.latestEp != null) await db.insert(episodeUpdates).values({ videoId, fromEp: cur.latestEp, toEp: latest });
+    if (grew && cur.latestEp != null)
+      await db.insert(episodeUpdates).values({ videoId, fromEp: cur.latestEp, toEp: latest });
   }
 }

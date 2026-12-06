@@ -419,38 +419,6 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 }
 .table-wrap { overflow-x: auto; }
 
-/* 设置面板（账号页）：上面是内容，下面一条说明 + 保存按钮 */
-.set-panel {
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--rim);
-  overflow: hidden;
-  scroll-margin-top: 88px;
-}
-.set-body { padding: 24px 26px; display: grid; gap: 16px; min-width: 0; }
-.set-head { display: grid; gap: 3px; }
-.set-head h2 { margin: 0; font-size: 17px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
-.set-head > span { font-size: 13px; color: var(--text-3); line-height: 1.55; }
-.set-foot {
-  padding: 13px 26px;
-  border-top: 1px solid var(--line-soft);
-  background: var(--surface-0);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-.set-foot > .msg { flex: 1 1 260px; font-size: 13px; color: var(--text-3); }
-.set-foot > .msg.ok { color: var(--ok-text); }
-.set-foot > .msg.bad { color: var(--bad-text); }
-.set-foot > .msg.warn { color: var(--warn); }
-.set-panel .input { min-height: 42px; border-radius: var(--radius); background: var(--bg); }
-@media (max-width: 640px) {
-  .set-body { padding: 18px 16px; }
-  .set-foot { padding: 12px 16px; }
-}
-
 /* Skeleton loading placeholders */
 .skel {
   background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);

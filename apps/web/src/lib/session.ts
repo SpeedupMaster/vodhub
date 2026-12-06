@@ -8,26 +8,34 @@ export const user = computed<SessionUser | null>(() => me.value?.user ?? null);
 export const isAdmin = computed(() => user.value?.role === 'admin');
 
 let pending: Promise<AuthMe> | null = null;
+let seq = 0;
 
 export function loadMe(force = false): Promise<AuthMe> {
   if (me.value && !force) return Promise.resolve(me.value);
   if (!pending || force) {
-    pending = api.me().then(
+    const mySeq = ++seq;
+    const req = api.me().then(
       (r) => {
-        me.value = r;
-        pending = null;
+        if (mySeq === seq) {
+          me.value = r;
+          pending = null;
+        }
         return r;
       },
       (err) => {
-        pending = null;
+        if (mySeq === seq) pending = null;
         throw err;
       },
     );
+    pending = req;
+    return req;
   }
   return pending;
 }
 
 export function setUser(u: SessionUser) {
+  seq++;
+  pending = null;
   if (me.value) me.value = { ...me.value, user: u };
 }
 

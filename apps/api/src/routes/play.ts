@@ -17,7 +17,15 @@ export function registerPlayRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.get('/api/play/:id', async (req, reply) => {
     const { id: videoId } = idParam.parse(req.params);
-    const q = z.object({ ep: z.string().regex(/^[ns]\d+$/).optional(), line: id.optional() }).parse(req.query);
+    const q = z
+      .object({
+        ep: z
+          .string()
+          .regex(/^[ns]\d+$/)
+          .optional(),
+        line: id.optional(),
+      })
+      .parse(req.query);
     const info = await catalog.play(videoId, q.ep, q.line, req.userKey);
     return info ?? reply.code(404).send({ error: '没有可播放的线路' });
   });

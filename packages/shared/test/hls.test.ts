@@ -5,9 +5,9 @@ import {
   filterMediaPlaylist,
   isSafeRegexPattern,
   isSequential,
+  type MediaPlaylist,
   parsePlaylist,
   serializeMaster,
-  type MediaPlaylist,
 } from '../src/hls.ts';
 
 const BASE = 'https://cdn.example.com/20261101/AbCd/1000kb/hls/index.m3u8';
@@ -24,7 +24,14 @@ const ad = (n: number, host = 'https://ad.example.net/ad/v3/') => {
   return out;
 };
 const m3u8 = (...lines: string[][]) =>
-  ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:4', '#EXT-X-MEDIA-SEQUENCE:0', ...lines.flat(), '#EXT-X-ENDLIST'].join('\n');
+  [
+    '#EXTM3U',
+    '#EXT-X-VERSION:3',
+    '#EXT-X-TARGETDURATION:4',
+    '#EXT-X-MEDIA-SEQUENCE:0',
+    ...lines.flat(),
+    '#EXT-X-ENDLIST',
+  ].join('\n');
 const DISC = ['#EXT-X-DISCONTINUITY'];
 
 const media = (text: string, base = BASE) => parsePlaylist(text, base) as MediaPlaylist;
@@ -36,11 +43,21 @@ describe('parsePlaylist', () => {
     expect(p.header).toContain('#EXT-X-TARGETDURATION:4');
     expect(p.footer).toEqual(['#EXT-X-ENDLIST']);
     expect(p.segments).toHaveLength(3);
-    expect(p.segments[0]).toMatchObject({ uri: 'https://cdn.example.com/20261101/AbCd/1000kb/hls/xyz0000.ts', duration: 4, discontinuity: false });
+    expect(p.segments[0]).toMatchObject({
+      uri: 'https://cdn.example.com/20261101/AbCd/1000kb/hls/xyz0000.ts',
+      duration: 4,
+      discontinuity: false,
+    });
   });
 
   it('解析 master playlist', () => {
-    const text = ['#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720', '720/index.m3u8', '#EXT-X-STREAM-INF:BANDWIDTH=200000', '/low/index.m3u8'].join('\n');
+    const text = [
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720',
+      '720/index.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=200000',
+      '/low/index.m3u8',
+    ].join('\n');
     const p = parsePlaylist(text, 'https://cdn.example.com/v/master.m3u8');
     expect(p.kind).toBe('master');
     if (p.kind !== 'master') return;
@@ -81,7 +98,9 @@ describe('analyzeAds', () => {
     expect(g.score).toBe(130);
     expect(report).toMatchObject({ removedGroups: 1, removedSegments: 5, removedSec: 15, skipped: null });
     expect(text).not.toContain('ad.example.net');
-    expect(text).toContain('xyz0029.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4.000,\nhttps://cdn.example.com/20261101/AbCd/1000kb/hls/xyz0030.ts');
+    expect(text).toContain(
+      'xyz0029.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4.000,\nhttps://cdn.example.com/20261101/AbCd/1000kb/hls/xyz0030.ts',
+    );
     expect(text.trimEnd().endsWith('#EXT-X-ENDLIST')).toBe(true);
   });
 
@@ -102,7 +121,9 @@ describe('analyzeAds', () => {
   it('首段和末段只在自定义规则命中时才删，且只删命中的分片', () => {
     const p = media(m3u8(ad(3), DISC, main(0, 200), DISC, ad(2)));
     expect(analyzeAds(p).removedSegments).toBe(0);
-    const withRule = analyzeAds(p, { rules: [{ id: 1, name: '广告域名', kind: 'host', pattern: 'example.net', points: 100 }] });
+    const withRule = analyzeAds(p, {
+      rules: [{ id: 1, name: '广告域名', kind: 'host', pattern: 'example.net', points: 100 }],
+    });
     expect(withRule.groups[0]!.removed).toEqual([0, 1, 2]);
     expect(withRule.groups[2]!.removed).toEqual([203, 204]);
     expect(withRule.groups[0]!.hits[0]).toMatchObject({ rule: 'C1', detail: '广告域名' });
@@ -113,6 +134,37 @@ describe('analyzeAds', () => {
     expect(analyzeAds(p).removedSegments).toBe(0);
     const r = analyzeAds(p, { rules: [{ id: 2, name: 'x', kind: 'regex', pattern: '^https://ad\\.', points: 100 }] });
     expect(r.removedSegments).toBe(1);
+  });
+
+  it('低分自定义规则在首末段与无断点列表里未达阈值不误删，多条累计达阈值才删除', () => {
+    // 1. 无 DISCONTINUITY 列表：单条 20 分规则（默认阈值 60）不删除
+    const single = media(m3u8(main(0, 40), ['#EXTINF:3.000,', 'https://ad.example.net/promo/a1.ts'], main(40, 80)));
+    const lowSingle = analyzeAds(single, {
+      rules: [{ id: 10, name: '低分域名', kind: 'host', pattern: 'ad.example.net', points: 20 }],
+    });
+    expect(lowSingle.removedSegments).toBe(0);
+    // 两条规则累计 30 + 30 >= 60 才删除命中分片
+    const sumSingle = analyzeAds(single, {
+      rules: [
+        { id: 10, name: '域名', kind: 'host', pattern: 'ad.example.net', points: 30 },
+        { id: 11, name: '路径', kind: 'path', pattern: '/promo/', points: 30 },
+      ],
+    });
+    expect(sumSingle.removedSegments).toBe(1);
+
+    // 2. 首末段：单条 20 分规则不删除，累计 >= 60 才删除
+    const edge = media(m3u8(ad(2), DISC, main(0, 200), DISC, ad(2)));
+    const lowEdge = analyzeAds(edge, {
+      rules: [{ id: 12, name: '低分域名', kind: 'host', pattern: 'example.net', points: 20 }],
+    });
+    expect(lowEdge.removedSegments).toBe(0);
+    const sumEdge = analyzeAds(edge, {
+      rules: [
+        { id: 12, name: '域名', kind: 'host', pattern: 'example.net', points: 30 },
+        { id: 13, name: '路径', kind: 'path', pattern: '/ad/v3/', points: 30 },
+      ],
+    });
+    expect(sumEdge.removedSegments).toBe(4);
   });
 
   it('移除比例过高时判定异常，不过滤', () => {

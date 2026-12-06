@@ -106,7 +106,8 @@ export function buildUpNextView(item: UpNextItem, catName: Map<number, string>):
     pctRatio = seen / latest;
   } else {
     progressLabel = h ? `${h.epLabel} 已看完` : '';
-    const watchedEp = parseEpNum(h?.epKey) ?? (parseEpNum(item.cta.epKey) != null ? parseEpNum(item.cta.epKey)! - 1 : null);
+    const watchedEp =
+      parseEpNum(h?.epKey) ?? (parseEpNum(item.cta.epKey) != null ? parseEpNum(item.cta.epKey)! - 1 : null);
     pctRatio = watchedEp != null && latest > 0 ? Math.min(1, watchedEp / latest) : 0;
   }
 
@@ -125,7 +126,10 @@ export function buildUpNextView(item: UpNextItem, catName: Map<number, string>):
 
   let cardSub: string;
   if (going && h) {
-    cardSub = status && item.video.latestEp && item.video.latestEp > 1 ? `看到 ${fmtClock(h.positionSec)} · ${status}` : `看到 ${fmtClock(h.positionSec)} / ${fmtClock(h.durationSec)}`;
+    cardSub =
+      status && item.video.latestEp && item.video.latestEp > 1
+        ? `看到 ${fmtClock(h.positionSec)} · ${status}`
+        : `看到 ${fmtClock(h.positionSec)} / ${fmtClock(h.durationSec)}`;
   } else if (item.following && latest) {
     const seen = Math.max(0, latest - item.newEps);
     cardSub = `${item.cta.label} · 已看 ${seen}/${latest}`;
@@ -168,10 +172,9 @@ export function sliceRailPage<T>(items: readonly T[], rawPage: number, rawPageSi
 }
 
 /** 过滤非空分类横轨；若 activeCatId 为 null 或找不到，返回全部非空分类 */
-export function filterLatestBlocks<T extends { category: { id: number }; items: readonly unknown[]; todayCount: number }>(
-  blocks: readonly T[],
-  activeCatId: number | null,
-): T[] {
+export function filterLatestBlocks<
+  T extends { category: { id: number }; items: readonly unknown[]; todayCount: number },
+>(blocks: readonly T[], activeCatId: number | null): T[] {
   const nonEmpty = blocks.filter((b) => b.items.length > 0);
   if (activeCatId == null) return nonEmpty;
   const matched = nonEmpty.filter((b) => b.category.id === activeCatId);

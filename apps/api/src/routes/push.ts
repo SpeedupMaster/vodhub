@@ -12,7 +12,9 @@ export function registerPushRoutes(app: FastifyInstance, ctx: AppContext) {
     const q = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }).parse(req.query);
     return notify.list(req.userKey, q.limit);
   });
-  app.get('/api/notifications/unread', { logLevel: 'warn' }, async (req) => ({ unread: await notify.unread(req.userKey) }));
+  app.get('/api/notifications/unread', { logLevel: 'warn' }, async (req) => ({
+    unread: await notify.unread(req.userKey),
+  }));
   app.post('/api/notifications/read', async (req) => {
     const body = z.object({ ids: z.array(z.number().int().positive()).max(500) }).parse(req.body);
     await notify.markRead(req.userKey, body.ids);
@@ -29,13 +31,20 @@ export function registerPushRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.post('/api/push/channels', async (req, reply) => {
     const body = z
-      .object({ kind: z.enum(['bark', 'webhook']), url: z.string().trim().min(1).max(1000), name: z.string().max(40).default('') })
+      .object({
+        kind: z.enum(['bark', 'webhook']),
+        url: z.string().trim().min(1).max(1000),
+        name: z.string().max(40).default(''),
+      })
       .parse(req.body);
     return reply.code(201).send(await notify.addUrlChannel(req.userKey, body.kind, body.url, body.name));
   });
   app.patch('/api/push/channels/:id', (req) => {
     const { id: channelId } = idParam.parse(req.params);
-    const body = z.object({ name: z.string().trim().min(1).max(40), enabled: z.boolean() }).partial().parse(req.body);
+    const body = z
+      .object({ name: z.string().trim().min(1).max(40), enabled: z.boolean() })
+      .partial()
+      .parse(req.body);
     return notify.updateChannel(req.userKey, channelId, body);
   });
   app.delete('/api/push/channels/:id', async (req) => {
@@ -65,7 +74,10 @@ export function registerPushRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/push/webpush', (req) => {
     const body = z
       .object({
-        subscription: z.object({ endpoint: z.string().url().max(2000), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) }),
+        subscription: z.object({
+          endpoint: z.string().url().max(2000),
+          keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }),
+        }),
         name: z.string().max(40).default(''),
       })
       .parse(req.body);

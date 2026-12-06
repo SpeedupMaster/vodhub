@@ -4,7 +4,7 @@ import Fastify, { type FastifyServerOptions } from 'fastify';
 import { ZodError } from 'zod';
 import { registerAuth } from './auth.ts';
 import type { Collector } from './collector/collector.ts';
-import { createAppContext, type AppDeps } from './context.ts';
+import { type AppDeps, createAppContext } from './context.ts';
 import { AppError } from './errors.ts';
 import type { FollowService } from './follow/service.ts';
 import type { HealthService } from './health/service.ts';
@@ -27,6 +27,7 @@ declare module 'fastify' {
     tasks: TaskRunner;
     notify: NotifyService;
     follow: FollowService;
+    resealSecrets: () => Promise<number>;
   }
 }
 
@@ -47,6 +48,7 @@ export async function buildApp(deps: AppDeps) {
   app.decorate('notify', ctx.notify);
   app.decorate('follow', ctx.follow);
   app.decorate('tasks', ctx.tasks);
+  app.decorate('resealSecrets', ctx.resealSecrets);
   app.addHook('onClose', async () => ctx.tasks.stop());
 
   await app.register(cookie, { secret: deps.cookieSecret });
@@ -67,7 +69,10 @@ export async function buildApp(deps: AppDeps) {
     if (err instanceof ZodError) {
       // 自定义校验（如“正则表达式无效 / 回溯安全风险”）直接把提示返回给用户
       const custom = err.issues.find((i) => i.code === 'custom');
-      return reply.code(400).send({ error: custom?.message ?? '参数错误', issues: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`) });
+      return reply.code(400).send({
+        error: custom?.message ?? '参数错误',
+        issues: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
     }
     if (err instanceof AppError) return reply.code(err.status).send({ error: err.message });
     const status = (err as { statusCode?: number }).statusCode ?? 500;
@@ -91,7 +96,10 @@ export async function buildApp(deps: AppDeps) {
       wildcard: false,
       // 带 hash 的资源长期缓存；index.html 每次都重新验证，保证发版后能拿到新资源
       setHeaders: (res, filePath) => {
-        res.header('cache-control', /[\\/]assets[\\/]/.test(filePath) ? 'public, max-age=31536000, immutable' : 'no-cache');
+        res.header(
+          'cache-control',
+          /[\\/]assets[\\/]/.test(filePath) ? 'public, max-age=31536000, immutable' : 'no-cache',
+        );
       },
     });
     app.setNotFoundHandler((req, reply) => {

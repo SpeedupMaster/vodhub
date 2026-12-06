@@ -160,7 +160,10 @@ export function buildSummaryParts(prefs: NotifyPrefs, activeChannelCount: number
 
 export type StatusTone = 'ok' | 'warn' | 'muted';
 
-export function channelItemState(c: PushChannelInfo, agoFn: (iso: string) => string): { cls: StatusTone; text: string } {
+export function channelItemState(
+  c: PushChannelInfo,
+  agoFn: (iso: string) => string,
+): { cls: StatusTone; text: string } {
   if (!c.verified) {
     return { cls: 'warn', text: c.lastError ? `待验证 · ${c.lastError}` : '待验证：输入邮件里的 6 位验证码' };
   }
@@ -170,7 +173,10 @@ export function channelItemState(c: PushChannelInfo, agoFn: (iso: string) => str
   return { cls: 'muted', text: '已添加，还没推送过' };
 }
 
-export function formatViaTags(n: NotificationItem, mode: NotifyPrefs['mode']): { cls: 'ok' | 'wait' | 'muted'; text: string }[] {
+export function formatViaTags(
+  n: NotificationItem,
+  mode: NotifyPrefs['mode'],
+): { cls: 'ok' | 'wait' | 'muted'; text: string }[] {
   if (n.push === 'pending') {
     return [{ cls: 'wait', text: mode === 'digest' ? '等每日汇总' : '等免打扰结束' }];
   }

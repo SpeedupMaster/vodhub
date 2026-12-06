@@ -35,7 +35,12 @@ describe('免打扰与每日汇总', () => {
 });
 
 describe('追剧列表分组', () => {
-  const h = (epKey: string, positionSec: number, durationSec = 2400) => ({ epKey, epLabel: `第${epKey.slice(1)}集`, positionSec, durationSec });
+  const h = (epKey: string, positionSec: number, durationSec = 2400) => ({
+    epKey,
+    epLabel: `第${epKey.slice(1)}集`,
+    positionSec,
+    durationSec,
+  });
 
   it('从观看记录推算看完的集数', () => {
     expect(seenFromHistory(null)).toBeNull();
@@ -51,10 +56,20 @@ describe('追剧列表分组', () => {
       newEps: 7,
       cta: { label: '继续 第12集', epKey: 'n12' },
     });
-    expect(classify({ latestEp: 18, isFinished: false }, h('n12', 2390)).cta).toEqual({ label: '看 第 13 集', epKey: 'n13' });
-    expect(classify({ latestEp: 18, isFinished: false }, h('n18', 2390))).toMatchObject({ group: 'caught', newEps: 0, cta: null });
+    expect(classify({ latestEp: 18, isFinished: false }, h('n12', 2390)).cta).toEqual({
+      label: '看 第 13 集',
+      epKey: 'n13',
+    });
+    expect(classify({ latestEp: 18, isFinished: false }, h('n18', 2390))).toMatchObject({
+      group: 'caught',
+      newEps: 0,
+      cta: null,
+    });
     expect(classify({ latestEp: 24, isFinished: true }, h('n5', 2390)).group).toBe('finished');
-    expect(classify({ latestEp: 24, isFinished: true }, null)).toMatchObject({ group: 'finished', cta: { label: '开始看', epKey: null } });
+    expect(classify({ latestEp: 24, isFinished: true }, null)).toMatchObject({
+      group: 'finished',
+      cta: { label: '开始看', epKey: null },
+    });
     expect(classify({ latestEp: null, isFinished: false }, null)).toMatchObject({ group: 'caught', cta: null });
   });
 });

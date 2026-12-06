@@ -43,14 +43,13 @@ export function maskEmail(address: string) {
   return `${local.slice(0, 1)}${'*'.repeat(Math.min(3, Math.max(1, local.length - 1)))}@${domain}`;
 }
 
-const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** 通知邮件正文：纯文本 + 简单 HTML */
 export function renderMail(msg: { title: string; body: string; url: string | null; footer?: string }) {
   const footer = msg.footer ?? '可在 VodHub 的“推送设置”里停用或删除邮件提醒。';
-  const text = [msg.body, msg.url ? `打开：${msg.url}` : '', `—— ${footer}`]
-    .filter(Boolean)
-    .join('\n\n');
+  const text = [msg.body, msg.url ? `打开：${msg.url}` : '', `—— ${footer}`].filter(Boolean).join('\n\n');
   const lines = msg.body
     .split('\n')
     .map((l) => escapeHtml(l))

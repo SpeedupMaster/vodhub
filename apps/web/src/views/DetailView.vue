@@ -2,11 +2,12 @@
 import type { VideoCard, VideoDetail } from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { api } from '../api.ts';
+import { api, isAbortError } from '../api.ts';
 import EpisodeGrid from '../components/EpisodeGrid.vue';
 import PosterCard from '../components/PosterCard.vue';
 import { fitRows } from '../lib/gridRows.ts';
 import { withImgWidth } from '../lib/homeHelpers.ts';
+import { stripHtmlText } from '../lib/text.ts';
 
 const route = useRoute();
 const detail = ref<VideoDetail | null>(null);
@@ -69,24 +70,27 @@ async function toggleNotify() {
 }
 watch(
   id,
-  async (v) => {
+  async (v, _prev, onCleanup) => {
+    const ctrl = new AbortController();
+    onCleanup(() => ctrl.abort());
     detail.value = null;
     similar.value = [];
     error.value = '';
     brokenPoster.value = false;
     void api
-      .similar(v)
+      .similar(v, ctrl.signal)
       .then((r) => {
-        if (id.value === v) similar.value = r;
+        if (!ctrl.signal.aborted && id.value === v) similar.value = r;
       })
       .catch(() => undefined);
     try {
-      const d = await api.detail(v);
+      const d = await api.detail(v, ctrl.signal);
+      if (ctrl.signal.aborted) return;
       detail.value = d;
       const last = d.history?.lineId ? d.lines.findIndex((l) => l.id === d.history!.lineId) : -1;
       lineIdx.value = last >= 0 ? last : 0;
     } catch (e) {
-      error.value = (e as Error).message;
+      if (!isAbortError(e)) error.value = (e as Error).message;
     }
   },
   { immediate: true },
@@ -94,10 +98,7 @@ watch(
 
 const line = computed(() => detail.value?.lines[lineIdx.value]);
 const similarRows = computed(() => fitRows(similar.value));
-const plainDesc = computed(() => {
-  const raw = detail.value?.video.description ?? '';
-  return new DOMParser().parseFromString(raw, 'text/html').body.textContent?.trim() ?? '';
-});
+const plainDesc = computed(() => stripHtmlText(detail.value?.video.description));
 const status = computed(() => {
   const v = detail.value?.video;
   if (!v) return '';

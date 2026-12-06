@@ -1,24 +1,18 @@
 <script setup lang="ts">
 import type { SystemInfo } from '@vodhub/shared';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { api } from '../../api.ts';
 import SystemConfigSheet, { type SystemPanelKind } from '../../components/admin/SystemConfigSheet.vue';
+import { useToast } from '../../composables/useToast.ts';
 import { formatBytes } from '../../lib/adminHelpers.ts';
 import { refreshAdminStatus } from '../../lib/adminStatus.ts';
 import { ago } from '../../lib/time.ts';
 
 const info = ref<SystemInfo | null>(null);
 const error = ref('');
-const toast = ref('');
+const { message: toast, show: flash } = useToast(4000);
 const busyBackup = ref(false);
 const activePanel = ref<SystemPanelKind>(null);
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-
-function flash(msg: string) {
-  toast.value = msg;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toast.value = ''), 4000);
-}
 
 async function refresh() {
   try {
@@ -47,7 +41,6 @@ async function quickBackup() {
 }
 
 onMounted(refresh);
-onBeforeUnmount(() => clearTimeout(toastTimer));
 
 const lastBackup = computed(() => info.value?.backups.files[0] ?? null);
 const imgPct = computed(() => {

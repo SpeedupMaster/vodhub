@@ -40,10 +40,30 @@ function fav(partial: Partial<FavoriteItem> & { id: number; title: string }): Fa
 
 describe('myPages — favorites helpers', () => {
   const sample: FavoriteItem[] = [
-    fav({ id: 1, title: '漫长的季节', folderId: 10, addedAt: '2026-12-02T01:00:00Z', history: { epLabel: '第9集', positionSec: 600, durationSec: 2400, updatedAt: '2026-12-02T01:00:00Z' } }),
+    fav({
+      id: 1,
+      title: '漫长的季节',
+      folderId: 10,
+      addedAt: '2026-12-02T01:00:00Z',
+      history: { epLabel: '第9集', positionSec: 600, durationSec: 2400, updatedAt: '2026-12-02T01:00:00Z' },
+    }),
     fav({ id: 2, title: '沙丘 2', folderId: 20, addedAt: '2026-12-01T01:00:00Z', following: false }),
-    fav({ id: 3, title: '独一无二的浪漫', folderId: 10, addedAt: '2026-12-03T01:00:00Z', following: true, video: video(3, '独一无二的浪漫', '2026-12-04T00:00:00Z') }),
-    fav({ id: 4, title: '唐朝诡事录', folderId: null, addedAt: '2026-11-30T01:00:00Z', following: true, history: { epLabel: '第26集', positionSec: 1200, durationSec: 2400, updatedAt: '2026-11-30T01:00:00Z' } }),
+    fav({
+      id: 3,
+      title: '独一无二的浪漫',
+      folderId: 10,
+      addedAt: '2026-12-03T01:00:00Z',
+      following: true,
+      video: video(3, '独一无二的浪漫', '2026-12-04T00:00:00Z'),
+    }),
+    fav({
+      id: 4,
+      title: '唐朝诡事录',
+      folderId: null,
+      addedAt: '2026-11-30T01:00:00Z',
+      following: true,
+      history: { epLabel: '第26集', positionSec: 1200, durationSec: 2400, updatedAt: '2026-11-30T01:00:00Z' },
+    }),
   ];
 
   it('counts all, unseen, started, and following statuses accurately', () => {
@@ -58,9 +78,15 @@ describe('myPages — favorites helpers', () => {
   it('filters by folder (all / none / id), status (including following), and sorts without mutating input', () => {
     const originalIds = sample.map((i) => i.video.id);
 
-    expect(filterFavorites(sample, { folder: 'none', status: 'all', sort: 'added' }).map((i) => i.video.id)).toEqual([4]);
-    expect(filterFavorites(sample, { folder: 10, status: 'following', sort: 'added' }).map((i) => i.video.id)).toEqual([3]);
-    expect(filterFavorites(sample, { folder: 'all', status: 'started', sort: 'added' }).map((i) => i.video.id)).toEqual([1, 4]);
+    expect(filterFavorites(sample, { folder: 'none', status: 'all', sort: 'added' }).map((i) => i.video.id)).toEqual([
+      4,
+    ]);
+    expect(filterFavorites(sample, { folder: 10, status: 'following', sort: 'added' }).map((i) => i.video.id)).toEqual([
+      3,
+    ]);
+    expect(filterFavorites(sample, { folder: 'all', status: 'started', sort: 'added' }).map((i) => i.video.id)).toEqual(
+      [1, 4],
+    );
     expect(filterFavorites(sample, { folder: 'all', status: 'all', sort: 'updated' })[0]?.video.id).toBe(3);
 
     expect(sample.map((i) => i.video.id)).toEqual(originalIds);
@@ -69,11 +95,26 @@ describe('myPages — favorites helpers', () => {
 
 describe('myPages — calendar helpers', () => {
   const days: CalendarDay[] = [
-    { date: '2026-11-30', weekday: 1, today: false, entries: [{ kind: 'updated', video: video(1, 'A'), ep: 8, time: '05:25', following: true }] },
+    {
+      date: '2026-11-30',
+      weekday: 1,
+      today: false,
+      entries: [{ kind: 'updated', video: video(1, 'A'), ep: 8, time: '05:25', following: true }],
+    },
     { date: '2026-12-01', weekday: 2, today: false, entries: [] },
-    { date: '2026-12-02', weekday: 3, today: true, entries: [{ kind: 'updated', video: video(2, 'B'), ep: 13, time: '08:10', following: true }] },
+    {
+      date: '2026-12-02',
+      weekday: 3,
+      today: true,
+      entries: [{ kind: 'updated', video: video(2, 'B'), ep: 13, time: '08:10', following: true }],
+    },
     { date: '2026-12-03', weekday: 4, today: false, entries: [] },
-    { date: '2026-12-04', weekday: 5, today: false, entries: [{ kind: 'expected', video: video(3, 'C'), ep: 289, time: null, following: true }] },
+    {
+      date: '2026-12-04',
+      weekday: 5,
+      today: false,
+      entries: [{ kind: 'expected', video: video(3, 'C'), ep: 289, time: null, following: true }],
+    },
   ];
 
   it('hides empty days in full-week mode when hideEmpty is true, but keeps selected empty day when focused', () => {
@@ -83,7 +124,9 @@ describe('myPages — calendar helpers', () => {
       '2026-12-04',
     ]);
     expect(visibleCalendarDays(days, { selectedDate: null, hideEmpty: false }).map((d) => d.date)).toHaveLength(5);
-    expect(visibleCalendarDays(days, { selectedDate: '2026-12-01', hideEmpty: true }).map((d) => d.date)).toEqual(['2026-12-01']);
+    expect(visibleCalendarDays(days, { selectedDate: '2026-12-01', hideEmpty: true }).map((d) => d.date)).toEqual([
+      '2026-12-01',
+    ]);
   });
 
   it('summarizes current week fresh count and upcoming entries', () => {

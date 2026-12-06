@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import type { CalendarDay, CalendarEntry, FollowingData, FollowItem } from '@vodhub/shared';
+import type { CalendarDay, CalendarEntry, FollowItem, FollowingData } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api } from '../api.ts';
 import EpisodeWindow from '../components/following/EpisodeWindow.vue';
 import FollowBottomSheet from '../components/following/FollowBottomSheet.vue';
+import FollowingGridCard from '../components/following/FollowingGridCard.vue';
 import ReserveModal from '../components/following/ReserveModal.vue';
 import MyTabs from '../components/MyTabs.vue';
+import { useMediaQuery } from '../composables/useMediaQuery.ts';
 import { progressBars, totalEpsOf } from '../lib/followWindow.ts';
+import { storageGet, storageSet } from '../lib/storage.ts';
 import { ago } from '../lib/time.ts';
 
 const data = ref<FollowingData | null>(null);
@@ -20,15 +23,9 @@ const reserveOpen = ref(false);
 const gridPopId = ref<number | null>(null);
 const gridPopAlign = ref({ right: false, down: false });
 const sheetVideoId = ref<number | null>(null);
-const isMobile = ref(false);
-
-function updateViewport() {
-  isMobile.value = window.matchMedia('(max-width: 640px)').matches;
-}
+const isMobile = useMediaQuery('(max-width: 640px)');
 
 onMounted(async () => {
-  updateViewport();
-  window.addEventListener('resize', updateViewport);
   document.addEventListener('mousedown', onDocClick);
   window.addEventListener('keydown', onKeydown);
   try {
@@ -40,7 +37,6 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', updateViewport);
   document.removeEventListener('mousedown', onDocClick);
   window.removeEventListener('keydown', onKeydown);
 });
@@ -56,7 +52,7 @@ async function loadDays() {
     ]);
     const all = [...(prev?.days ?? []), ...cur.days, ...(next?.days ?? [])];
     const i = all.findIndex((d) => d.today);
-    days.value = all.slice(i - 3, i + 4);
+    days.value = all.slice(Math.max(0, i - 3), i + 4);
   } catch {
     days.value = [];
   }
@@ -84,16 +80,16 @@ const SORTS = [
 ] as const;
 type SortKey = (typeof SORTS)[number]['key'];
 const SORT_KEY = 'vodhub.followSort';
-const savedSort = localStorage.getItem(SORT_KEY);
+const savedSort = storageGet(SORT_KEY);
 const sort = ref<SortKey>(SORTS.some((s) => s.key === savedSort) ? (savedSort as SortKey) : 'updated');
-watch(sort, (v) => localStorage.setItem(SORT_KEY, v));
+watch(sort, (v) => storageSet(SORT_KEY, v));
 
 type ViewMode = 'list' | 'grid';
 const VIEW_KEY = 'vodhub.followView';
-const savedView = localStorage.getItem(VIEW_KEY);
+const savedView = storageGet(VIEW_KEY);
 const viewMode = ref<ViewMode>(savedView === 'grid' ? 'grid' : 'list');
 watch(viewMode, (v) => {
-  localStorage.setItem(VIEW_KEY, v);
+  storageSet(VIEW_KEY, v);
   gridPopId.value = null;
 });
 
@@ -151,7 +147,15 @@ const activeSheetItem = computed(() =>
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 const freshIds = computed(() => new Set(data.value?.items.filter((i) => i.freshEps > 0).map((i) => i.video.id)));
 const tickerEntries = computed(() => {
-  const list: { key: string; day: string; date: string; entry: CalendarEntry; hot: boolean; to: string; detail: string }[] = [];
+  const list: {
+    key: string;
+    day: string;
+    date: string;
+    entry: CalendarEntry;
+    hot: boolean;
+    to: string;
+    detail: string;
+  }[] = [];
   for (const d of days.value) {
     if (!d.entries.length) continue;
     const day = d.today ? '今天' : `周${WEEKDAYS[d.weekday - 1]}`;
@@ -186,7 +190,8 @@ function meta(i: FollowItem) {
   const latest = i.video.latestEp ?? 0;
   if (!latest) return '暂无剧集';
   if (i.group === 'caught') return i.video.isFinished ? `已看完 · 共 ${latest} 集` : `已追平 · 看到第 ${i.seenEp} 集`;
-  if (i.group === 'finished') return i.history ? `看到 ${i.history.epLabel} · 还剩 ${i.newEps} 集` : `还没开始看 · 共 ${latest} 集`;
+  if (i.group === 'finished')
+    return i.history ? `看到 ${i.history.epLabel} · 还剩 ${i.newEps} 集` : `还没开始看 · 共 ${latest} 集`;
   if (!i.history) return `还没开始看 · 已更新 ${latest} 集`;
   return `看到 ${i.history.epLabel} · ${i.newEps} 集没看`;
 }
@@ -530,92 +535,25 @@ function onKeydown(e: KeyboardEvent) {
 
         <!-- Desktop Poster Grid Mode (Crisp 2:3 Posters + On-Demand Episode Popover) -->
         <div v-else class="cinema-grid">
-          <article
+          <FollowingGridCard
             v-for="i in visibleItems"
             :key="i.video.id"
-            class="grid-card"
-            :class="{ fresh: i.freshEps > 0, 'pop-open': gridPopId === i.video.id }"
-          >
-            <!-- On-demand floating sliding-window popover -->
-            <div
-              v-if="gridPopId === i.video.id"
-              class="grid-pop"
-              :class="{ alignRight: gridPopAlign.right, alignDown: gridPopAlign.down }"
-              role="dialog"
-              :aria-label="`${i.video.title} 快速选集标已看`"
-            >
-              <div class="grid-pop-head">
-                <strong>{{ i.video.title }} · 点格子标已看</strong>
-                <button type="button" class="btn ghost small pop-x" aria-label="关闭选集浮层" @click="gridPopId = null">✕</button>
-              </div>
-              <EpisodeWindow :item="i" :page-size="12" :busy="markingIds.has(i.video.id)" @mark="markSeen(i, $event)" />
-            </div>
-
-            <div class="grid-poster-wrap">
-              <RouterLink :to="`/v/${i.video.id}`" class="grid-poster" :style="{ background: tint(i.video.id) }" :aria-label="`${i.video.title} 详情`">
-                <img v-if="poster(i)" :src="poster(i)!" alt="" loading="lazy" referrerpolicy="no-referrer" @error="brokenPosters.add(i.video.id)" />
-                <span v-else class="ph lg title-serif" aria-hidden="true">{{ i.video.title.slice(0, 2) }}</span>
-                <span v-if="i.freshEps > 0" class="fresh-tag mono">新出 {{ i.freshEps }} 集</span>
-                <span v-else-if="i.video.isFinished && i.group !== 'caught'" class="done-tag">已完结</span>
-              </RouterLink>
-              <button
-                v-if="(i.video.latestEp ?? 0) > 0"
-                type="button"
-                class="grid-ep-trigger mono"
-                :aria-expanded="gridPopId === i.video.id"
-                @click.stop="toggleGridPop(i.video.id, $event)"
-              >
-                {{ i.seenEp }}/{{ i.video.latestEp }}集 ▾
-              </button>
-              <div class="poster-edge" aria-hidden="true">
-                <i class="pe-aired" :style="{ width: edgeBars(i).aired }" />
-                <i class="pe-seen" :style="{ width: edgeBars(i).seen }" />
-              </div>
-            </div>
-
-            <div class="grid-body">
-              <div class="grid-title-row">
-                <RouterLink :to="`/v/${i.video.id}`" class="grid-name" :title="i.video.title">{{ i.video.title }}</RouterLink>
-                <button
-                  type="button"
-                  class="icon-btn sm"
-                  :class="{ on: i.notify }"
-                  :aria-label="`${i.video.title} 更新提醒`"
-                  :title="i.notify ? '更新提醒已开启' : '更新提醒已关闭'"
-                  @click="toggleNotify(i)"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
-                    <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" />
-                    <path d="M10 20a2 2 0 0 0 4 0" />
-                    <path v-if="!i.notify" d="M3 3l18 18" />
-                  </svg>
-                </button>
-              </div>
-              <div class="grid-sub">
-                <span>{{ i.history ? `看到 ${i.history.epLabel}` : i.group === 'caught' ? '已追平' : '还没开始看' }}</span>
-                <span class="mono">{{ i.newEps > 0 ? `剩 ${i.newEps} 集` : '已追平' }}</span>
-              </div>
-              <div class="grid-when" :class="{ hot: i.freshEps > 0 }">{{ when(i) }}</div>
-              <div class="grid-ops">
-                <RouterLink v-if="i.cta" :to="playTo(i)" class="btn small grid-play" :class="{ primary: i.freshEps > 0 }">
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" /></svg>
-                  {{ i.cta.label }}
-                </RouterLink>
-                <RouterLink v-else :to="`/v/${i.video.id}`" class="btn ghost small grid-play">✓ 已追平</RouterLink>
-                <button
-                  v-if="i.newEps > 0"
-                  type="button"
-                  class="btn ghost small grid-mark"
-                  :disabled="markingIds.has(i.video.id)"
-                  :title="`标记第 ${i.seenEp + 1} 集已看`"
-                  :aria-label="`标记 ${i.video.title} 下一集已看`"
-                  @click="markNextOne(i)"
-                >
-                  ✓
-                </button>
-              </div>
-            </div>
-          </article>
+            :item="i"
+            :poster-src="poster(i)"
+            :tint-style="tint(i.video.id)"
+            :when-text="when(i)"
+            :play-to="playTo(i)"
+            :edge-bars="edgeBars(i)"
+            :pop-open="gridPopId === i.video.id"
+            :pop-align="gridPopAlign"
+            :marking="markingIds.has(i.video.id)"
+            @poster-error="brokenPosters.add($event)"
+            @toggle-pop="toggleGridPop"
+            @close-pop="gridPopId = null"
+            @mark="markSeen(i, $event)"
+            @mark-next="markNextOne(i)"
+            @toggle-notify="toggleNotify(i)"
+          />
         </div>
       </template>
 
@@ -863,101 +801,6 @@ h1 { margin: 0; font-size: 30px; }
 
 /* Desktop Poster Grid Mode */
 .cinema-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 18px; }
-.grid-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--r-md);
-  background: var(--surface);
-  border: 1px solid var(--line-soft);
-  box-shadow: var(--rim);
-  transition: transform var(--t-mid) var(--ease), border-color var(--t-mid) var(--ease);
-}
-.grid-card.fresh {
-  border-color: var(--accent-border);
-  box-shadow: 0 0 0 1px rgb(var(--accent-rgb) / 0.14), var(--shadow-md);
-}
-.grid-card:hover { transform: translateY(-2px); border-color: var(--line-strong); }
-.grid-card.pop-open { z-index: 25; transform: none; }
-.grid-card.fresh:hover { border-color: var(--accent-text); }
-
-.grid-poster-wrap { position: relative; border-radius: var(--r-md) var(--r-md) 0 0; overflow: hidden; }
-.grid-poster {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  aspect-ratio: 2 / 3;
-}
-.grid-poster img { width: 100%; height: 100%; object-fit: cover; }
-.fresh-tag,
-.done-tag {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
-}
-.fresh-tag { background: var(--accent); color: var(--accent-ink); }
-.done-tag { background: rgb(16 32 24 / 0.88); border: 1px solid rgb(71 201 134 / 0.4); color: var(--ok-text); }
-
-.grid-ep-trigger {
-  position: absolute;
-  right: 8px;
-  bottom: 12px;
-  z-index: 3;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: rgb(var(--bg-rgb) / 0.85);
-  border: 1px solid rgb(var(--ink-rgb) / 0.22);
-  color: var(--text);
-  font-size: 11px;
-  cursor: pointer;
-  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-}
-.grid-ep-trigger:hover { border-color: var(--accent-text); color: var(--accent-text); }
-
-.poster-edge { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgb(0 0 0 / 0.58); z-index: 2; }
-.poster-edge i { position: absolute; left: 0; top: 0; bottom: 0; }
-.pe-aired { background: rgb(var(--ink-rgb) / 0.35); }
-.pe-seen { background: var(--accent-text); }
-
-.grid-pop {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 8px);
-  width: 310px;
-  max-width: calc(100vw - 32px);
-  z-index: 26;
-  padding: 12px;
-  border-radius: var(--r-md);
-  background: var(--surface);
-  border: 1px solid var(--accent-border);
-  box-shadow: var(--shadow-lg), var(--rim);
-}
-.grid-pop.alignRight { left: auto; right: 0; }
-.grid-pop.alignDown { bottom: auto; top: calc(100% + 8px); }
-.grid-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; font-size: 13px; }
-.pop-x { min-height: 24px; padding: 0 7px; font-size: 12px; }
-
-.grid-body { padding: 11px 12px 12px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
-.grid-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.grid-name { font-size: 14.5px; font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.grid-name:hover { color: var(--accent-text); }
-.grid-sub { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--text-2); }
-.grid-when { font-size: 11.5px; color: var(--text-3); }
-.grid-when.hot { color: var(--accent-text); }
-.grid-ops { margin-top: auto; padding-top: 6px; display: flex; align-items: center; gap: 6px; }
-.grid-play { flex: 1; min-width: 0; }
-.grid-mark { flex: none; padding: 0 9px; }
-
 /* Reserved Panel */
 .reserved-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .reserved-card {

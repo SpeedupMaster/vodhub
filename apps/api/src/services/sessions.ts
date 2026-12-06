@@ -1,7 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import type { SessionItem } from '@vodhub/shared';
 import { deviceLabel } from '@vodhub/shared';
 import { and, desc, eq, lt, ne, sql } from 'drizzle-orm';
-import { randomBytes } from 'node:crypto';
 import type { Db } from '../db/client.ts';
 import { userSessions, users } from '../db/schema.ts';
 import { TtlLruCache } from '../lib/lru.ts';
@@ -78,7 +78,12 @@ export class SessionsService {
       .select({ s: userSessions })
       .from(userSessions)
       .innerJoin(users, and(eq(users.key, userSessions.userKey), eq(users.sessionVersion, userSessions.version)))
-      .where(and(eq(userSessions.userKey, userKey), sql`${userSessions.createdAt} > ${new Date(this.now() - SESSION_DAYS * 86400_000)}`))
+      .where(
+        and(
+          eq(userSessions.userKey, userKey),
+          sql`${userSessions.createdAt} > ${new Date(this.now() - SESSION_DAYS * 86400_000)}`,
+        ),
+      )
       .orderBy(desc(userSessions.lastSeenAt));
     return rows.map(({ s }) => ({
       id: s.id,
@@ -88,17 +93,6 @@ export class SessionsService {
       lastSeenAt: s.lastSeenAt.toISOString(),
       current: s.id === currentId,
     }));
-  }
-
-  /** 每个账号登录中的设备数（后台用户列表用） */
-  async counts(): Promise<Map<string, number>> {
-    const rows = await this.db
-      .select({ key: userSessions.userKey, n: sql<number>`count(*)::int` })
-      .from(userSessions)
-      .innerJoin(users, and(eq(users.key, userSessions.userKey), eq(users.sessionVersion, userSessions.version)))
-      .where(sql`${userSessions.createdAt} > ${new Date(this.now() - SESSION_DAYS * 86400_000)}`)
-      .groupBy(userSessions.userKey);
-    return new Map(rows.map((r) => [r.key, r.n]));
   }
 
   /** 退出某一台设备；不是自己的会话时返回 false */
@@ -115,7 +109,11 @@ export class SessionsService {
   async revokeOthers(userKey: string, keepId: string | null) {
     const rows = await this.db
       .delete(userSessions)
-      .where(keepId ? and(eq(userSessions.userKey, userKey), ne(userSessions.id, keepId)) : eq(userSessions.userKey, userKey))
+      .where(
+        keepId
+          ? and(eq(userSessions.userKey, userKey), ne(userSessions.id, keepId))
+          : eq(userSessions.userKey, userKey),
+      )
       .returning({ id: userSessions.id });
     for (const r of rows) this.cache.set(r.id, null);
   }
@@ -135,7 +133,9 @@ export class SessionsService {
       .returning({ id: userSessions.id });
     const stale = await this.db
       .delete(userSessions)
-      .where(sql`${userSessions.version} < (select ${users.sessionVersion} from ${users} where ${users.key} = ${userSessions.userKey}) or not exists (select 1 from ${users} where ${users.key} = ${userSessions.userKey})`)
+      .where(
+        sql`${userSessions.version} < (select ${users.sessionVersion} from ${users} where ${users.key} = ${userSessions.userKey}) or not exists (select 1 from ${users} where ${users.key} = ${userSessions.userKey})`,
+      )
       .returning({ id: userSessions.id });
     for (const r of [...expired, ...stale]) this.cache.delete(r.id);
     return expired.length + stale.length;

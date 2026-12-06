@@ -72,7 +72,9 @@ export function lineLabels(lines: LabelInput[]): Map<number, string> {
       continue;
     }
     const namesDistinct = new Set(group.map((l) => l.name)).size === group.length;
-    group.forEach((l, i) => out.set(l.id, namesDistinct ? `${key} · ${l.name}` : `${key} · ${i + 1}`));
+    group.forEach((l, i) => {
+      out.set(l.id, namesDistinct ? `${key} · ${l.name}` : `${key} · ${i + 1}`);
+    });
   }
   return out;
 }
