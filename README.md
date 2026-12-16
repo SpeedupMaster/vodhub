@@ -46,10 +46,15 @@ pnpm db:generate  # 生成 Drizzle 数据库迁移文件
 
 ## Docker 部署
 
+镜像由 GitHub Actions 自动构建多架构产物（`linux/amd64` / `linux/arm64`）并发布到 GHCR：`ghcr.io/speedupmaster/vodhub:latest`。
+
 ```bash
-cp .env.example .env   # 必填：SITE_PASSWORD 与 COOKIE_SECRET（推荐同时配置独立 SECRET_KEY）
-docker compose up -d   # 启动 app + postgres，默认监听 8787
+cp .env.example .env   # 必填：SITE_PASSWORD、COOKIE_SECRET；推荐配置外部 PostgreSQL 的 DATABASE_URL
+docker compose pull
+docker compose up -d   # 默认监听 8787（可通过 HOST_PORT 调整映射端口）
 ```
+
+> `docker-compose.yml` 不再内置数据库容器，直接通过 `.env` 中的 `DATABASE_URL` 连接你的外部 PostgreSQL；若留空则会退回容器内嵌 PGlite（数据保存在 `appdata` 卷的 `/data/pglite`）。如需本地源码构建，可执行 `docker build -t vodhub .`。
 
 关键环境变量说明（完整列表见 `.env.example`）：
 

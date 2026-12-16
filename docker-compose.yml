@@ -1,38 +1,23 @@
-# 用法：cp .env.example .env，填好 SITE_PASSWORD / COOKIE_SECRET，然后 docker compose up -d
-# 定时任务在 API 进程内执行，不需要 Redis
+# 用法：cp .env.example .env，填好 SITE_PASSWORD、COOKIE_SECRET 与外部 DATABASE_URL，然后 docker compose up -d
+# 说明：
+# - 镜像由 GitHub Actions 自动构建并发布至 GHCR（默认 latest，可用 VODHUB_IMAGE 指定版本）
+# - 外部 PostgreSQL 通过 .env 中的 DATABASE_URL 连接（留空时自动回退到容器内 /data/pglite）
+# - 定时任务与热缓存在 API 进程内完成，无需 Redis
 services:
   app:
-    build: .
+    image: ${VODHUB_IMAGE:-ghcr.io/speedupmaster/vodhub:latest}
     restart: unless-stopped
     ports:
-      - "8787:8787"
+      - "${HOST_PORT:-8787}:8787"
     env_file: .env
     environment:
-      DATABASE_URL: postgres://vodhub:${POSTGRES_PASSWORD:-vodhub}@db:5432/vodhub
+      # 外部 PostgreSQL 连接串，例如：postgres://user:pass@host:5432/vodhub?sslmode=require
+      DATABASE_URL: ${DATABASE_URL:-}
       # 服务器时区：用户没在“账号”里设置时区时，免打扰和每日汇总按它计算；备份时间也按它
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
-      # 每日备份（/data/backups）和海报缓存（/data/image-cache）
+      # 每日备份（/data/backups）、海报缓存（/data/image-cache）及未配置外部库时的 PGlite 数据（/data/pglite）
       - appdata:/data
-    depends_on:
-      db:
-        condition: service_healthy
-
-  db:
-    image: postgres:17-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: vodhub
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vodhub}
-      POSTGRES_DB: vodhub
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vodhub"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
 
 volumes:
-  pgdata:
   appdata:
