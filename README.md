@@ -80,7 +80,7 @@ docker compose up -d   # 默认监听 8787（可通过 HOST_PORT 调整映射端
 
 1. 停止 VodHub 服务（`docker compose stop app` 或结束进程）。
 2. **PGlite（`.tar.gz`）**：备份当前 `data/pglite` 后，将压缩包解压回 `data/pglite`。
-3. **PostgreSQL（`.dump`）**：执行 `pg_restore --clean --if-exists -d <数据库> <备份文件>`（Docker 镜像已内置 `postgresql17-client`）。
+3. **PostgreSQL（`.dump`）**：执行 `pg_restore --clean --if-exists -d <数据库> <备份文件>`（Docker 镜像已内置 Alpine 最新主版本 `postgresql-client`，向下兼容更低版本的 PostgreSQL 服务端）。
 4. 使用原有的 `SECRET_KEY` / `COOKIE_SECRET` 启动服务，保证已加密的推送渠道、SMTP、TMDB 与两步验证密钥可正常解密。
 
 ## 项目结构

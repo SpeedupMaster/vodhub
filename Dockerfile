@@ -18,8 +18,8 @@ RUN pnpm --filter @vodhub/api deploy --prod --legacy /out \
 
 # ---- 运行 ----
 FROM node:22-alpine
-# pg_dump：连接 Postgres 时的每日备份用（版本需不低于数据库，compose 里是 17）
-RUN apk add --no-cache postgresql17-client \
+# pg_dump：连接外部 Postgres 时的每日备份用（使用 Alpine 默认最新主版本，向下兼容旧版服务端）
+RUN apk add --no-cache postgresql-client \
  && mkdir -p /data/backups /data/image-cache \
  && chown -R node:node /data
 WORKDIR /app
