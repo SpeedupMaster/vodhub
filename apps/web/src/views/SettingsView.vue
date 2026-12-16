@@ -8,6 +8,7 @@ import ChannelConfigSheet, { type NoteState } from '../components/settings/Chann
 import PushRulesSection from '../components/settings/PushRulesSection.vue';
 import { useMediaQuery } from '../composables/useMediaQuery.ts';
 import { buildSummaryParts, CHANNEL_NAME, channelItemState, diffPrefs } from '../lib/pushSettings.ts';
+import { canShowIosInstall, openInstallGuide } from '../lib/pwa.ts';
 import { isAdmin } from '../lib/session.ts';
 import { ago } from '../lib/time.ts';
 import { currentEndpoint, disableWebPush, enableWebPush, pushSupported } from '../lib/webpush.ts';
@@ -436,6 +437,9 @@ function openChannel(kind: PushChannelKind) {
               <div class="ch-ops">
                 <button v-if="canPush && !thisEndpoint" type="button" class="btn small primary" :disabled="busy.webpush" @click="enablePush">
                   开启本机
+                </button>
+                <button v-else-if="canShowIosInstall" type="button" class="btn small primary" @click="openInstallGuide(true)">
+                  添加到主屏幕
                 </button>
                 <button type="button" class="btn small" @click="openChannel('webpush')">{{ byKind('webpush').length ? '管理设备' : '详情' }}</button>
               </div>

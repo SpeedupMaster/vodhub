@@ -112,6 +112,7 @@ function draw(size, maskable) {
 const files = {
   'icon-192.png': draw(192, false),
   'icon-512.png': draw(512, false),
+  'maskable-192.png': draw(192, true),
   'maskable-512.png': draw(512, true),
   'apple-touch-icon.png': draw(180, true), // iOS 自己加圆角，不能有透明区域
   'favicon-32.png': draw(32, false),

@@ -3,6 +3,9 @@ import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import AppHeader from './components/AppHeader.vue';
 import BrandMark from './components/BrandMark.vue';
+import PwaInstallSheet from './components/PwaInstallSheet.vue';
+import PwaStatusBar from './components/PwaStatusBar.vue';
+import { canInstall, triggerInstall } from './lib/pwa.ts';
 
 const route = useRoute();
 // 首次导航完成前 route 还是初始位置（没有 meta）：先不渲染顶栏，免得登录页上也去请求未读数
@@ -33,16 +36,20 @@ const showFooter = computed(() => !bare.value && route.name !== 'play');
           <RouterLink to="/calendar">更新日历</RouterLink>
           <RouterLink to="/stats">观看统计</RouterLink>
           <RouterLink to="/history">观看记录</RouterLink>
+          <button v-if="canInstall" type="button" class="foot-install" @click="triggerInstall">安装应用</button>
         </nav>
         <span class="foot-hint faint">按 <kbd>/</kbd> 快速搜索</span>
       </div>
     </footer>
+    <PwaStatusBar />
+    <PwaInstallSheet />
   </div>
 </template>
 
 <style scoped>
 .app-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -50,7 +57,7 @@ const showFooter = computed(() => !bare.value && route.name !== 'play');
 .site-footer {
   border-top: 1px solid var(--line-soft);
   background: var(--surface-0);
-  padding: 20px 0;
+  padding: 20px 0 calc(20px + env(safe-area-inset-bottom, 0px));
   font-size: 13px;
 }
 .foot-inner {
@@ -74,6 +81,15 @@ const showFooter = computed(() => !bare.value && route.name !== 'play');
   color: var(--text-3);
 }
 .foot-links a:hover { color: var(--text); }
+.foot-install {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent-text);
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease);
+}
+.foot-install:hover { color: var(--accent-text-hover); }
 .foot-hint {
   display: inline-flex;
   align-items: center;

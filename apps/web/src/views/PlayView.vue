@@ -19,6 +19,12 @@ import { useMediaQuery } from '../composables/useMediaQuery.ts';
 import { useToast } from '../composables/useToast.ts';
 import { loadSpeeds } from '../lib/linePrefs.ts';
 import {
+  clearMediaSession,
+  setMediaSessionPlaybackState,
+  setMediaSessionPosition,
+  updateMediaSession,
+} from '../lib/mediaSession.ts';
+import {
   evaluateSlowSample,
   type FasterCandidate,
   hasMultipleEpisodes,
@@ -516,6 +522,57 @@ watch(playerEl, (el) => {
   measureBelowVideoTop();
 });
 
+watch(
+  () => [
+    info.value?.video.title,
+    info.value?.episode.label,
+    detail.value?.video.poster,
+    Boolean(info.value?.prev),
+    Boolean(info.value?.next),
+    singleMovie.value,
+  ],
+  () => {
+    const i = info.value;
+    if (!i) return;
+    updateMediaSession(
+      {
+        title: i.video.title,
+        episodeLabel: singleMovie.value ? '' : i.episode.label,
+        poster: detail.value?.video.poster ?? null,
+        hasPrev: Boolean(i.prev),
+        hasNext: Boolean(i.next),
+      },
+      {
+        onPlay: () => {
+          void videoEl.value?.play().catch(() => {});
+        },
+        onPause: () => {
+          videoEl.value?.pause();
+        },
+        onSeekBy: (delta) => {
+          player.seekTo(pos.value + delta);
+        },
+        onSeekTo: (t) => {
+          player.seekTo(t);
+        },
+        onPrev: i.prev ? goPrev : undefined,
+        onNext: i.next ? goNext : undefined,
+      },
+    );
+  },
+);
+
+watch(playing, (isPlaying) => {
+  if (info.value) setMediaSessionPlaybackState(isPlaying);
+});
+
+watch(
+  () => [Math.floor(pos.value), Math.floor(dur.value), rate.value] as const,
+  ([p, d, r]) => {
+    if (info.value && d > 0) setMediaSessionPosition(p, d, r);
+  },
+);
+
 onMounted(() => {
   document.addEventListener('pointerdown', onDocPointerDown);
   void load();
@@ -530,6 +587,7 @@ onBeforeUnmount(() => {
   playerResizeObs?.disconnect();
   clearTimeout(introUndoTimer);
   cancelCountdown();
+  clearMediaSession();
   document.title = 'VodHub';
 });
 </script>
@@ -832,7 +890,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.play-page { padding-bottom: 64px; }
+.play-page { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
 .top { margin: 0 0 12px; }
 
 /* 剧场区 */
@@ -915,7 +973,7 @@ onBeforeUnmount(() => {
     position: sticky;
     top: 0;
     z-index: 25;
-    padding: 0;
+    padding: env(safe-area-inset-top, 0px) 0 0;
     border-bottom: 0;
   }
   .theater > .container { padding: 0; }

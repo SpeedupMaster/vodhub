@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
 import { stopWatchUnread, watchUnread } from '../lib/inbox.ts';
+import { canInstall, canPromptInstall, triggerInstall } from '../lib/pwa.ts';
 import { isAdmin, me, user } from '../lib/session.ts';
 import BrandMark from './BrandMark.vue';
 import NotificationBell from './NotificationBell.vue';
@@ -155,6 +156,11 @@ async function logout() {
   await api.logout().catch(() => {});
   location.assign('/login');
 }
+
+function onInstallClick() {
+  mobileMenuOpen.value = false;
+  void triggerInstall();
+}
 </script>
 
 <template>
@@ -208,6 +214,20 @@ async function logout() {
         <RouterLink to="/following" class="nav-link" :class="{ on: isMyRoute }">我的追剧</RouterLink>
         <RouterLink to="/history" class="nav-link" :class="{ on: route.path === '/history' }">观看记录</RouterLink>
         <RouterLink v-if="isAdmin" to="/admin" class="nav-link" :class="{ on: route.path.startsWith('/admin') }">管理</RouterLink>
+        <button
+          v-if="canPromptInstall"
+          type="button"
+          class="nav-link install-btn"
+          title="将 VodHub 安装为独立桌面应用"
+          @click="onInstallClick"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12" />
+            <path d="m7 10 5 5 5-5" />
+            <path d="M5 20h14" />
+          </svg>
+          <span>安装应用</span>
+        </button>
         <NotificationBell v-if="canNotify" />
         <template v-if="me?.authRequired && user">
           <RouterLink to="/account" class="nav-link who" :class="{ on: route.path === '/account' }" :title="`账号：${user.username}`">
@@ -274,6 +294,9 @@ async function logout() {
                 <RouterLink to="/history" class="mob-menu-item" role="menuitem">观看记录</RouterLink>
                 <RouterLink to="/favorites" class="mob-menu-item" role="menuitem">我的收藏</RouterLink>
                 <RouterLink v-if="isAdmin" to="/admin" class="mob-menu-item" role="menuitem">站点管理</RouterLink>
+                <button v-if="canInstall" type="button" class="mob-menu-item accent" role="menuitem" @click="onInstallClick">
+                  安装到主屏幕
+                </button>
                 <template v-if="me?.authRequired && user">
                   <div class="mob-menu-sep" role="separator" />
                   <RouterLink to="/account" class="mob-menu-item" role="menuitem">账号设置</RouterLink>
@@ -315,6 +338,9 @@ async function logout() {
   position: sticky;
   top: 0;
   z-index: 30;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   background: rgb(var(--bg-rgb) / 0.86);
   backdrop-filter: blur(16px) saturate(1.2);
   -webkit-backdrop-filter: blur(16px) saturate(1.2);
@@ -391,6 +417,17 @@ async function logout() {
 }
 
 .plain { background: none; border: 0; cursor: pointer; }
+.install-btn {
+  gap: 5px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.install-btn:hover {
+  background: rgb(var(--accent-rgb) / 0.22);
+  color: var(--accent-text-hover);
+}
 .who { gap: 7px; }
 .avatar {
   width: 24px;
@@ -575,6 +612,8 @@ async function logout() {
   transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 .mob-menu-item:hover { background: var(--surface-2); color: var(--text); }
+.mob-menu-item.accent { color: var(--accent-text); }
+.mob-menu-item.accent:hover { background: var(--accent-soft); color: var(--accent-text-hover); }
 .mob-menu-item.danger { color: var(--bad-text); }
 .mob-menu-item.danger:hover { background: var(--bad-soft); }
 .mob-menu-sep { height: 1px; background: var(--line-soft); margin: 4px 6px; }

@@ -1,12 +1,17 @@
 import type { NotificationItem, NotificationList } from '@vodhub/shared';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { api } from '../api.ts';
+import { syncAppBadge } from './pwa.ts';
 
 /** 站内信未读数（顶栏角标），页面可见时每 2 分钟刷新一次 */
 export const unread = ref(0);
 export const inbox = ref<NotificationList | null>(null);
 export const inboxLoading = ref(false);
 export const inboxError = ref('');
+
+watch(unread, (n) => {
+  void syncAppBadge(n);
+});
 
 export async function refreshUnread() {
   try {

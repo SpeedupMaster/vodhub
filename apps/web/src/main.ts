@@ -1,5 +1,6 @@
 import { createApp } from 'vue';
 import App from './App.vue';
+import { initPwa } from './lib/pwa.ts';
 import { router } from './router.ts';
 import './styles.css';
 
@@ -10,9 +11,5 @@ createApp(App).use(router).mount('#app');
 void import('@fontsource/noto-serif-sc/600.css');
 void import('@fontsource/noto-serif-sc/700.css');
 
-// 只在生产构建里注册 service worker，开发时避免缓存干扰热更新
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  });
-}
+// 初始化 PWA（安装提示、在线状态、生产构建注册 Service Worker 与平滑更新）
+initPwa();

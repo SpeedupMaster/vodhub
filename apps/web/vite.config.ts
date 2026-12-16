@@ -36,14 +36,14 @@ function swVersionPlugin(): Plugin {
         .update(Object.keys(bundle).sort().join('\n'))
         .update('\n---sw---\n')
         .update(normalizedSw);
-      for (const extra of ['index.html', 'manifest.webmanifest']) {
+      for (const extra of ['index.html', 'offline.html', 'manifest.webmanifest']) {
         const p = resolve(outDir, extra);
         if (existsSync(p)) {
           hasher.update(`\n---${extra}---\n`).update(readFileSync(p, 'utf8'));
         }
       }
       const hash = hasher.digest('hex').slice(0, 12);
-      const next = src.replace(/const VERSION = ['"][^'"]+['"];/, `const VERSION = 'vodhub-${hash}';`);
+      const next = src.replace(/const VERSION = ['"][^'"]+['"];/, `const VERSION = 'vodhub-shell-${hash}';`);
       if (next !== src) writeFileSync(swPath, next, 'utf8');
     },
   };

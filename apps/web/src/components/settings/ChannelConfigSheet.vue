@@ -2,6 +2,7 @@
 import type { PushChannelInfo, PushChannelKind, PushSetup } from '@vodhub/shared';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { CHANNEL_NAME, channelItemState } from '../../lib/pushSettings.ts';
+import { canShowIosInstall, openInstallGuide } from '../../lib/pwa.ts';
 import { ago } from '../../lib/time.ts';
 
 export type NoteState = { ok: boolean; text: string } | undefined;
@@ -160,6 +161,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
             </button>
             <button v-else-if="canPush" type="button" class="btn small" :disabled="busy.webpush" @click="emit('disablePush')">
               关闭这台设备
+            </button>
+            <button v-else-if="canShowIosInstall" type="button" class="btn small primary" @click="openInstallGuide(true)">
+              添加到主屏幕
             </button>
           </div>
 
