@@ -159,8 +159,10 @@ export interface HomeData {
   followUpdates: FollowItem[];
   /** 接着看：followUpdates 和没看完的 continueWatching 合并去重，按最近动静排 */
   upNext: UpNextItem[];
-  /** upNext 为空时，供首页全宽影院主视觉展示的最新影片信息 */
+  /** upNext 为空时，供首页全宽影院主视觉展示的最新影片信息（兼容单条） */
   featuredFallback?: HomeFeaturedFallback | null;
+  /** upNext 为空时，供首页全宽影院主视觉手动切换的精选新片列表（最多 4 部） */
+  featuredFallbacks?: HomeFeaturedFallback[];
   /** todayCount：这个分类今天（用户时区）有新集的影片数 */
   latest: { category: Category; items: VideoCard[]; todayCount: number }[];
 }

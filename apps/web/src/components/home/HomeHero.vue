@@ -1,20 +1,14 @@
 <script setup lang="ts">
-import type { VideoCard } from '@vodhub/shared';
 import { computed, ref, watch } from 'vue';
-import { type UpNextViewModel, withImgWidth } from '../../lib/homeHelpers.ts';
+import { type HeroFallbackSlide, type UpNextViewModel, withImgWidth } from '../../lib/homeHelpers.ts';
 
-export interface HeroFallback {
-  video: VideoCard;
-  backdrop: string | null;
-  overview: string | null;
-  metaParts: string[];
-  ratingLabel: string | null;
-}
+export type HeroFallback = HeroFallbackSlide;
 
 const props = defineProps<{
   slides: UpNextViewModel[];
   selectedIndex: number;
-  fallback: HeroFallback | null;
+  fallbacks?: HeroFallbackSlide[];
+  fallback?: HeroFallbackSlide | null;
 }>();
 
 const emit = defineEmits<{
@@ -25,15 +19,31 @@ const brokenBackdrop = ref<Record<number, boolean>>({});
 const brokenPoster = ref<Record<number, boolean>>({});
 const pagerBtns = ref<HTMLButtonElement[]>([]);
 
-const pagerSlides = computed(() => props.slides.slice(0, 4));
-const activeSlide = computed(() => {
-  if (!props.slides.length) return null;
-  const idx = Math.max(0, Math.min(props.slides.length - 1, props.selectedIndex));
-  return props.slides[idx] ?? null;
+const fallbackList = computed(() => {
+  if (props.fallbacks?.length) return props.fallbacks.slice(0, 4);
+  return props.fallback ? [props.fallback] : [];
+});
+const isDiscovery = computed(() => !props.slides.length && fallbackList.value.length > 0);
+const totalSlides = computed(() =>
+  props.slides.length ? Math.min(4, props.slides.length) : fallbackList.value.length,
+);
+const clampedIndex = computed(() => {
+  const len = totalSlides.value;
+  if (!len) return 0;
+  return Math.max(0, Math.min(len - 1, props.selectedIndex));
 });
 
-const heroVideo = computed(() => activeSlide.value?.item.video ?? props.fallback?.video ?? null);
-const rawBackdrop = computed(() => activeSlide.value?.item.backdrop ?? props.fallback?.backdrop ?? null);
+const pagerItems = computed(() =>
+  props.slides.length
+    ? props.slides.slice(0, 4).map((s) => ({ id: s.item.video.id, title: s.item.video.title }))
+    : fallbackList.value.map((f) => ({ id: f.video.id, title: f.video.title })),
+);
+
+const activeSlide = computed(() => (props.slides.length ? (props.slides[clampedIndex.value] ?? null) : null));
+const activeFallback = computed(() => (!props.slides.length ? (fallbackList.value[clampedIndex.value] ?? null) : null));
+
+const heroVideo = computed(() => activeSlide.value?.item.video ?? activeFallback.value?.video ?? null);
+const rawBackdrop = computed(() => activeSlide.value?.item.backdrop ?? activeFallback.value?.backdrop ?? null);
 const heroBackdrop = computed(() => {
   const id = heroVideo.value?.id;
   if (!rawBackdrop.value || (id != null && brokenBackdrop.value[id])) return null;
@@ -48,9 +58,9 @@ const mobileBg = computed(() => heroPoster.value ?? heroBackdrop.value);
 
 const heroKicker = computed(() => activeSlide.value?.kicker ?? '片库刚更新');
 const heroFresh = computed(() => activeSlide.value?.fresh ?? false);
-const heroMetaParts = computed(() => activeSlide.value?.metaParts ?? props.fallback?.metaParts ?? []);
-const heroRating = computed(() => activeSlide.value?.ratingLabel ?? props.fallback?.ratingLabel ?? null);
-const heroOverview = computed(() => activeSlide.value?.overview ?? props.fallback?.overview ?? null);
+const heroMetaParts = computed(() => activeSlide.value?.metaParts ?? activeFallback.value?.metaParts ?? []);
+const heroRating = computed(() => activeSlide.value?.ratingLabel ?? activeFallback.value?.ratingLabel ?? null);
+const heroOverview = computed(() => activeSlide.value?.overview ?? activeFallback.value?.overview ?? null);
 const heroProgressLabel = computed(() => activeSlide.value?.progressLabel ?? '');
 const heroPct = computed(() => activeSlide.value?.pct ?? 0);
 const heroPlayTo = computed(() => activeSlide.value?.playTo ?? (heroVideo.value ? `/play/${heroVideo.value.id}` : '/'));
@@ -59,15 +69,12 @@ const heroDetailTo = computed(
 );
 const heroCta = computed(() => activeSlide.value?.ctaLabel ?? '开始看');
 
-watch(
-  () => props.slides.length,
-  (len) => {
-    if (len > 0 && props.selectedIndex >= len) emit('select', 0);
-  },
-);
+watch(totalSlides, (len) => {
+  if (len > 0 && props.selectedIndex >= len) emit('select', 0);
+});
 
 function onPagerKeydown(e: KeyboardEvent, idx: number) {
-  const total = pagerSlides.value.length;
+  const total = pagerItems.value.length;
   if (total <= 1) return;
   let next: number | null = null;
   if (e.key === 'ArrowRight') next = (idx + 1) % total;
@@ -80,7 +87,12 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
 </script>
 
 <template>
-  <section v-if="heroVideo" class="stage" :class="{ 'no-backdrop': !heroBackdrop }" aria-labelledby="h-hero">
+  <section
+    v-if="heroVideo"
+    class="stage"
+    :class="{ 'no-backdrop': !heroBackdrop, discovery: isDiscovery }"
+    aria-labelledby="h-hero"
+  >
     <!-- Desktop background: crisp widescreen backdrop OR warm obsidian cinema stage (zero blurry poster stretch) -->
     <Transition name="hero-bg-fade">
       <img
@@ -157,21 +169,21 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
           </div>
         </Transition>
 
-        <div v-if="pagerSlides.length > 1" class="hero-pager desktop-only" role="tablist" aria-label="切换主视觉">
+        <div v-if="pagerItems.length > 1" class="hero-pager desktop-only" role="tablist" aria-label="切换主视觉">
           <button
-            v-for="(slide, idx) in pagerSlides"
-            :key="slide.item.video.id"
+            v-for="(item, idx) in pagerItems"
+            :key="item.id"
             :ref="(el) => { if (el) pagerBtns[idx] = el as HTMLButtonElement; }"
             type="button"
             role="tab"
             class="pager-dot"
-            :class="{ on: idx === selectedIndex }"
-            :aria-selected="idx === selectedIndex"
+            :class="{ on: idx === clampedIndex }"
+            :aria-selected="idx === clampedIndex"
             @click="emit('select', idx)"
             @keydown="onPagerKeydown($event, idx)"
           >
             <span class="pip" aria-hidden="true" />
-            <span class="pager-name">{{ slide.item.video.title }}</span>
+            <span class="pager-name">{{ item.title }}</span>
           </button>
         </div>
       </div>
@@ -190,6 +202,11 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   background: var(--bg);
   display: flex;
   align-items: flex-end;
+}
+.stage.discovery {
+  height: clamp(460px, 55vh, 580px);
+  min-height: 460px;
+  max-height: 580px;
 }
 .stage-bg {
   position: absolute;
@@ -226,6 +243,10 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   align-items: flex-end;
   justify-content: space-between;
   gap: 32px;
+}
+.stage.discovery .stage-inner {
+  padding-top: 84px;
+  padding-bottom: 32px;
 }
 .hero-copy {
   max-width: 600px;
@@ -352,6 +373,9 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   background: var(--surface-2);
   box-shadow: 0 24px 60px rgb(0 0 0 / 0.62), 0 0 0 1px rgb(var(--ink-rgb) / 0.16);
 }
+.stage.discovery .stage-poster-card {
+  width: clamp(196px, 15vw, 232px);
+}
 .stage-poster-card img {
   width: 100%;
   height: 100%;
@@ -447,6 +471,11 @@ function onPagerKeydown(e: KeyboardEvent, idx: number) {
   .stage {
     height: auto;
     min-height: 440px;
+    max-height: none;
+  }
+  .stage.discovery {
+    height: auto;
+    min-height: 400px;
     max-height: none;
   }
   .stage-bg.mobile-only {

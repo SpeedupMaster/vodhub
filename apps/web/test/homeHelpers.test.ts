@@ -1,8 +1,10 @@
 import type { UpNextItem, VideoCard } from '@vodhub/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  buildFallbackSlides,
   buildUpNextView,
   filterLatestBlocks,
+  formatCompactCount,
   formatRating,
   formatRemainingLabel,
   sliceRailPage,
@@ -212,5 +214,90 @@ describe('withImgWidth', () => {
     expect(withImgWidth('/api/img/poster/42?v=abc&w=300', 600)).toBe('/api/img/poster/42?v=abc&w=600');
     expect(withImgWidth('https://cdn.example.com/p.jpg', 600)).toBe('https://cdn.example.com/p.jpg');
     expect(withImgWidth(null, 600)).toBeNull();
+  });
+});
+
+describe('formatCompactCount', () => {
+  it('formats positive counts cleanly and caps counts above 999 at 999+', () => {
+    expect(formatCompactCount(0)).toBe('');
+    expect(formatCompactCount(-5)).toBe('');
+    expect(formatCompactCount(Number.NaN)).toBe('');
+    expect(formatCompactCount(14)).toBe('14');
+    expect(formatCompactCount(999)).toBe('999');
+    expect(formatCompactCount(1000)).toBe('999+');
+    expect(formatCompactCount(28790)).toBe('999+');
+  });
+});
+
+describe('buildFallbackSlides', () => {
+  const catNames = new Map<number, string>([
+    [1, '电视剧'],
+    [2, '电影'],
+    [4, '动漫'],
+  ]);
+
+  it('builds deduplicated slides capped at 4 from featuredFallbacks', () => {
+    const v1 = makeVideo({ id: 1, title: '剧集一', categoryId: 1, rating: 8.8 });
+    const v2 = makeVideo({
+      id: 2,
+      title: '电影二',
+      categoryId: 2,
+      isFinished: true,
+      latestEp: 1,
+      totalEps: 1,
+      remarks: '4K',
+      rating: 8.2,
+    });
+    const v3 = makeVideo({ id: 3, title: '动漫三', categoryId: 4, rating: null });
+    const v4 = makeVideo({ id: 4, title: '剧集四', categoryId: 1 });
+    const v5 = makeVideo({ id: 5, title: '剧集五', categoryId: 1 });
+
+    const slides = buildFallbackSlides(
+      {
+        featuredFallback: { video: v1, backdrop: '/api/img/backdrop/1', overview: '简介一' },
+        featuredFallbacks: [
+          { video: v1, backdrop: '/api/img/backdrop/1', overview: '简介一' },
+          { video: v1, backdrop: '/api/img/backdrop/1', overview: '重复项' },
+          { video: v2, backdrop: '/api/img/backdrop/2', overview: '简介二' },
+          { video: v3, backdrop: null, overview: null },
+          { video: v4, backdrop: '/api/img/backdrop/4', overview: '简介四' },
+          { video: v5, backdrop: '/api/img/backdrop/5', overview: '简介五' },
+        ],
+        latest: [],
+      },
+      catNames,
+    );
+
+    expect(slides).toHaveLength(4);
+    expect(slides.map((s) => s.video.id)).toEqual([1, 2, 3, 4]);
+    expect(slides[0]?.metaParts).toEqual(['2023', '日本', '电视剧', '更新至第 26 集']);
+    expect(slides[0]?.ratingLabel).toBe('8.8');
+    expect(slides[1]?.metaParts).toEqual(['2023', '日本', '电影', '4K']);
+    expect(slides[2]?.ratingLabel).toBeNull();
+  });
+
+  it('falls back to single featuredFallback or first latest video when featuredFallbacks is absent', () => {
+    const v1 = makeVideo({ id: 10, title: '旧接口兜底', categoryId: 1 });
+    const fromSingle = buildFallbackSlides(
+      {
+        featuredFallback: { video: v1, backdrop: '/api/img/backdrop/10', overview: '单条简介' },
+        latest: [],
+      },
+      catNames,
+    );
+    expect(fromSingle).toHaveLength(1);
+    expect(fromSingle[0]?.video.id).toBe(10);
+
+    const v2 = makeVideo({ id: 20, title: '最新片库兜底', categoryId: 2 });
+    const fromLatest = buildFallbackSlides(
+      {
+        featuredFallback: null,
+        latest: [{ category: { id: 2, slug: 'movie', name: '电影' }, items: [v2], todayCount: 3 }],
+      },
+      catNames,
+    );
+    expect(fromLatest).toHaveLength(1);
+    expect(fromLatest[0]?.video.id).toBe(20);
+    expect(fromLatest[0]?.backdrop).toBeNull();
   });
 });

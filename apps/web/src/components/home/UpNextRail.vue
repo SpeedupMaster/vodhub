@@ -5,7 +5,6 @@ import { sliceRailPage, type UpNextViewModel, withImgWidth } from '../../lib/hom
 
 const props = defineProps<{
   items: UpNextViewModel[];
-  browseSlug?: string;
 }>();
 
 const page = ref(0);
@@ -147,18 +146,6 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
         <span class="mob-title">{{ vm.item.video.title }}</span>
         <span class="mob-sub mono" :class="{ fresh: vm.fresh }">{{ vm.fresh ? vm.ctaLabel : vm.cornerTag }}</span>
       </RouterLink>
-    </div>
-  </section>
-
-  <!-- Compact single-row onboarding strip when upNext is empty -->
-  <section v-else class="empty-strip" aria-labelledby="h-start">
-    <div class="empty-copy">
-      <h2 id="h-start">接着看会排在这里</h2>
-      <p class="faint">看到一半的剧或追剧更新的新集，都会直接出现在这里一步续播。</p>
-    </div>
-    <div class="empty-ops">
-      <RouterLink v-if="browseSlug" :to="`/browse/${browseSlug}`" class="btn small">按分类找剧</RouterLink>
-      <RouterLink to="/search" class="btn ghost small">搜索片名</RouterLink>
     </div>
   </section>
 </template>
@@ -435,24 +422,6 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
   background: var(--surface-2);
 }
 
-/* Empty onboarding strip */
-.empty-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 16px 20px;
-  border-radius: var(--r-md);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--rim);
-}
-.empty-copy { display: flex; flex-direction: column; gap: 2px; }
-.empty-copy h2 { margin: 0; font-size: 16px; font-weight: 600; }
-.empty-copy p { margin: 0; font-size: 13px; }
-.empty-ops { display: flex; align-items: center; gap: 8px; }
-
 /* Mobile horizontal vertical-poster rail */
 .mobile-only { display: none; }
 .mob-rail {
@@ -527,8 +496,6 @@ const usePoster = (vm: UpNextViewModel) => Boolean(vm.item.video.poster && !brok
     min-height: 40px;
     padding: 0 4px;
   }
-  .empty-strip { padding: 14px 16px; }
-  .empty-ops .btn { min-height: 40px; padding: 0 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .un-card, .still-img, .play-pill { transition: none; }

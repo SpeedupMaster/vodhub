@@ -7,6 +7,7 @@ import {
   type FollowItem,
   type HistoryEntry,
   type HomeData,
+  type HomeFeaturedFallback,
   type LineInfo,
   lineLabels,
   normalizeTitle,
@@ -529,27 +530,72 @@ export class CatalogService {
     const today = new Map(todayRows.map((r) => [r.cat, r.n]));
     const upNext = await this.upNext(recent, followUpdates);
     const latestBlocks = latest.map((b) => ({ ...b, todayCount: today.get(b.category.id) ?? 0 }));
-    let featuredFallback: HomeData['featuredFallback'] = null;
+    const featuredFallbacks: HomeFeaturedFallback[] = [];
     if (!upNext.length) {
-      const firstVideo = latestBlocks.find((b) => b.items.length)?.items[0] ?? null;
-      if (firstVideo) {
-        const [meta] = await this.db
-          .select({ backdrop: backdropUrl, tmdbOverview: videos.tmdbOverview, description: videos.description })
+      const nonEmptyBlocks = latestBlocks.filter((b) => b.items.length > 0);
+      const candidateIds: number[] = [];
+      const seenCandidate = new Set<number>();
+      for (const b of nonEmptyBlocks) {
+        for (const v of b.items.slice(0, 4)) {
+          if (!seenCandidate.has(v.id)) {
+            seenCandidate.add(v.id);
+            candidateIds.push(v.id);
+          }
+        }
+      }
+      if (candidateIds.length) {
+        const metaRows = await this.db
+          .select({
+            id: videos.id,
+            backdrop: backdropUrl,
+            tmdbOverview: videos.tmdbOverview,
+            description: videos.description,
+          })
           .from(videos)
-          .where(eq(videos.id, firstVideo.id));
-        featuredFallback = {
-          video: firstVideo,
-          backdrop: meta?.backdrop ?? null,
-          overview: stripOverviewHtml(meta?.tmdbOverview) ?? stripOverviewHtml(meta?.description),
+          .where(inArray(videos.id, candidateIds));
+        const metaById = new Map(
+          metaRows.map((r) => [
+            r.id,
+            {
+              backdrop: r.backdrop ?? null,
+              overview: stripOverviewHtml(r.tmdbOverview) ?? stripOverviewHtml(r.description),
+            },
+          ]),
+        );
+        const picked = new Set<number>();
+        const pushVideo = (v: VideoCard) => {
+          if (picked.has(v.id) || featuredFallbacks.length >= 4) return;
+          picked.add(v.id);
+          const meta = metaById.get(v.id);
+          featuredFallbacks.push({
+            video: v,
+            backdrop: meta?.backdrop ?? null,
+            overview: meta?.overview ?? null,
+          });
         };
+
+        // 跨分类轮询挑选最多 4 部：优先宽幅剧照，不足再按同顺序补齐
+        for (const requireBackdrop of [true, false]) {
+          for (let round = 0; round < 4 && featuredFallbacks.length < 4; round++) {
+            for (const b of nonEmptyBlocks) {
+              if (featuredFallbacks.length >= 4) break;
+              const match = b.items
+                .slice(0, 4)
+                .find((v) => !picked.has(v.id) && (!requireBackdrop || Boolean(metaById.get(v.id)?.backdrop)));
+              if (match) pushVideo(match);
+            }
+          }
+        }
       }
     }
+    const featuredFallback: HomeData['featuredFallback'] = featuredFallbacks[0] ?? null;
     return {
       // 6 部：宽屏一行（6 列）、手机两行（3 列）；4 列时前端只显示 4 部
       continueWatching: recent.slice(0, 6),
       followUpdates,
       upNext,
       featuredFallback,
+      featuredFallbacks,
       latest: latestBlocks,
     };
   }

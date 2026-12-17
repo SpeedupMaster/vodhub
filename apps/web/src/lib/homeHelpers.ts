@@ -1,5 +1,13 @@
-import type { UpNextItem, VideoCard } from '@vodhub/shared';
+import type { HomeData, HomeFeaturedFallback, UpNextItem, VideoCard } from '@vodhub/shared';
 import { fmtClock } from './clock.ts';
+
+export interface HeroFallbackSlide {
+  video: VideoCard;
+  backdrop: string | null;
+  overview: string | null;
+  metaParts: string[];
+  ratingLabel: string | null;
+}
 
 export interface UpNextViewModel {
   item: UpNextItem;
@@ -183,6 +191,60 @@ export function filterLatestBlocks<
 
 export function sumTodayCount(blocks: readonly { todayCount: number }[]): number {
   return blocks.reduce((acc, b) => acc + Math.max(0, b.todayCount), 0);
+}
+
+/** 紧凑计数标签（用于分类筛选胶囊，超过 999 封顶为 999+，避免首日大数字撑宽胶囊） */
+export function formatCompactCount(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return '';
+  const n = Math.floor(count);
+  return n > 999 ? '999+' : String(n);
+}
+
+function toFallbackSlide(fb: HomeFeaturedFallback, catName: Map<number, string>): HeroFallbackSlide {
+  const { video } = fb;
+  const status = videoStatusText(video);
+  const metaParts = [
+    video.year ? String(video.year) : null,
+    video.area,
+    video.categoryId != null ? (catName.get(video.categoryId) ?? null) : null,
+    status || null,
+  ].filter((x): x is string => Boolean(x));
+  return {
+    video,
+    backdrop: fb.backdrop ?? null,
+    overview: fb.overview?.trim() || null,
+    metaParts,
+    ratingLabel: formatRating(video.rating),
+  };
+}
+
+/** 未观看态主视觉精选列表：优先 featuredFallbacks，向后兼容 featuredFallback 或首个片库影片，最多 4 部 */
+export function buildFallbackSlides(
+  data: Pick<HomeData, 'featuredFallback' | 'featuredFallbacks' | 'latest'>,
+  catName: Map<number, string>,
+): HeroFallbackSlide[] {
+  const raw: HomeFeaturedFallback[] = data.featuredFallbacks?.length
+    ? data.featuredFallbacks
+    : data.featuredFallback
+      ? [data.featuredFallback]
+      : [];
+
+  const seen = new Set<number>();
+  const out: HeroFallbackSlide[] = [];
+  for (const item of raw) {
+    if (seen.has(item.video.id)) continue;
+    seen.add(item.video.id);
+    out.push(toFallbackSlide(item, catName));
+    if (out.length >= 4) break;
+  }
+
+  if (!out.length) {
+    const firstVideo = data.latest.find((b) => b.items.length > 0)?.items[0] ?? null;
+    if (firstVideo) {
+      out.push(toFallbackSlide({ video: firstVideo, backdrop: null, overview: null }, catName));
+    }
+  }
+  return out;
 }
 
 /** 为本站图片代理地址指定输出宽度（仅作用于 /api/img/ 路径，自动覆盖旧 w 参数） */

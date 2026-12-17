@@ -3,14 +3,14 @@ import type { HomeData, RecommendItem } from '@vodhub/shared';
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../api.ts';
 import CategoryRail from '../components/home/CategoryRail.vue';
-import HomeHero, { type HeroFallback } from '../components/home/HomeHero.vue';
+import HomeHero from '../components/home/HomeHero.vue';
 import UpNextRail from '../components/home/UpNextRail.vue';
 import {
+  buildFallbackSlides,
   buildUpNextView,
   filterLatestBlocks,
-  formatRating,
+  formatCompactCount,
   sumTodayCount,
-  videoStatusText,
 } from '../lib/homeHelpers.ts';
 import { isAdmin } from '../lib/session.ts';
 
@@ -43,25 +43,9 @@ const blocks = computed(() => data.value?.latest.filter((b) => b.items.length > 
 const filteredBlocks = computed(() => filterLatestBlocks(blocks.value, activeCatId.value));
 const totalToday = computed(() => sumTodayCount(blocks.value));
 
-const fallback = computed<HeroFallback | null>(() => {
-  const fb = data.value?.featuredFallback;
-  const video = fb?.video ?? blocks.value[0]?.items[0] ?? null;
-  if (!video) return null;
-  const status = videoStatusText(video);
-  const metaParts = [
-    video.year ? String(video.year) : null,
-    video.area,
-    video.categoryId != null ? (catName.value.get(video.categoryId) ?? null) : null,
-    status || null,
-  ].filter((x): x is string => Boolean(x));
-  return {
-    video,
-    backdrop: fb?.backdrop ?? null,
-    overview: fb?.overview ?? null,
-    metaParts,
-    ratingLabel: formatRating(video.rating),
-  };
-});
+const fallbackSlides = computed(() => (data.value ? buildFallbackSlides(data.value, catName.value) : []));
+const hasHero = computed(() => upNext.value.length > 0 || fallbackSlides.value.length > 0);
+const isDiscovery = computed(() => upNext.value.length === 0 && fallbackSlides.value.length > 0);
 
 const pickVideos = computed(() => picks.value.map((p) => p.video));
 
@@ -81,10 +65,10 @@ const dayStart = (() => {
     <template v-else-if="data">
       <!-- Full-bleed Cinema Hero (desktop widescreen / no-backdrop vertical stage; mobile portrait hero) -->
       <HomeHero
-        v-if="upNext.length || fallback"
+        v-if="hasHero"
         :slides="upNext"
         :selected-index="sel"
-        :fallback="fallback"
+        :fallbacks="fallbackSlides"
         @select="sel = $event"
       />
 
@@ -98,24 +82,25 @@ const dayStart = (() => {
           class="mob-pill"
         >
           <span>{{ b.category.name }}</span>
-          <span v-if="b.todayCount" class="mono cnt">{{ b.todayCount }}</span>
+          <span v-if="b.todayCount" class="mono cnt">{{ formatCompactCount(b.todayCount) }}</span>
         </RouterLink>
       </nav>
 
-      <div class="container home-body" :class="{ 'no-hero': !upNext.length && !fallback }">
-        <UpNextRail v-if="upNext.length || blocks.length" :items="upNext" :browse-slug="blocks[0]?.category.slug" />
+      <div class="container home-body" :class="{ 'no-hero': !hasHero, discovery: isDiscovery }">
+        <UpNextRail v-if="upNext.length" :items="upNext" />
 
-        <!-- Desktop/Tablet quick category filter strip (zero redundant helper text) -->
+        <!-- Desktop/Tablet quick category filter strip (borderless lightweight pill bar) -->
         <div v-if="blocks.length > 1" class="cat-filter-strip" role="group" aria-label="片库分类筛选">
           <button
             type="button"
             class="cat-pill"
             :class="{ on: activeCatId === null }"
             :aria-pressed="activeCatId === null"
+            :title="totalToday ? `今日全站更新 ${totalToday} 部` : undefined"
             @click="activeCatId = null"
           >
             <span>全部分类</span>
-            <span v-if="totalToday" class="mono">+{{ totalToday }}</span>
+            <span v-if="totalToday" class="mono">{{ formatCompactCount(totalToday) }}</span>
           </button>
           <button
             v-for="b in blocks"
@@ -124,10 +109,11 @@ const dayStart = (() => {
             class="cat-pill"
             :class="{ on: activeCatId === b.category.id }"
             :aria-pressed="activeCatId === b.category.id"
+            :title="b.todayCount ? `${b.category.name}今日更新 ${b.todayCount} 部` : undefined"
             @click="activeCatId = b.category.id"
           >
             <span>{{ b.category.name }}</span>
-            <span v-if="b.todayCount" class="mono">+{{ b.todayCount }}</span>
+            <span v-if="b.todayCount" class="mono">{{ formatCompactCount(b.todayCount) }}</span>
           </button>
         </div>
 
@@ -165,7 +151,7 @@ const dayStart = (() => {
     <!-- Full-bleed loading skeleton matching new layout -->
     <div v-else class="home-skel" aria-label="加载中">
       <div class="skel hero-skel" />
-      <div class="container home-body" :class="{ 'no-hero': !upNext.length && !fallback }">
+      <div class="container home-body">
         <div class="skel-upnext">
           <div v-for="n in 4" :key="n" class="skel un-skel" />
         </div>
@@ -198,42 +184,55 @@ const dayStart = (() => {
   flex-direction: column;
   gap: 36px;
 }
+.home-body.discovery {
+  padding-top: 4px;
+  gap: 28px;
+}
 
-/* Desktop/Tablet category filter pill strip */
+/* Desktop/Tablet lightweight borderless category filter strip */
 .cat-filter-strip {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 10px 14px;
-  border-radius: var(--r-md);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--rim);
+  margin-bottom: -12px;
 }
 .cat-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 13px;
+  height: 34px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 1px solid var(--line-soft);
-  background: var(--surface-0);
+  background: rgb(var(--ink-rgb) / 0.045);
   color: var(--text-2);
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  transition:
+    background-color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
 }
-.cat-pill:hover { color: var(--text); border-color: var(--line); }
+.cat-pill:hover {
+  background: rgb(var(--ink-rgb) / 0.09);
+  border-color: var(--line);
+  color: var(--text);
+}
 .cat-pill.on {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent-text);
   font-weight: 600;
 }
-.cat-pill .mono { font-size: 11.5px; opacity: 0.9; }
+.cat-pill .mono {
+  font-size: 11.5px;
+  opacity: 0.78;
+}
+.cat-pill.on .mono {
+  opacity: 0.92;
+}
 
 /* Mobile-only Hero-below category link pills */
 .mob-cat-nav { display: none; }
@@ -271,6 +270,7 @@ const dayStart = (() => {
 @media (max-width: 760px) {
   .home-page { padding-bottom: 52px; }
   .home-body { padding-top: 10px; gap: 26px; }
+  .home-body.discovery { padding-top: 4px; gap: 24px; }
   .cat-filter-strip { display: none; }
   .mob-cat-nav {
     display: flex;
@@ -278,7 +278,7 @@ const dayStart = (() => {
     gap: 8px;
     overflow-x: auto;
     scrollbar-width: none;
-    padding: 4px 14px 10px;
+    padding: 2px 14px 8px;
   }
   .mob-cat-nav::-webkit-scrollbar { display: none; }
   .hero-skel { height: 400px; }
