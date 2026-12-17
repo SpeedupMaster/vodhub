@@ -495,8 +495,10 @@ function onInstallClick() {
 .bar {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 10px 20px;
   min-height: 62px;
+  padding-top: 12px;
+  padding-bottom: 12px;
   flex-wrap: wrap;
 }
 .logo {
@@ -948,6 +950,12 @@ function onInstallClick() {
 .mob-pop-enter-from { opacity: 0; transform: translateY(-6px); }
 .mob-pop-leave-to { opacity: 0; }
 
+@media (max-width: 1180px) {
+  .bar { gap: 10px 12px; }
+  .nav-link { padding: 0 9px; }
+  .search { min-width: 150px; }
+  .tools-sep { margin: 0 6px; }
+}
 @media (max-width: 960px) {
   .header.play-route { position: static; }
 }
@@ -968,17 +976,17 @@ function onInstallClick() {
   }
   .user-btn .avatar { width: 26px; height: 26px; font-size: 12px; }
 }
-@media (max-width: 520px) {
-  .tools { width: 100%; margin-left: 0; justify-content: space-between; }
-  .tools-nav .nav-link { padding: 0 9px; font-size: 13.5px; }
-  .tools-sep { display: none; }
-}
 @media (max-width: 760px) {
   .header.home-route .bar { display: none; }
   .header.home-route .mobile-home-shell { display: block; }
 }
 @media (max-width: 640px) {
   .header.play-route { display: none; }
+}
+@media (max-width: 520px) {
+  .tools { width: 100%; margin-left: 0; justify-content: space-between; }
+  .tools-nav .nav-link { padding: 0 9px; font-size: 13.5px; }
+  .tools-sep { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .header, .mob-pop-enter-active, .mob-pop-leave-active { transition: none; }
