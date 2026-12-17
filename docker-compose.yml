@@ -1,7 +1,7 @@
 # 用法：cp .env.example .env，填好 SITE_PASSWORD、COOKIE_SECRET 与外部 DATABASE_URL，然后 docker compose up -d
 # 说明：
 # - 镜像由 GitHub Actions 自动构建并发布至 GHCR（默认 latest，可用 VODHUB_IMAGE 指定版本）
-# - 外部 PostgreSQL 通过 .env 中的 DATABASE_URL 连接（留空时自动回退到容器内 /data/pglite）
+# - 外部 PostgreSQL 通过 .env 中的 DATABASE_URL 连接（Docker 镜像未内置 PGlite，必须配置 DATABASE_URL）
 # - 定时任务与热缓存在 API 进程内完成，无需 Redis
 services:
   app:
@@ -16,7 +16,7 @@ services:
       # 服务器时区：用户没在“账号”里设置时区时，免打扰和每日汇总按它计算；备份时间也按它
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
-      # 每日备份（/data/backups）、海报缓存（/data/image-cache）及未配置外部库时的 PGlite 数据（/data/pglite）
+      # 每日备份（/data/backups）与海报缓存（/data/image-cache）
       - appdata:/data
 
 volumes:

@@ -9,7 +9,7 @@ import { TtlLruCache } from '../lib/lru.ts';
 export const SESSION_DAYS = 30;
 /** 最后活动时间最多每 5 分钟写一次库 */
 const TOUCH_EVERY_MS = 5 * 60_000;
-const CACHE_MAX = 10_000;
+const CACHE_MAX = 1_000;
 const CACHE_TTL_MS = 30 * 60_000;
 
 interface Cached {

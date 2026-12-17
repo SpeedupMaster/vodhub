@@ -11,7 +11,6 @@ import type {
 } from '@vodhub/shared';
 import { serverTimeZone } from '@vodhub/shared';
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
-import * as webpush from 'web-push';
 import type { Db } from '../db/client.ts';
 import { notifications, notifyPrefs, pushChannels, subscriptions, videos } from '../db/schema.ts';
 import { assertSafeUrl, type FetchLike } from '../net/safe-fetch.ts';
@@ -622,6 +621,7 @@ export class NotifyService {
           this.vapidCache = { publicKey: saved.publicKey, privateKey, subject };
           return this.vapidCache;
         }
+        const webpush = await import('web-push');
         const keys = webpush.generateVAPIDKeys();
         await this.settings.setVapid({ publicKey: keys.publicKey, privateKeyEnc: this.sealer.seal(keys.privateKey) });
         // 首次生成或原先为空时清理残留的旧订阅

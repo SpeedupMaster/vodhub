@@ -133,8 +133,16 @@ async function acquirePgliteDirLock(dir: string): Promise<{ canonical: string; r
  */
 export async function openDb(url: string): Promise<DbHandle> {
   if (url === 'memory:' || url.startsWith('pglite:')) {
-    const { PGlite } = await import('@electric-sql/pglite');
-    const { pg_trgm } = await import('@electric-sql/pglite/contrib/pg_trgm');
+    let PGlite: typeof import('@electric-sql/pglite').PGlite;
+    let pg_trgm: typeof import('@electric-sql/pglite/contrib/pg_trgm').pg_trgm;
+    try {
+      ({ PGlite } = await import('@electric-sql/pglite'));
+      ({ pg_trgm } = await import('@electric-sql/pglite/contrib/pg_trgm'));
+    } catch (err) {
+      throw new Error('当前运行环境未内置 PGlite，请通过环境变量 DATABASE_URL 配置外部 PostgreSQL 连接串', {
+        cause: err,
+      });
+    }
     const { drizzle } = await import('drizzle-orm/pglite');
     const dir = url === 'memory:' ? undefined : url.slice('pglite:'.length);
     const lock = dir ? await acquirePgliteDirLock(dir) : null;
@@ -177,7 +185,7 @@ export async function openDb(url: string): Promise<DbHandle> {
 
   const postgres = (await import('postgres')).default;
   const { drizzle } = await import('drizzle-orm/postgres-js');
-  const client = postgres(url, { max: 10, onnotice: () => {} });
+  const client = postgres(url, { max: 5, idle_timeout: 60, onnotice: () => {} });
   const db = drizzle({ client }) as unknown as Db;
   return {
     db,

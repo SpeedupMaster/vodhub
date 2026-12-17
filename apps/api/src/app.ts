@@ -1,5 +1,4 @@
 import cookie from '@fastify/cookie';
-import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import { ZodError } from 'zod';
 import { registerAuth } from './auth.ts';
@@ -9,6 +8,7 @@ import { AppError } from './errors.ts';
 import type { FollowService } from './follow/service.ts';
 import type { HealthService } from './health/service.ts';
 import type { TaskRunner } from './jobs/runner.ts';
+import { registerStaticWeb } from './lib/static.ts';
 import type { NotifyService } from './notify/service.ts';
 import { registerAdminContentRoutes } from './routes/admin-content.ts';
 import { registerAdminSourcesRoutes } from './routes/admin-sources.ts';
@@ -91,25 +91,7 @@ export async function buildApp(deps: AppDeps) {
 
   // ---------- 前端静态文件（生产环境，SPA 回退到 index.html） ----------
   if (deps.webDist) {
-    await app.register(fastifyStatic, {
-      root: deps.webDist,
-      wildcard: false,
-      // 带 hash 的资源长期缓存；index.html 每次都重新验证，保证发版后能拿到新资源
-      setHeaders: (res, filePath) => {
-        res.header(
-          'cache-control',
-          /[\\/]assets[\\/]/.test(filePath) ? 'public, max-age=31536000, immutable' : 'no-cache',
-        );
-      },
-    });
-    app.setNotFoundHandler((req, reply) => {
-      const path = req.url.split('?')[0]!;
-      // 只有前端路由（无扩展名）才回退到 index.html；缺失的 js/css 返回 404，避免浏览器把 HTML 当脚本执行
-      if (req.method === 'GET' && !path.startsWith('/api/') && !/\.[a-z0-9]+$/i.test(path)) {
-        return reply.header('cache-control', 'no-cache').sendFile('index.html');
-      }
-      return reply.code(404).send({ error: path.startsWith('/api/') ? '接口不存在' : '文件不存在' });
-    });
+    registerStaticWeb(app, deps.webDist);
   }
 
   return app;

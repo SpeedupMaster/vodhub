@@ -1,5 +1,4 @@
 import type { SmtpSecurity } from '@vodhub/shared';
-import nodemailer from 'nodemailer';
 
 export interface SmtpConfig {
   host: string;
@@ -21,19 +20,24 @@ export interface MailMessage {
 /** 按 SMTP 配置创建发送器（测试注入假的） */
 export type MailTransportFactory = (cfg: SmtpConfig) => { sendMail(m: MailMessage): Promise<unknown> };
 
-export const smtpTransport: MailTransportFactory = (cfg) =>
-  nodemailer.createTransport({
-    host: cfg.host,
-    port: cfg.port,
-    // tls：465 端口直接加密；starttls：587 端口先明文再升级（必须升级成功）；none：不加密（只用于内网中继）
-    secure: cfg.security === 'tls',
-    requireTLS: cfg.security === 'starttls',
-    ignoreTLS: cfg.security === 'none',
-    auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined,
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 20_000,
-  });
+export const smtpTransport: MailTransportFactory = (cfg) => ({
+  async sendMail(m) {
+    const { default: nodemailer } = await import('nodemailer');
+    const transport = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      // tls：465 端口直接加密；starttls：587 端口先明文再升级（必须升级成功）；none：不加密（只用于内网中继）
+      secure: cfg.security === 'tls',
+      requireTLS: cfg.security === 'starttls',
+      ignoreTLS: cfg.security === 'none',
+      auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
+    });
+    return transport.sendMail(m);
+  },
+});
 
 export const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 

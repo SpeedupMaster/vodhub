@@ -8,18 +8,24 @@ COPY apps/web/package.json apps/web/package.json
 COPY packages/shared/package.json packages/shared/package.json
 RUN pnpm install --frozen-lockfile
 COPY . .
-RUN pnpm build
-# 只带生产依赖的 API 目录 + 迁移文件 + 前端产物
-RUN pnpm --filter @vodhub/api deploy --prod --legacy /out \
- && mkdir -p /out/dist /out/drizzle /out/web \
+# 纯 JS 依赖已由 tsup 打包进 apps/api/dist，运行时镜像无需 node_modules；
+# 迁移目录仅保留运行所需的 *.sql 与 meta/_journal.json
+RUN pnpm build \
+ && mkdir -p /out/dist /out/drizzle/meta /out/web \
+ && printf '{"type":"module"}\n' > /out/package.json \
  && cp -r apps/api/dist/. /out/dist/ \
- && cp -r apps/api/drizzle/. /out/drizzle/ \
+ && cp apps/api/drizzle/*.sql /out/drizzle/ \
+ && cp apps/api/drizzle/meta/_journal.json /out/drizzle/meta/ \
  && cp -r apps/web/dist/. /out/web/
 
 # ---- 运行 ----
-FROM node:22-alpine
-# pg_dump：连接外部 Postgres 时的每日备份用（使用 Alpine 默认最新主版本，向下兼容旧版服务端）
-RUN apk add --no-cache postgresql-client \
+FROM alpine:3.22
+# nodejs：Alpine 官方动态链接 Node 22 LTS（不含 npm/yarn/corepack/头文件）
+# tzdata：使 TZ=Asia/Shanghai 对系统时区与每日备份钟点生效
+# postgresql-client：提供 pg_dump，用于外部 PostgreSQL 每日备份
+RUN apk add --no-cache nodejs tzdata postgresql-client \
+ && addgroup -g 1000 -S node \
+ && adduser -u 1000 -S node -G node \
  && mkdir -p /data/backups /data/image-cache \
  && chown -R node:node /data
 WORKDIR /app
@@ -29,4 +35,4 @@ COPY --from=build --chown=node:node /out .
 USER node
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD wget -qO- http://127.0.0.1:8787/api/health || exit 1
-CMD ["node", "dist/main.js"]
+CMD ["node", "--max-semi-space-size=2", "--optimize-for-size", "dist/main.js"]

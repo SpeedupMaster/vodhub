@@ -8,7 +8,7 @@
 - **播放与去广告**：`hls.js` 播放器支持故障自动切换线路、本机浏览器按集测速与本地测速优先排序（结果仅保存在当前设备 `localStorage`）、片头片尾跳过、自动连播、画中画、网页全屏与画面截图。服务端 m3u8 代理通过 R1–R5 启发式规则与自定义正则规则（内置 ReDoS 校验）过滤插播切片广告，ts 分片仍由浏览器直连源 CDN。
 - **三层健康检测与熔断**：接口层（5 分钟）、播放层（30 分钟）、用户层（实时上报）共同计算健康分，接口连续失败自动触发指数退避熔断，并支持最多 5 个备用接口地址自动回退。
 - **追剧、预约与多渠道推送**：追剧专项采集（防抖 + 可播放校验）、关键词预约上线、按周更新日历；支持站内信、浏览器推送（Web Push）、Telegram、Bark、Webhook 与 SMTP 邮件（含邮箱验证码与频控），支持免打扰时段、每日汇总与按用户时区计算。
-- **TMDB 元数据与海报代理**：后台配置 TMDB v3/v4 密钥后定时补全评分、简介、演职员、海报/背景图及分集排期；图片代理带源请求头防盗链、严格魔数校验、磁盘缓存与 WebP 缩放转码。
+- **TMDB 元数据与海报代理**：后台配置 TMDB v3/v4 密钥后定时补全评分、简介、演职员、海报/背景图及分集排期；图片代理带源请求头防盗链、严格魔数校验与磁盘缓存（按需安装可选模块 `sharp` 时亦支持 WebP 缩放转码）。
 - **收藏、统计与本地推荐**：收藏支持自定义分组与备注；按用户隐藏不感兴趣分类；观看统计支持多周期趋势、热力图、CSV 导出（防公式注入）、年度回顾与 PNG 分享图；详情页「相似影片」与首页「为你推荐」全部在本地服务器基于本站数据计算。
 - **多用户与安全加固**：支持免密码开发模式、站长密码与登录模式；后台支持**管理员手动添加成员**与可选的站点开放注册开关；支持 TOTP 两步验证与一次性恢复码、登录设备列表管理、邮箱找回密码；敏感配置使用按子系统（`notify` / `tmdb` / `2fa`）HKDF 隔离派生的 AES-256-GCM 加密，支持 `SECRET_KEY` / `OLD_SECRET_KEY` 平滑轮换与启动自动重加密；全链路出站请求默认拦截内网与私网地址（防 SSRF）并支持优雅停机。
 - **本地定时备份与系统告警**：每日自动备份（PGlite 导出 `.tar.gz`，PostgreSQL 调用 `pg_dump -Fc`），保留指定份数并支持后台手动备份与下载；任务失败或恢复时自动通知管理员。
@@ -49,12 +49,12 @@ pnpm db:generate  # 生成 Drizzle 数据库迁移文件
 镜像由 GitHub Actions 自动构建多架构产物（`linux/amd64` / `linux/arm64`）并发布到 GHCR：`ghcr.io/speedupmaster/vodhub:latest`。
 
 ```bash
-cp .env.example .env   # 必填：SITE_PASSWORD、COOKIE_SECRET；推荐配置外部 PostgreSQL 的 DATABASE_URL
+cp .env.example .env   # 必填：SITE_PASSWORD、COOKIE_SECRET、外部 PostgreSQL 的 DATABASE_URL
 docker compose pull
 docker compose up -d   # 默认监听 8787（可通过 HOST_PORT 调整映射端口）
 ```
 
-> `docker-compose.yml` 不再内置数据库容器，直接通过 `.env` 中的 `DATABASE_URL` 连接你的外部 PostgreSQL；若留空则会退回容器内嵌 PGlite（数据保存在 `appdata` 卷的 `/data/pglite`）。如需本地源码构建，可执行 `docker build -t vodhub .`。
+> `docker-compose.yml` 不内置数据库容器，且 Docker 镜像为控制体积与内存已移除内嵌 PGlite，必须通过 `.env` 中的 `DATABASE_URL` 连接外部 PostgreSQL（本地源码开发仍默认支持内嵌 PGlite）。如需本地源码构建，可执行 `docker build -t vodhub .`。
 
 关键环境变量说明（完整列表见 `.env.example`）：
 
@@ -66,7 +66,7 @@ docker compose up -d   # 默认监听 8787（可通过 HOST_PORT 调整映射端
 | `COOKIE_SECURE`                              | 局域网纯 HTTP 访问时设为 `false`，否则浏览器不会保存登录 Cookie；公网建议走 HTTPS 反代        |
 | `TRUST_PROXY`                                | 默认 `false`；部署在 Nginx / Caddy / Cloudflare 后按需设为代理跳数（如 `1`）或可信网段        |
 | `ALLOW_PRIVATE_URLS`                         | 生产环境默认 `false`（禁止出站请求访问内网地址，防 SSRF）；开发环境默认 `true`                |
-| `DATABASE_URL`                               | PostgreSQL 连接串；留空则使用本地内嵌 PGlite（`./data/pglite`）                               |
+| `DATABASE_URL`                               | PostgreSQL 连接串（Docker 部署必填）；本地开发留空则使用内嵌 PGlite（`./data/pglite`）        |
 | `PUBLIC_URL`                                 | 站点公网地址（如 `https://vod.example.com`），外部推送消息会据此拼接直达链接                  |
 | `IMAGE_PROXY`                                | 默认 `true`；服务端代理并缓存海报/背景图，`false` 时直接跳转原图                              |
 | `BACKUP_DIR` / `BACKUP_KEEP` / `BACKUP_HOUR` | 本地每日备份目录（默认 `/data/backups`）、保留份数（默认 `7`）与触发小时（默认 `4`）          |

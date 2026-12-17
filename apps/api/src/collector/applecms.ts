@@ -1,4 +1,4 @@
-import { XMLParser } from 'fast-xml-parser';
+import type { XMLParser } from 'fast-xml-parser';
 import { type FetchLike, type LookupFn, readTextLimited, SafeFetchError, safeFetch } from '../net/safe-fetch.ts';
 import { normalizeArea } from './area.ts';
 
@@ -116,16 +116,24 @@ export class CmsError extends Error {
 const MAX_CMS_BYTES = 16 * 1024 * 1024;
 
 export class AppleCmsClient {
-  private readonly xml = new XMLParser({
-    ignoreAttributes: false,
-    attributeNamePrefix: '@_',
-    textNodeName: '#text',
-    parseTagValue: false,
-    isArray: (name) => ['video', 'ty', 'dd'].includes(name),
-  });
+  private xml: XMLParser | null = null;
 
   constructor(private readonly opts: AppleCmsOptions) {
     this.lastBaseUrl = opts.apiUrl;
+  }
+
+  private async xmlParser(): Promise<XMLParser> {
+    if (!this.xml) {
+      const { XMLParser: Parser } = await import('fast-xml-parser');
+      this.xml = new Parser({
+        ignoreAttributes: false,
+        attributeNamePrefix: '@_',
+        textNodeName: '#text',
+        parseTagValue: false,
+        isArray: (name) => ['video', 'ty', 'dd'].includes(name),
+      });
+    }
+    return this.xml;
   }
 
   /** 最近一次请求成功用的接口地址 */
@@ -194,7 +202,7 @@ export class AppleCmsClient {
       const url = this.buildUrl(params, base);
       try {
         const { text, status } = await this.getOnce(url, i === 0 ? (this.opts.retries ?? 2) : 0);
-        const parsed = this.parse(text, url);
+        const parsed = await this.parse(text, url);
         this.lastBaseUrl = base;
         return { parsed, url, status, base, usedBackup: i > 0 };
       } catch (err) {
@@ -204,7 +212,7 @@ export class AppleCmsClient {
     throw new CmsError(`请求失败：${errors.join('；')}`, this.buildUrl(params));
   }
 
-  private parse(text: string, url: string): { kind: 'json'; data: any } | { kind: 'xml'; data: any } {
+  private async parse(text: string, url: string): Promise<{ kind: 'json'; data: any } | { kind: 'xml'; data: any }> {
     const t = text.trim().replace(/^﻿/, '');
     if (t.startsWith('{')) {
       try {
@@ -217,7 +225,7 @@ export class AppleCmsClient {
       if (/^<(?:!doctype\s+html|html\b|head\b|body\b|script\b)/i.test(t)) {
         throw new CmsError('返回内容是网页而非接口 XML（可能是被拦截的网页）', url);
       }
-      const data = this.xml.parse(t);
+      const data = (await this.xmlParser()).parse(t);
       if (!data || typeof data !== 'object' || !('rss' in data)) {
         throw new CmsError('返回内容不是合法的接口 XML（缺少 rss 节点）', url);
       }

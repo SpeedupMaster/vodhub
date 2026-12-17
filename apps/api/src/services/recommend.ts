@@ -215,8 +215,8 @@ export class RecommendService {
     now?: () => number,
   ) {
     this.now = now ?? Date.now;
-    this.similarCache = new TtlLruCache<string, VideoCard[]>({ maxSize: 500, ttlMs: SIMILAR_TTL_MS, now: this.now });
-    this.forYouCache = new TtlLruCache<string, RecommendItem[]>({ maxSize: 200, ttlMs: FOR_YOU_TTL_MS, now: this.now });
+    this.similarCache = new TtlLruCache<string, VideoCard[]>({ maxSize: 100, ttlMs: SIMILAR_TTL_MS, now: this.now });
+    this.forYouCache = new TtlLruCache<string, RecommendItem[]>({ maxSize: 50, ttlMs: FOR_YOU_TTL_MS, now: this.now });
   }
 
   /** 至少有一个类型 / 人名 / 片名对得上的候选，最近更新的在前 */

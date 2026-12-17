@@ -22,8 +22,11 @@ import type { SettingsService } from '../services/settings.ts';
 
 const MAX_PLAYLIST_BYTES = 5 * 1024 * 1024;
 const CACHE_TTL_MS = 10 * 60 * 1000;
-const CACHE_MAX = 300;
+const CACHE_MAX = 80;
 const RULES_TTL_MS = 30 * 1000;
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const localDay = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 
 export class ProxyError extends AppError {
   constructor(status: number, message: string) {
@@ -175,7 +178,7 @@ export class HlsProxy {
     }
     // 每天去掉的广告段数（仪表盘用）
     counts.set(AD_GROUPS_KEY, report.removedGroups);
-    const day = new Date().toLocaleDateString('sv-SE');
+    const day = localDay(new Date());
     for (const [rule, n] of counts) {
       await this.db
         .insert(adRuleHits)
@@ -295,7 +298,7 @@ export class HlsProxy {
 
   /** 近 7 天各规则命中次数 */
   async hits7d(): Promise<Map<string, number>> {
-    const since = new Date(Date.now() - 6 * 86400_000).toLocaleDateString('sv-SE');
+    const since = localDay(new Date(Date.now() - 6 * 86400_000));
     const rows = await this.db
       .select({ rule: adRuleHits.rule, n: sql<number>`sum(${adRuleHits.hits})::int` })
       .from(adRuleHits)

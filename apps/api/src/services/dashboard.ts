@@ -10,9 +10,12 @@ import type { BackupService } from './backups.ts';
 import type { MergeService } from './merges.ts';
 
 const HOUR = 3600_000;
-
-const hhmm = (iso: string) =>
-  new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const localDay = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const hhmm = (iso: string) => {
+  const d = new Date(iso);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
 
 export class DashboardService {
   constructor(
@@ -32,7 +35,7 @@ export class DashboardService {
     const allSources = await this.admin.listSources();
     const enabled = allSources.filter((s) => s.enabled);
 
-    const day = today.toLocaleDateString('sv-SE');
+    const day = localDay(today);
     const [[videoCount], [updated], reports, [ads]] = await Promise.all([
       this.db.select({ n: sql<number>`count(*)::int` }).from(videos),
       this.db.select({ n: sql<number>`count(*)::int` }).from(videos).where(gte(videos.updatedAt, today)),

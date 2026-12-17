@@ -1,5 +1,4 @@
 import type { PushChannelKind } from '@vodhub/shared';
-import * as webpush from 'web-push';
 import type { FetchLike } from '../collector/applecms.ts';
 import { type LookupFn, readTextLimited, safeFetch } from '../net/safe-fetch.ts';
 import { maskEmail, renderMail } from './mail.ts';
@@ -224,6 +223,7 @@ async function sendTelegram(ctx: SendContext, cfg: TelegramConfig, msg: PushMess
 
 async function sendWebPush(ctx: SendContext, cfg: WebPushConfig, msg: PushMessage) {
   if (!ctx.vapid) throw new ChannelError('VAPID 密钥未初始化');
+  const webpush = await import('web-push');
   const payload = JSON.stringify({ title: msg.title, body: msg.body, path: msg.path ?? '/following', tag: msg.tag });
   let details: ReturnType<typeof webpush.generateRequestDetails>;
   try {
