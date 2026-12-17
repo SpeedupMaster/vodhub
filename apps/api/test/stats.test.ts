@@ -253,7 +253,11 @@ describe('片库偏好：隐藏分类', () => {
   it('校验分类，至少保留一个', async () => {
     expect((await call('PATCH', '/api/account', { hiddenCategories: ['nope'] })).status).toBe(400);
     expect(
-      (await call('PATCH', '/api/account', { hiddenCategories: ['tv', 'movie', 'variety', 'anime'] })).status,
+      (
+        await call('PATCH', '/api/account', {
+          hiddenCategories: ['tv', 'movie', 'variety', 'anime', 'documentary'],
+        })
+      ).status,
     ).toBe(400);
     const res = await call('PATCH', '/api/account', { hiddenCategories: ['anime', 'anime'] });
     expect(res.status).toBe(200);

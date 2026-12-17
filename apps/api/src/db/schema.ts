@@ -26,7 +26,7 @@ import {
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
-/** 本站分类（电视剧 / 电影 / 综艺 / 动漫），各采集源的分类绑定到这里 */
+/** 本站分类（电视剧 / 电影 / 综艺 / 动漫 / 纪录片），各采集源的分类绑定到这里 */
 export const categories = pgTable('categories', {
   id: serial('id').primaryKey(),
   slug: text('slug').notNull().unique(),

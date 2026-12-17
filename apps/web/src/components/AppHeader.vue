@@ -49,6 +49,7 @@ const nav = [
   { to: '/browse/movie', label: '电影' },
   { to: '/browse/variety', label: '综艺' },
   { to: '/browse/anime', label: '动漫' },
+  { to: '/browse/documentary', label: '纪录片' },
 ];
 /** 隐藏的分类不出现在顶栏（直接打开链接仍然可以看） */
 const visibleNav = computed(() => {
@@ -950,7 +951,7 @@ function onInstallClick() {
 .mob-pop-enter-from { opacity: 0; transform: translateY(-6px); }
 .mob-pop-leave-to { opacity: 0; }
 
-@media (max-width: 1180px) {
+@media (max-width: 1240px) {
   .bar { gap: 10px 12px; }
   .nav-link { padding: 0 9px; }
   .search { min-width: 150px; }

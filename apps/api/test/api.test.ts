@@ -266,6 +266,7 @@ describe('前台接口', () => {
       'movie',
       'variety',
       'anime',
+      'documentary',
     ]);
   });
 

@@ -12,7 +12,8 @@ export function guessCategory(remoteName: string): CategorySlug | null {
   if (!n || BLOCKED.test(n)) return null;
   if (/动漫|动画|番剧|国漫|日漫|美漫/.test(n)) return 'anime';
   if (/综艺|真人秀|晚会|脱口秀/.test(n)) return 'variety';
-  if (/短剧|预告|资讯|体育|赛事|直播|音乐|MV|纪录/.test(n)) return null;
+  if (/纪录|记录片|纪实/.test(n)) return 'documentary';
+  if (/短剧|预告|资讯|体育|赛事|直播|音乐|MV/.test(n)) return null;
   // 先认电影：“喜剧片”“剧情片”名字里带“剧”，但它们是电影的子类
   if (/电影|片$|影片/.test(n)) return 'movie';
   if (/剧/.test(n)) return 'tv';

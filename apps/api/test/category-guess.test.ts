@@ -14,8 +14,12 @@ describe('guessCategory', () => {
     expect(guessCategory('国产剧')).toBe('tv');
     expect(guessCategory('动画片')).toBe('anime');
     expect(guessCategory('综艺')).toBe('variety');
+    expect(guessCategory('纪录片')).toBe('documentary');
+    expect(guessCategory('记录片')).toBe('documentary');
+    expect(guessCategory('大陆纪录片')).toBe('documentary');
+    expect(guessCategory('纪实片')).toBe('documentary');
+    expect(guessCategory('纪录')).toBe('documentary');
     expect(guessCategory('短剧')).toBeNull();
-    expect(guessCategory('纪录片')).toBeNull();
     expect(guessCategory('伦理片')).toBeNull();
   });
 });

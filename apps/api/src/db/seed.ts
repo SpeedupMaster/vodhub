@@ -6,11 +6,12 @@ export const DEFAULT_CATEGORIES = [
   { slug: 'movie', name: '电影', sort: 2 },
   { slug: 'variety', name: '综艺', sort: 3 },
   { slug: 'anime', name: '动漫', sort: 4 },
+  { slug: 'documentary', name: '纪录片', sort: 5 },
 ] as const;
 
 export type CategorySlug = (typeof DEFAULT_CATEGORIES)[number]['slug'];
 
-/** 确保四个基础分类存在（幂等） */
+/** 确保五个基础分类存在（幂等） */
 export async function seed(db: Db) {
   await db
     .insert(categories)

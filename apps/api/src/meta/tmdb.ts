@@ -71,6 +71,7 @@ type VideoRow = {
   aliases: string[];
   year: number | null;
   slug: string | null;
+  latestEp: number | null;
   isFinished: boolean;
   tmdbStatus: 'matched' | 'manual' | 'none' | null;
   tmdbId: number | null;
@@ -222,6 +223,7 @@ export class TmdbService {
         aliases: videos.aliases,
         year: videos.year,
         slug: categories.slug,
+        latestEp: videos.latestEp,
         isFinished: videos.isFinished,
         tmdbStatus: videos.tmdbStatus,
         tmdbId: videos.tmdbId,
@@ -303,34 +305,52 @@ export class TmdbService {
 
   /** 搜索并匹配一部影片；返回结果状态 */
   async match(v: VideoRow, signal?: AbortSignal): Promise<'matched' | 'none'> {
-    const type: 'tv' | 'movie' = v.slug === 'movie' ? 'movie' : 'tv';
-    const season = type === 'tv' ? seasonOf(v.titleNorm) : null;
+    // 纪录片既可能是单部电影（如《徒手攀岩》）也可能是多集剧集（如《地球脉动》），按集数决定首选并在无结果时回退
+    const candidateTypes: ('tv' | 'movie')[] =
+      v.slug === 'movie'
+        ? ['movie']
+        : v.slug === 'documentary'
+          ? (v.latestEp ?? 0) > 1
+            ? ['tv', 'movie']
+            : ['movie', 'tv']
+          : ['tv'];
     const query = baseTitle(v.title) || v.title;
     const names = [query, ...v.aliases].filter(Boolean);
-    const search = async (withYear: boolean) => {
-      const yearParam = withYear && v.year != null && (season == null || season === 1) ? v.year : undefined;
-      const r = await this.api<{ results?: SearchResult[] }>(`/search/${type}`, {
-        query,
-        ...(type === 'movie' ? { year: yearParam } : { first_air_date_year: yearParam }),
+
+    let chosen: { type: 'tv' | 'movie'; season: number | null; id: number } | null = null;
+    for (const type of candidateTypes) {
+      if (signal?.aborted) break;
+      const season = type === 'tv' ? seasonOf(v.titleNorm) : null;
+      const search = async (withYear: boolean) => {
+        const yearParam = withYear && v.year != null && (season == null || season === 1) ? v.year : undefined;
+        const r = await this.api<{ results?: SearchResult[] }>(`/search/${type}`, {
+          query,
+          ...(type === 'movie' ? { year: yearParam } : { first_air_date_year: yearParam }),
+        });
+        await sleep(this.delayMs, signal);
+        return r.results ?? [];
+      };
+
+      let results = await search(true);
+      if (results.length === 0 && v.year != null && !signal?.aborted) results = await search(false);
+
+      const scored = results.slice(0, 10).map((r) => {
+        const titles = [r.name, r.original_name, r.title, r.original_title].filter((x): x is string => !!x);
+        const sim = Math.max(0, ...titles.flatMap((t) => names.map((n) => titleSimilarity(n, t))));
+        const ry = yearOf(r.first_air_date ?? r.release_date);
+        // 第 2 季以后：剧集首播年份早于这一季
+        const yearOk =
+          v.year == null || ry == null || (season != null && season > 1 ? ry <= v.year : Math.abs(ry - v.year) <= 1);
+        return { r, sim, yearOk };
       });
-      await sleep(this.delayMs, signal);
-      return r.results ?? [];
-    };
+      const best = scored.find((s) => s.sim === 1 && s.yearOk) ?? scored.find((s) => s.sim >= 0.85 && s.yearOk);
+      if (best) {
+        chosen = { type, season, id: best.r.id };
+        break;
+      }
+    }
 
-    let results = await search(true);
-    if (results.length === 0 && v.year != null && !signal?.aborted) results = await search(false);
-
-    const scored = results.slice(0, 10).map((r) => {
-      const titles = [r.name, r.original_name, r.title, r.original_title].filter((x): x is string => !!x);
-      const sim = Math.max(0, ...titles.flatMap((t) => names.map((n) => titleSimilarity(n, t))));
-      const ry = yearOf(r.first_air_date ?? r.release_date);
-      // 第 2 季以后：剧集首播年份早于这一季
-      const yearOk =
-        v.year == null || ry == null || (season != null && season > 1 ? ry <= v.year : Math.abs(ry - v.year) <= 1);
-      return { r, sim, yearOk };
-    });
-    const best = scored.find((s) => s.sim === 1 && s.yearOk) ?? scored.find((s) => s.sim >= 0.85 && s.yearOk);
-    if (!best) {
+    if (!chosen) {
       await this.db
         .update(videos)
         .set({ tmdbStatus: 'none', tmdbSyncedAt: new Date(this.now()) })
@@ -338,7 +358,7 @@ export class TmdbService {
       return 'none';
     }
     try {
-      await this.sync(v.id, best.r.id, type, season, 'matched', v.year, signal);
+      await this.sync(v.id, chosen.id, chosen.type, chosen.season, 'matched', v.year, signal);
     } catch (e) {
       if (e instanceof TmdbError && !e.fatal) {
         await this.db
