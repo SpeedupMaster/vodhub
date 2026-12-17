@@ -87,7 +87,7 @@ onBeforeUnmount(() => {
       title="站内通知"
       @click="toggle"
     >
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" />
         <path d="M10 20a2 2 0 0 0 4 0" />
       </svg>
@@ -95,7 +95,8 @@ onBeforeUnmount(() => {
     </button>
 
     <!-- Desktop Popover -->
-    <section v-if="open && !isMobile" class="pop" role="dialog" aria-label="站内通知">
+    <Transition name="bell-pop">
+      <section v-if="open && !isMobile" class="pop" role="dialog" aria-label="站内通知">
       <div class="pop-head">
         <h3>
           站内通知
@@ -123,7 +124,8 @@ onBeforeUnmount(() => {
       <div class="pop-foot">
         <RouterLink to="/settings" class="foot-link" @click="close">推送渠道与免打扰设置 →</RouterLink>
       </div>
-    </section>
+      </section>
+    </Transition>
 
     <!-- Mobile Half-Screen Bottom Sheet -->
     <Teleport to="body">
@@ -173,35 +175,70 @@ onBeforeUnmount(() => {
   width: 36px;
   height: 36px;
   border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text-2);
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+  padding: 0;
+  transition:
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    background-color var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
 }
-.bell-btn:hover,
+.bell-btn:hover {
+  background: rgb(var(--ink-rgb) / 0.065);
+  color: var(--text);
+}
+.bell-btn:active {
+  transform: scale(0.96);
+}
 .bell-btn.open {
-  border-color: var(--accent-border);
-  background: var(--surface-2);
+  border-color: var(--line);
+  background: rgb(var(--ink-rgb) / 0.1);
   color: var(--text);
 }
 .bell-badge {
   position: absolute;
-  top: -4px;
-  right: -4px;
-  min-width: 18px;
-  height: 18px;
+  top: 1px;
+  right: 1px;
+  min-width: 16px;
+  height: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-text);
   color: var(--accent-ink);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
-  line-height: 18px;
-  text-align: center;
-  box-shadow: 0 0 0 2px var(--bg);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  box-shadow: 0 0 0 1.5px rgb(var(--bg-rgb) / 0.92);
+  pointer-events: none;
+}
+
+.bell-pop-enter-active {
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.bell-pop-leave-active {
+  transition: opacity 110ms ease;
+}
+.bell-pop-enter-from {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+.bell-pop-leave-to {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bell-pop-enter-active,
+  .bell-pop-leave-active {
+    transition: none;
+  }
 }
 
 .pop {

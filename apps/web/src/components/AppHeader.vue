@@ -2,8 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api.ts';
+import { avatarInitial, roleLabel } from '../lib/accountSettings.ts';
 import { stopWatchUnread, watchUnread } from '../lib/inbox.ts';
-import { canInstall, canPromptInstall, triggerInstall } from '../lib/pwa.ts';
+import { canInstall, triggerInstall } from '../lib/pwa.ts';
 import { isAdmin, me, user } from '../lib/session.ts';
 import BrandMark from './BrandMark.vue';
 import NotificationBell from './NotificationBell.vue';
@@ -24,6 +25,8 @@ const scrolled = ref(false);
 const mobileSearchOpen = ref(false);
 const mobileMenuOpen = ref(false);
 const mobileMenuWrap = ref<HTMLElement | null>(null);
+const userMenuOpen = ref(false);
+const userMenuWrap = ref<HTMLElement | null>(null);
 
 watch(
   () => route.query.q,
@@ -36,6 +39,7 @@ watch(
   () => {
     mobileSearchOpen.value = false;
     mobileMenuOpen.value = false;
+    userMenuOpen.value = false;
   },
 );
 
@@ -52,11 +56,21 @@ const visibleNav = computed(() => {
   return nav.filter((n) => !hidden.includes(n.to.replace('/browse/', '')));
 });
 
-const isMyRoute = computed(() =>
-  ['/following', '/favorites', '/stats', '/settings', '/calendar', '/account'].some(
-    (p) => route.path === p || route.path.startsWith(`${p}/`),
-  ),
-);
+const showUserMenu = computed(() => Boolean(me.value?.authRequired && user.value));
+const userInitial = computed(() => (user.value ? avatarInitial(user.value.displayName, user.value.username) : '?'));
+const userRoleBadge = computed(() => {
+  const u = user.value;
+  if (!u || (!u.owner && u.role !== 'admin')) return '';
+  const label = roleLabel(u);
+  return label === u.displayName ? '' : label;
+});
+
+const isMyRoute = computed(() => {
+  const paths = showUserMenu.value
+    ? ['/following', '/favorites', '/stats', '/settings', '/calendar']
+    : ['/following', '/favorites', '/stats', '/settings', '/calendar', '/account'];
+  return paths.some((p) => route.path === p || route.path.startsWith(`${p}/`));
+});
 
 function submit() {
   const v = q.value.trim();
@@ -86,15 +100,22 @@ function toggleMobileMenu() {
   mobileMenuOpen.value = !mobileMenuOpen.value;
 }
 
+function toggleUserMenu() {
+  userMenuOpen.value = !userMenuOpen.value;
+}
+
 function onScroll() {
   scrolled.value = window.scrollY > 36;
 }
 
-function onDocClick(e: MouseEvent) {
-  if (!mobileMenuOpen.value) return;
+function onDocPointerDown(e: MouseEvent) {
   const target = e.target as Node | null;
-  if (mobileMenuWrap.value && target && !mobileMenuWrap.value.contains(target)) {
+  if (!target) return;
+  if (mobileMenuOpen.value && mobileMenuWrap.value && !mobileMenuWrap.value.contains(target)) {
     mobileMenuOpen.value = false;
+  }
+  if (userMenuOpen.value && userMenuWrap.value && !userMenuWrap.value.contains(target)) {
+    userMenuOpen.value = false;
   }
 }
 
@@ -102,6 +123,7 @@ function onGlobalKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     if (mobileMenuOpen.value) mobileMenuOpen.value = false;
     if (mobileSearchOpen.value) mobileSearchOpen.value = false;
+    if (userMenuOpen.value) userMenuOpen.value = false;
     return;
   }
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -140,7 +162,7 @@ watch(
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKey);
   window.addEventListener('scroll', onScroll, { passive: true });
-  document.addEventListener('click', onDocClick);
+  document.addEventListener('mousedown', onDocPointerDown);
   if (props.homeRoute) onScroll();
 });
 
@@ -148,11 +170,12 @@ onBeforeUnmount(() => {
   stopWatchUnread();
   window.removeEventListener('keydown', onGlobalKey);
   window.removeEventListener('scroll', onScroll);
-  document.removeEventListener('click', onDocClick);
+  document.removeEventListener('mousedown', onDocPointerDown);
 });
 
 async function logout() {
   mobileMenuOpen.value = false;
+  userMenuOpen.value = false;
   await api.logout().catch(() => {});
   location.assign('/login');
 }
@@ -211,31 +234,118 @@ function onInstallClick() {
       </form>
 
       <div class="tools">
-        <RouterLink to="/following" class="nav-link" :class="{ on: isMyRoute }">我的追剧</RouterLink>
-        <RouterLink to="/history" class="nav-link" :class="{ on: route.path === '/history' }">观看记录</RouterLink>
-        <RouterLink v-if="isAdmin" to="/admin" class="nav-link" :class="{ on: route.path.startsWith('/admin') }">管理</RouterLink>
-        <button
-          v-if="canPromptInstall"
-          type="button"
-          class="nav-link install-btn"
-          title="将 VodHub 安装为独立桌面应用"
-          @click="onInstallClick"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3v12" />
-            <path d="m7 10 5 5 5-5" />
-            <path d="M5 20h14" />
-          </svg>
-          <span>安装应用</span>
-        </button>
-        <NotificationBell v-if="canNotify" />
-        <template v-if="me?.authRequired && user">
-          <RouterLink to="/account" class="nav-link who" :class="{ on: route.path === '/account' }" :title="`账号：${user.username}`">
-            <span class="avatar" aria-hidden="true">{{ user.displayName.slice(0, 1).toUpperCase() }}</span>
-            <span class="who-name">{{ user.displayName }}</span>
+        <nav class="tools-nav" aria-label="快捷导航">
+          <RouterLink
+            to="/following"
+            class="nav-link"
+            :class="{ on: isMyRoute }"
+            :aria-current="isMyRoute ? 'page' : undefined"
+          >
+            我的追剧
           </RouterLink>
-          <button class="nav-link plain" type="button" @click="logout">退出</button>
-        </template>
+          <RouterLink
+            to="/history"
+            class="nav-link"
+            :class="{ on: route.path === '/history' }"
+            :aria-current="route.path === '/history' ? 'page' : undefined"
+          >
+            观看记录
+          </RouterLink>
+          <RouterLink
+            v-if="isAdmin"
+            to="/admin"
+            class="nav-link"
+            :class="{ on: route.path.startsWith('/admin') }"
+            :aria-current="route.path.startsWith('/admin') ? 'page' : undefined"
+          >
+            管理
+          </RouterLink>
+        </nav>
+
+        <span v-if="canNotify || showUserMenu" class="tools-sep" aria-hidden="true" />
+
+        <div v-if="canNotify || showUserMenu" class="tools-util">
+          <NotificationBell v-if="canNotify" />
+
+          <div v-if="showUserMenu && user" ref="userMenuWrap" class="user-menu-wrap">
+            <button
+              type="button"
+              class="user-btn"
+              :class="{ open: userMenuOpen, on: route.path === '/account' }"
+              aria-haspopup="menu"
+              :aria-expanded="userMenuOpen"
+              :aria-label="`账号菜单：${user.displayName}`"
+              :title="`账号：${user.username}`"
+              @click="toggleUserMenu"
+            >
+              <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
+              <span class="who-name">{{ user.displayName }}</span>
+              <svg
+                class="user-caret"
+                width="13"
+                height="13"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4.5 6.25 8 9.75l3.5-3.5" />
+              </svg>
+            </button>
+
+            <Transition name="mob-pop">
+              <div v-if="userMenuOpen" class="user-pop" role="menu" aria-label="账号菜单">
+                <div class="user-pop-head">
+                  <span class="avatar lg" aria-hidden="true">{{ userInitial }}</span>
+                  <div class="user-pop-meta">
+                    <div class="user-pop-row">
+                      <span class="user-pop-name">{{ user.displayName }}</span>
+                      <span v-if="userRoleBadge" class="user-role-tag">{{ userRoleBadge }}</span>
+                    </div>
+                    <span class="user-pop-sub mono">{{ user.username }}</span>
+                  </div>
+                </div>
+                <div class="user-pop-list">
+                  <RouterLink
+                    to="/account"
+                    class="user-pop-item"
+                    :class="{ on: route.path === '/account' }"
+                    role="menuitem"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="8" r="4" />
+                      <path d="M5 20a7 7 0 0 1 14 0" />
+                    </svg>
+                    <span>账号设置</span>
+                  </RouterLink>
+                  <RouterLink
+                    to="/settings"
+                    class="user-pop-item"
+                    :class="{ on: route.path === '/settings' }"
+                    role="menuitem"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4" />
+                    </svg>
+                    <span>推送与通知</span>
+                  </RouterLink>
+                  <div class="user-pop-sep" role="separator" />
+                  <button type="button" class="user-pop-item danger" role="menuitem" @click="logout">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                      <path d="m16 17 5-5-5-5" />
+                      <path d="M21 12H9" />
+                    </svg>
+                    <span>退出登录</span>
+                  </button>
+                </div>
+              </div>
+            </Transition>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -274,7 +384,7 @@ function onInstallClick() {
               :aria-expanded="mobileMenuOpen"
               @click.stop="toggleMobileMenu"
             >
-              <span v-if="me?.authRequired && user" class="mob-avatar">{{ user.displayName.slice(0, 1).toUpperCase() }}</span>
+              <span v-if="showUserMenu && user" class="mob-avatar">{{ userInitial }}</span>
               <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="8" r="4" />
                 <path d="M4 20c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5" />
@@ -283,8 +393,8 @@ function onInstallClick() {
 
             <Transition name="mob-pop">
               <nav v-if="mobileMenuOpen" class="mob-menu" role="menu" aria-label="快捷入口">
-                <div v-if="me?.authRequired && user" class="mob-menu-user">
-                  <span class="avatar" aria-hidden="true">{{ user.displayName.slice(0, 1).toUpperCase() }}</span>
+                <div v-if="showUserMenu && user" class="mob-menu-user">
+                  <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
                   <div class="mob-user-meta">
                     <span class="mob-user-name">{{ user.displayName }}</span>
                     <span class="mob-user-sub mono">{{ user.username }}</span>
@@ -371,6 +481,16 @@ function onInstallClick() {
   background: var(--surface-0);
   border-color: var(--accent-text);
 }
+.header.home-overlay .user-btn {
+  background: rgb(var(--bg-rgb) / 0.48);
+  border-color: rgb(var(--ink-rgb) / 0.16);
+  backdrop-filter: blur(10px);
+}
+.header.home-overlay .user-btn:hover,
+.header.home-overlay .user-btn.open {
+  background: rgb(var(--bg-rgb) / 0.72);
+  border-color: rgb(var(--ink-rgb) / 0.24);
+}
 
 .bar {
   display: flex;
@@ -391,50 +511,43 @@ function onInstallClick() {
 .logo-text { font-size: 20px; color: var(--text); letter-spacing: -0.015em; }
 .logo-text.sm { font-size: 18px; }
 
-.nav, .tools { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.nav { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
 .nav-link {
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 0 11px;
+  height: 36px;
+  padding: 0 12px;
   color: var(--text-2);
   border-radius: var(--r-sm);
   font-size: 14px;
-  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+  white-space: nowrap;
+  transition:
+    color var(--t-fast) var(--ease),
+    background-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
 }
 .nav-link:hover { color: var(--text); background: rgb(var(--ink-rgb) / 0.055); }
-.nav-link.on { color: var(--text); font-weight: 600; background: rgb(var(--ink-rgb) / 0.075); }
-.nav-link.on::after {
-  content: '';
-  position: absolute;
-  left: 11px;
-  right: 11px;
-  bottom: 2px;
-  height: 2px;
-  border-radius: 99px;
-  background: var(--accent-text);
+.nav-link:active { transform: scale(0.97); }
+.nav-link.on {
+  color: var(--text);
+  font-weight: 600;
+  background: rgb(var(--ink-rgb) / 0.085);
+  box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.09);
+}
+.nav-link.on:hover {
+  background: rgb(var(--ink-rgb) / 0.105);
 }
 
-.plain { background: none; border: 0; cursor: pointer; }
-.install-btn {
-  gap: 5px;
-  border: 1px solid var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  cursor: pointer;
-}
-.install-btn:hover {
-  background: rgb(var(--accent-rgb) / 0.22);
-  color: var(--accent-text-hover);
-}
-.who { gap: 7px; }
 .avatar {
   width: 24px;
   height: 24px;
   border-radius: 999px;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
   color: var(--accent-text);
@@ -442,7 +555,17 @@ function onInstallClick() {
   font-weight: 700;
   flex: none;
 }
-.who-name { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avatar.lg {
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+.who-name {
+  max-width: 7.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .search {
   flex: 1;
@@ -512,8 +635,167 @@ function onInstallClick() {
 }
 .clear-btn:hover { background: var(--surface-3); color: var(--text); }
 
-.tools { margin-left: auto; }
-.tools :deep(.bell-wrap) { margin-left: 6px; }
+.tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.tools-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tools-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 10px;
+  flex: none;
+}
+.tools-util {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.user-menu-wrap { position: relative; }
+.user-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 10px 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: rgb(var(--ink-rgb) / 0.04);
+  color: var(--text-2);
+  font-size: 13.5px;
+  cursor: pointer;
+  transition:
+    color var(--t-fast) var(--ease),
+    background-color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
+}
+.user-btn:hover,
+.user-btn.open {
+  background: rgb(var(--ink-rgb) / 0.085);
+  border-color: var(--line);
+  color: var(--text);
+}
+.user-btn:active { transform: scale(0.97); }
+.user-btn.on {
+  border-color: var(--accent-border);
+  background: rgb(var(--accent-rgb) / 0.1);
+  color: var(--text);
+}
+.user-caret {
+  color: var(--text-3);
+  flex: none;
+  margin-left: -2px;
+  transition: transform var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.user-btn:hover .user-caret,
+.user-btn.open .user-caret {
+  color: var(--text-2);
+}
+.user-btn.open .user-caret {
+  transform: rotate(180deg);
+}
+
+.user-pop {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 212px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-lg), var(--rim);
+  overflow: hidden;
+  z-index: 60;
+}
+.user-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--surface-0);
+  border-bottom: 1px solid var(--line-soft);
+}
+.user-pop-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.3;
+}
+.user-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.user-pop-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-role-tag {
+  flex: none;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+}
+.user-pop-sub {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-pop-list {
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.user-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.user-pop-item svg { flex: none; color: var(--text-3); transition: color var(--t-fast) var(--ease); }
+.user-pop-item:hover { background: var(--surface-2); color: var(--text); }
+.user-pop-item:hover svg { color: var(--text-2); }
+.user-pop-item.on { background: rgb(var(--ink-rgb) / 0.075); color: var(--text); font-weight: 600; }
+.user-pop-item.on svg { color: var(--accent-text); }
+.user-pop-item.danger { color: var(--bad-text); }
+.user-pop-item.danger svg { color: var(--bad-text); opacity: 0.85; }
+.user-pop-item.danger:hover { background: var(--bad-soft); color: var(--bad-text); }
+.user-pop-item.danger:hover svg { color: var(--bad-text); opacity: 1; }
+.user-pop-sep { height: 1px; background: var(--line-soft); margin: 4px 6px; }
 
 /* Mobile home compact header (only visible on homeRoute <= 760px) */
 .mobile-home-shell { display: none; }
@@ -675,7 +957,21 @@ function onInstallClick() {
   .search-kbd { display: none; }
   .nav { order: 4; flex-basis: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; margin: 0 -14px; padding: 0 14px; }
   .nav-link { flex: none; }
-  .who-name { display: none; }
+  .tools-sep { margin: 0 6px; }
+  .who-name, .user-caret { display: none; }
+  .user-btn {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
+    border-color: transparent;
+  }
+  .user-btn .avatar { width: 26px; height: 26px; font-size: 12px; }
+}
+@media (max-width: 520px) {
+  .tools { width: 100%; margin-left: 0; justify-content: space-between; }
+  .tools-nav .nav-link { padding: 0 9px; font-size: 13.5px; }
+  .tools-sep { display: none; }
 }
 @media (max-width: 760px) {
   .header.home-route .bar { display: none; }
