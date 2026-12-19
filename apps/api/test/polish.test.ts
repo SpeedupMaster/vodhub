@@ -382,6 +382,25 @@ describe('更新日历', () => {
     const all = (await json('GET', '/api/calendar?scope=all&offset=-1')).body;
     expect(all.scope).toBe('all');
     expect(all.days.flatMap((d: { entries: unknown[] }) => d.entries).length).toBeGreaterThan(0);
+
+    // 全站视图本周与下周（包含未来排期候选查询路径）
+    const allNow = await json('GET', '/api/calendar?scope=all&offset=0');
+    expect(allNow.status).toBe(200);
+    const allNext = await json('GET', '/api/calendar?scope=all&offset=1');
+    expect(allNext.status).toBe(200);
+    const allWeeks = [allNow.body, allNext.body];
+    expect(
+      allWeeks
+        .flatMap((w: { days: { date: string; entries: { video: { id: number }; kind: string }[] }[] }) => w.days)
+        .find((d) => d.date === futureDate)
+        ?.entries.find((e) => e.video.id === tmdbShow),
+    ).toMatchObject({ kind: 'aired', ep: 3 });
+    expect(
+      allNext.body.days
+        .find((d: { weekday: number }) => d.weekday === today.weekday)
+        ?.entries.find((e: { video: { id: number } }) => e.video.id === weekly),
+    ).toMatchObject({ kind: 'expected' });
+
     expect((await json('GET', '/api/calendar?offset=9')).status).toBe(400);
   });
 });

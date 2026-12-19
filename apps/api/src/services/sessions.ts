@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { SessionItem } from '@vodhub/shared';
 import { deviceLabel } from '@vodhub/shared';
-import { and, desc, eq, lt, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, lt, ne, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { userSessions, users } from '../db/schema.ts';
 import { TtlLruCache } from '../lib/lru.ts';
@@ -81,7 +81,7 @@ export class SessionsService {
       .where(
         and(
           eq(userSessions.userKey, userKey),
-          sql`${userSessions.createdAt} > ${new Date(this.now() - SESSION_DAYS * 86400_000)}`,
+          gt(userSessions.createdAt, new Date(this.now() - SESSION_DAYS * 86400_000)),
         ),
       )
       .orderBy(desc(userSessions.lastSeenAt));

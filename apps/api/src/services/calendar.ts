@@ -97,6 +97,7 @@ export class CalendarService {
 
     // 2. 未来播出：TMDB 排期 + 规律推测，只看未完结的剧
     const future = days.filter((d) => d.date >= today);
+    const patternSince = new Date(now.getTime() - PATTERN_WEEKS * 7 * DAY);
     const candidates = future.length
       ? await this.db
           .select({ id: videos.id, airDates: videos.airDates, latestEp: videos.latestEp })
@@ -106,7 +107,10 @@ export class CalendarService {
               eq(videos.isFinished, false),
               scope === 'following'
                 ? inFollowed(videos.id)
-                : sql`(${videos.airDates} is not null or ${videos.id} in (select ${episodeUpdates.videoId} from ${episodeUpdates} where ${episodeUpdates.at} >= ${new Date(now.getTime() - PATTERN_WEEKS * 7 * DAY)}))`,
+                : or(
+                    isNotNull(videos.airDates),
+                    sql`${videos.id} in (select ${episodeUpdates.videoId} from ${episodeUpdates} where ${gte(episodeUpdates.at, patternSince)})`,
+                  ),
               scope === 'all' ? visible(videos.id) : undefined,
             ),
           )
@@ -123,7 +127,6 @@ export class CalendarService {
       } else noSchedule.push(v);
     }
     if (noSchedule.length) {
-      const since = new Date(now.getTime() - PATTERN_WEEKS * 7 * DAY);
       const hist: { videoId: number; wd: number; n: number }[] = [];
       for (const batch of chunk(noSchedule.map((v) => v.id))) {
         const part = await this.db
@@ -133,7 +136,7 @@ export class CalendarService {
             n: sql<number>`count(distinct date_trunc('day', ${episodeUpdates.at} at time zone ${tz}))::int`,
           })
           .from(episodeUpdates)
-          .where(and(gte(episodeUpdates.at, since), inArray(episodeUpdates.videoId, batch)))
+          .where(and(gte(episodeUpdates.at, patternSince), inArray(episodeUpdates.videoId, batch)))
           .groupBy(episodeUpdates.videoId, sql`2`);
         hist.push(...part);
       }
