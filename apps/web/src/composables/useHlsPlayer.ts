@@ -8,12 +8,15 @@ import { handlePlayerKeydown } from '../lib/playerShortcuts.ts';
 import { isInIntroWindow } from '../lib/playMode.ts';
 import { findNearbyBufferedStart, isTimeBuffered } from '../lib/pts.ts';
 import { usePlayerViewport } from './usePlayerViewport.ts';
+import { useToast } from './useToast.ts';
 
 /** 首帧超时：超过这个时间还没加载出画面，就换下一条线路 */
 const FIRST_FRAME_TIMEOUT_MS = 15_000;
 const SAVE_INTERVAL_MS = 15_000;
 /** 连续缓冲超过这个时长，提示是否有更快的可用线路 */
 const STALL_SUGGEST_MS = 6_000;
+/** 自动切线横幅自动消失时长（支持手动点击关闭） */
+export const SWITCH_NOTICE_MS = 10_000;
 
 export interface LineFailure {
   lineId: number;
@@ -52,7 +55,11 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
   const candIdx = ref(0);
   const state = ref<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   const failures = ref<LineFailure[]>([]);
-  const switchedNotice = ref('');
+  const {
+    message: switchedNotice,
+    show: showSwitchedNotice,
+    clear: dismissSwitchedNotice,
+  } = useToast(SWITCH_NOTICE_MS);
   const hls = shallowRef<Hls | null>(null);
   /** 已经因代理失败而改走原始地址的候选（按下标） */
   const rawFallback = ref(new Set<number>());
@@ -180,7 +187,7 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     pos.value = 0;
     dur.value = 0;
     failures.value = [];
-    switchedNotice.value = '';
+    dismissSwitchedNotice();
     rawFallback.value = new Set();
     introDone = false;
     introUndone.value = false;
@@ -258,7 +265,7 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     if (usesProxy(candIdx.value)) {
       saveSpeed(speedKey(c.sourceId, true), 0);
       rawFallback.value = new Set(rawFallback.value).add(candIdx.value);
-      switchedNotice.value = `${c.label} 经去广告代理加载失败（${reason}），已改用原始地址重试`;
+      showSwitchedNotice(`${c.label} 经去广告代理加载失败（${reason}），已改用原始地址重试`);
       start(candIdx.value, resumeAt);
       return;
     }
@@ -273,7 +280,7 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     const order = all.map((_, k) => (candIdx.value + 1 + k) % all.length);
     const next = order.find((k) => !failed.has(all[k]!.lineId)) ?? -1;
     if (next >= 0) {
-      switchedNotice.value = `${c.label} 无法播放（${reason}），已自动切换到 ${opts.info.value!.candidates[next]!.label}`;
+      showSwitchedNotice(`${c.label} 无法播放（${reason}），已自动切换到 ${opts.info.value!.candidates[next]!.label}`);
       start(next, resumeAt);
     } else {
       teardown();
@@ -375,14 +382,14 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     save();
     opts.onCancelCountdown();
     failures.value = [];
-    switchedNotice.value = '';
+    dismissSwitchedNotice();
     const at = videoEl.value?.currentTime ?? 0;
     start(i, at > 1 ? at : pendingStart);
   }
 
   function retry() {
     failures.value = [];
-    switchedNotice.value = '';
+    dismissSwitchedNotice();
     rawFallback.value = new Set();
     state.value = 'idle';
     start(0, opts.info.value?.resumeSec ?? 0);
@@ -691,6 +698,8 @@ export function useHlsPlayer(opts: UseHlsPlayerOptions) {
     state,
     failures,
     switchedNotice,
+    showSwitchedNotice,
+    dismissSwitchedNotice,
     pos,
     dur,
     resumeFrom,

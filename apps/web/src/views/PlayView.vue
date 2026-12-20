@@ -162,6 +162,8 @@ const {
   state,
   failures,
   switchedNotice,
+  showSwitchedNotice,
+  dismissSwitchedNotice,
   pos,
   dur,
   resumeFrom,
@@ -311,7 +313,7 @@ async function triggerAutoProbe(currentBps: number) {
   player.pick(best.index);
   preferred.value = best.candidate.lineId;
   const msg = `${prevLabel}较慢${prevSpeed}，已自动切换至 ${best.candidate.label}（${speedText(best.bytesPerSec)}）`;
-  switchedNotice.value = msg;
+  showSwitchedNotice(msg);
   showToast(msg);
 }
 
@@ -792,10 +794,13 @@ onBeforeUnmount(() => {
 
     <!-- 剧场下方：全宽影院单栏流（彻底消灭左下留白，零广告徽章，零常驻设置卡片） -->
     <main v-if="info" class="container below-full">
-      <p v-if="switchedNotice" class="notice" role="status">
-        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h13l-3-3M20 17H7l3 3" /></svg>
-        {{ switchedNotice }}
-      </p>
+      <div v-if="switchedNotice" class="notice" role="status">
+        <svg class="notice-ico" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h13l-3-3M20 17H7l3 3" /></svg>
+        <span class="notice-text">{{ switchedNotice }}</span>
+        <button type="button" class="notice-close" aria-label="关闭提示" title="关闭提示" @click="dismissSwitchedNotice">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
 
       <PlayVideoInfo
         :info="info"
@@ -938,7 +943,25 @@ onBeforeUnmount(() => {
   width: min(344px, calc(100% - 32px));
 }
 
-.notice { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent-text); font-size: 13px; }
+.notice { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 8px 6px 12px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent-text); font-size: 13px; }
+.notice-ico { flex: none; }
+.notice-text { flex: 1; min-width: 0; }
+.notice-close {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: currentColor;
+  opacity: 0.72;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+}
+.notice-close:hover { background: rgb(var(--accent-rgb) / 0.16); opacity: 1; }
+.notice-close:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; opacity: 1; }
 
 /* 下方全宽影院单栏流 */
 .below-full {

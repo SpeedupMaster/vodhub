@@ -1,4 +1,4 @@
-import { onBeforeUnmount, type Ref, ref } from 'vue';
+import { onScopeDispose, type Ref, ref } from 'vue';
 
 export interface ToastController {
   message: Ref<string>;
@@ -6,7 +6,7 @@ export interface ToastController {
   clear: () => void;
 }
 
-/** 统一轻提示状态管理（组件卸载时自动清理定时器） */
+/** 统一轻提示状态管理（组件卸载或作用域销毁时自动清理定时器） */
 export function useToast(defaultMs = 3800): ToastController {
   const message = ref('');
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -26,8 +26,9 @@ export function useToast(defaultMs = 3800): ToastController {
     }, ms);
   }
 
-  onBeforeUnmount(() => {
+  onScopeDispose(() => {
     clearTimeout(timer);
+    timer = undefined;
   });
 
   return { message, show, clear };
