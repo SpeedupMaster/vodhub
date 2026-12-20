@@ -19,10 +19,11 @@ RUN pnpm build \
  && cp -r apps/web/dist/. /out/web/
 
 # ---- 运行 ----
-FROM alpine:3.22
-# nodejs：Alpine 官方动态链接 Node 22 LTS（不含 npm/yarn/corepack/头文件）
+# 跟踪 Alpine 3 最新稳定分支，确保 postgresql-client 的 pg_dump 主版本不落后于外部 PostgreSQL 服务端
+FROM alpine:3
+# nodejs：Alpine 官方动态链接当前 Node LTS（不含 npm/yarn/corepack/头文件）
 # tzdata：使 TZ=Asia/Shanghai 对系统时区与每日备份钟点生效
-# postgresql-client：提供 pg_dump，用于外部 PostgreSQL 每日备份
+# postgresql-client：提供最新主版本 pg_dump，向下兼容外部 PostgreSQL 服务端每日备份
 RUN apk add --no-cache nodejs tzdata postgresql-client \
  && addgroup -g 1000 -S node \
  && adduser -u 1000 -S node -G node \
