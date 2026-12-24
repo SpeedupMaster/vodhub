@@ -118,15 +118,71 @@ describe('analyzeAds', () => {
     expect(report.removedSegments).toBe(0);
   });
 
-  it('首段和末段只在自定义规则命中时才删，且只删命中的分片', () => {
-    const p = media(m3u8(ad(3), DISC, main(0, 200), DISC, ad(2)));
-    expect(analyzeAds(p).removedSegments).toBe(0);
-    const withRule = analyzeAds(p, {
+  it('首尾短广告（异域异目录）可直接移除，长首尾段或同域非重复首尾段仍受保护', () => {
+    // 1. 异域异目录、未重复的短片头/片尾广告（<= 60s）也会被移除，并清理开头的 DISCONTINUITY
+    const shortEdge = media(
+      m3u8(ad(3, 'https://ad.example.net/pre/'), DISC, main(0, 200), DISC, ad(2, 'https://ad.example.net/post/')),
+    );
+    const { text, report } = filterMediaPlaylist(shortEdge);
+    expect(report.groups[0]!.removed).toEqual([0, 1, 2]);
+    expect(report.groups[2]!.removed).toEqual([203, 204]);
+    expect(report.removedGroups).toBe(2);
+    expect(report.removedSegments).toBe(5);
+    expect(text).not.toContain('ad.example.net');
+    expect(text).not.toMatch(/#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-DISCONTINUITY/);
+
+    // 2. 同域不同目录、未重复的首尾段（如片头/片尾）保持受保护，不误删
+    const sameHostEdge = media(m3u8(ad(4, '/intro/'), DISC, main(0, 200), DISC, ad(4, '/outro/')));
+    expect(analyzeAds(sameHostEdge).removedSegments).toBe(0);
+
+    // 3. 异域异目录但超过 60s 且未重复的首尾段（如分卷/长片头）受首尾保护，只有自定义规则能删
+    const longEdge = media(
+      m3u8(ad(25, 'https://ad.example.net/p1/'), DISC, main(0, 400), DISC, ad(25, 'https://ad.example.net/p2/')),
+    );
+    const longReport = analyzeAds(longEdge);
+    expect(longReport.groups[0]!.score).toBeGreaterThanOrEqual(60);
+    expect(longReport.removedSegments).toBe(0);
+    const withRule = analyzeAds(longEdge, {
       rules: [{ id: 1, name: '广告域名', kind: 'host', pattern: 'example.net', points: 100 }],
     });
-    expect(withRule.groups[0]!.removed).toEqual([0, 1, 2]);
-    expect(withRule.groups[2]!.removed).toEqual([203, 204]);
+    expect(withRule.groups[0]!.removed).toHaveLength(25);
+    expect(withRule.groups[2]!.removed).toHaveLength(25);
     expect(withRule.groups[0]!.hits[0]).toMatchObject({ rule: 'C1', detail: '广告域名' });
+  });
+
+  it('片内重复出现的广告段命中 R6，同域片尾/片头重复广告也能移除', () => {
+    // 模拟 ikun / 魔都同域重复广告：片头、片中、片尾插入完全相同的 6 个分片，且正片时长不固定（无 R2/R4/R5）
+    const sameHostAd = [
+      '#EXTINF:3.000,',
+      'https://cdn.example.com/20261119/AdClip01/10000kb/hls/a1.ts',
+      '#EXTINF:3.000,',
+      'https://cdn.example.com/20261119/AdClip01/10000kb/hls/a2.ts',
+      '#EXTINF:5.000,',
+      'https://cdn.example.com/20261119/AdClip01/10000kb/hls/a3.ts',
+      '#EXTINF:3.000,',
+      'https://cdn.example.com/20261119/AdClip01/10000kb/hls/a4.ts',
+      '#EXTINF:3.000,',
+      'https://cdn.example.com/20261119/AdClip01/10000kb/hls/a5.ts',
+      '#EXTINF:0.640,',
+      'https://cdn.example.com/20261119/AdClip01/10000kb/hls/a6.ts',
+    ];
+    const variedMain = (from: number, to: number) => {
+      const durs = ['2.500', '3.000', '4.500', '5.000'];
+      const out: string[] = [];
+      for (let i = from; i < to; i++)
+        out.push(`#EXTINF:${durs[i % durs.length]},`, `hash_${(i * 17 + 3).toString(16)}z.ts`);
+      return out;
+    };
+    const p = media(
+      m3u8(sameHostAd, DISC, variedMain(0, 60), DISC, sameHostAd, DISC, variedMain(60, 120), DISC, sameHostAd),
+    );
+    const report = analyzeAds(p);
+    expect(report.groups[0]!.hits.map((h) => h.rule)).toEqual(['R1', 'R6']);
+    expect(report.groups[2]!.hits.map((h) => h.rule)).toEqual(['R1', 'R3', 'R6']);
+    expect(report.groups[4]!.hits.map((h) => h.rule)).toEqual(['R1', 'R6']);
+    expect(report.removedGroups).toBe(3);
+    expect(report.removedSegments).toBe(18);
+    expect(report.skipped).toBeNull();
   });
 
   it('没有 DISCONTINUITY 时只有自定义规则生效', () => {
@@ -152,8 +208,16 @@ describe('analyzeAds', () => {
     });
     expect(sumSingle.removedSegments).toBe(1);
 
-    // 2. 首末段：单条 20 分规则不删除，累计 >= 60 才删除
-    const edge = media(m3u8(ad(2), DISC, main(0, 200), DISC, ad(2)));
+    // 2. 受首尾保护的长首末段（未重复）：单条 20 分规则不删除，累计 >= 60 才删除
+    const edge = media(
+      m3u8(
+        ad(25, 'https://ad.example.net/ad/v3/p1/'),
+        DISC,
+        main(0, 500),
+        DISC,
+        ad(25, 'https://ad.example.net/ad/v3/p2/'),
+      ),
+    );
     const lowEdge = analyzeAds(edge, {
       rules: [{ id: 12, name: '低分域名', kind: 'host', pattern: 'example.net', points: 20 }],
     });
@@ -164,13 +228,20 @@ describe('analyzeAds', () => {
         { id: 13, name: '路径', kind: 'path', pattern: '/ad/v3/', points: 30 },
       ],
     });
-    expect(sumEdge.removedSegments).toBe(4);
+    expect(sumEdge.removedSegments).toBe(50);
   });
 
-  it('移除比例过高时判定异常，不过滤', () => {
-    const p = media(m3u8(main(0, 20), DISC, ad(10), DISC, main(20, 40)));
+  it('短剧/动漫插片头片中片尾广告（约 12%）正常过滤，移除比例超过 20% 判定异常不过滤', () => {
+    // 约 450s 短集插 3 段 18s 广告（54 / 454 ≈ 11.9%），不应被默认 20% 上限误跳过
+    const shortEp = media(m3u8(ad(6), DISC, main(0, 50), DISC, ad(6), DISC, main(50, 100), DISC, ad(6)));
+    const shortRes = filterMediaPlaylist(shortEp);
+    expect(shortRes.report.skipped).toBeNull();
+    expect(shortRes.report.removedGroups).toBe(3);
+
+    // 移除时长 60s / 220s ≈ 27% > 20%，判定异常不过滤
+    const p = media(m3u8(main(0, 20), DISC, ad(20), DISC, main(20, 40)));
     const { report, text } = filterMediaPlaylist(p);
-    expect(report.skipped).toMatch(/超过全片的 10%/);
+    expect(report.skipped).toMatch(/超过全片的 20%/);
     expect(report.removedSegments).toBe(0);
     expect(text).toContain('ad.example.net');
   });

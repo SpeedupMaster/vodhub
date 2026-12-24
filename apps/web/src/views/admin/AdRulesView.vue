@@ -33,7 +33,7 @@ const enabledCustomCount = computed(() => overview.value?.rules.filter((r) => r.
 const hits7d = computed(() => (overview.value ? computeAdHits7d(overview.value.builtin, overview.value.rules) : 0));
 
 // ---------- 全局参数弹窗（不含已移除的指纹库参数） ----------
-const settingsForm = reactive({ enabled: true, threshold: 60, ratioPct: 10 });
+const settingsForm = reactive({ enabled: true, threshold: 60, ratioPct: 20 });
 const settingsOpen = ref(false);
 function openSettings() {
   const s = overview.value!.settings;
@@ -300,10 +300,10 @@ const pathOf = (g: AdGroupReport) => (g.isMainDir ? g.dir : `${g.host}${g.dir}`)
           </ul>
         </section>
 
-        <!-- 默认折叠的内置打分规则（R1–R5，过滤 R6） -->
+        <!-- 默认折叠的内置打分规则（R1–R6） -->
         <details class="cinema-card builtin-details">
           <summary class="card-h builtin-sum">
-            <span>内置打分规则（R1–R5） <span class="cnt-pill">{{ builtinRules.length }}</span></span>
+            <span>内置打分规则（R1–R6） <span class="cnt-pill">{{ builtinRules.length }}</span></span>
             <span class="end hint">点击展开查看分值与 7 天命中</span>
           </summary>
           <ul class="c-list">

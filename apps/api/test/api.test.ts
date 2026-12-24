@@ -364,7 +364,7 @@ describe('去广告代理', () => {
 
     const overview = (await json('GET', '/api/admin/ads')).body;
     expect(overview.settings).toMatchObject({ enabled: true, threshold: 60 });
-    expect(overview.builtin.map((r: { id: string }) => r.id)).toEqual(['R1', 'R2', 'R3', 'R4', 'R5']);
+    expect(overview.builtin.map((r: { id: string }) => r.id)).toEqual(['R1', 'R2', 'R3', 'R4', 'R5', 'R6']);
     expect(overview.builtin.find((r: { id: string }) => r.id === 'R1').hits7d).toBeGreaterThan(0);
     expect(overview.rules.find((r: { id: number }) => r.id === ruleId)).toMatchObject({
       enabled: false,

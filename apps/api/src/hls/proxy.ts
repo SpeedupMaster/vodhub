@@ -94,8 +94,8 @@ export class HlsProxy {
     return createHmac('sha256', this.secret).update(`${episodeId}|${url}`).digest('base64url').slice(0, 22);
   }
 
-  private nestedUrl(episodeId: number, url: string) {
-    return `/api/hls/sub.m3u8?e=${episodeId}&u=${b64.encode(url)}&s=${this.sign(episodeId, url)}`;
+  private nestedUrl(episodeId: number, url: string, noad = false) {
+    return `/api/hls/sub.m3u8?e=${episodeId}&u=${b64.encode(url)}&s=${this.sign(episodeId, url)}${noad ? '&noad=1' : ''}`;
   }
 
   private async target(episodeId: number): Promise<EpisodeTarget> {
@@ -207,7 +207,7 @@ export class HlsProxy {
 
     let value: ProxiedPlaylist;
     if (playlist.kind === 'master') {
-      value = { body: serializeMaster(playlist, (u) => this.nestedUrl(t.episodeId, u)), adsHeader: null };
+      value = { body: serializeMaster(playlist, (u) => this.nestedUrl(t.episodeId, u, noad)), adsHeader: null };
     } else if (filter) {
       const { text: body, report } = filterMediaPlaylist(playlist, {
         threshold: settings.threshold,

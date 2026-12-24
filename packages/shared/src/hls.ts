@@ -178,14 +178,14 @@ export interface CustomAdRule {
 }
 
 export interface AdFilterOptions {
-  /** 非首尾段的得分达到阈值即移除 */
+  /** 段得分达到阈值即移除（首尾段非重复且超过 60 秒时受保护） */
   threshold?: number;
   /** 移除时长超过全片的这个比例时判定为异常，不过滤 */
   maxRemoveRatio?: number;
   rules?: CustomAdRule[];
 }
 
-export type BuiltinRuleId = 'R1' | 'R2' | 'R3' | 'R4' | 'R5';
+export type BuiltinRuleId = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6';
 
 export const BUILTIN_AD_RULES: { id: BuiltinRuleId; name: string; points: number; desc: string }[] = [
   { id: 'R1', name: '路径与正片不同', points: 40, desc: '段内分片的目录（数字归一后）都和正片主目录不同' },
@@ -193,6 +193,7 @@ export const BUILTIN_AD_RULES: { id: BuiltinRuleId; name: string; points: number
   { id: 'R3', name: '插入段时长短', points: 20, desc: '非首尾段，总时长在 3–60 秒之间' },
   { id: 'R4', name: '前后正片序号连续', points: 30, desc: '这一段前后两个分片的文件序号相差 1，说明它是被插进去的' },
   { id: 'R5', name: '分片时长异常', points: 10, desc: '段内有分片时长和正片的常见时长不同' },
+  { id: 'R6', name: '片内重复插入段', points: 40, desc: '段内分片地址在同集多个分段中重复出现' },
 ];
 
 export interface AdRuleHit {
@@ -235,7 +236,12 @@ export interface AdReport {
 }
 
 const DEFAULT_THRESHOLD = 60;
-const DEFAULT_MAX_RATIO = 0.1;
+const DEFAULT_MAX_RATIO = 0.2;
+/** 首尾段非重复时，超过该时长视为疑似片头/片尾/分卷而受保护 */
+const EDGE_AD_MAX_SEC = 60;
+
+/** 去掉查询参数和锚点，用于识别片内跨分段重复出现的广告分片 */
+const stripQuery = (uri: string) => uri.split(/[?#]/)[0]!;
 
 function parts(uri: string) {
   try {
@@ -536,6 +542,16 @@ export function analyzeAds(playlist: MediaPlaylist, opts: AdFilterOptions = {}):
   const mainHost = hostMode.share >= 0.5 ? hostMode.key : null;
   const mainDuration = durMode.share >= 0.5 ? durMode.key : null;
 
+  // 统计每个分片路径在多少个不同分段中出现过（用于 R6 片内重复广告识别）
+  const segGroupCount = new Map<string, number>();
+  if (ranges.length > 1) {
+    for (const [from, to] of ranges) {
+      const seen = new Set<string>();
+      for (let i = from; i < to; i++) seen.add(stripQuery(segs[i]!.uri));
+      for (const k of seen) segGroupCount.set(k, (segGroupCount.get(k) ?? 0) + 1);
+    }
+  }
+
   const groups: AdGroupReport[] = ranges.map(([from, to], index) => {
     const g = segs.slice(from, to);
     const edge = index === 0 || index === ranges.length - 1;
@@ -556,6 +572,7 @@ export function analyzeAds(playlist: MediaPlaylist, opts: AdFilterOptions = {}):
       }
     }
 
+    let isRepeated = false;
     if (ranges.length > 1) {
       if (mainDir != null && dirs.every((d) => d !== mainDir)) hits.push({ rule: 'R1', points: 40 });
       if (mainHost != null && hosts.every((h) => h !== mainHost)) hits.push({ rule: 'R2', points: 30 });
@@ -568,13 +585,16 @@ export function analyzeAds(playlist: MediaPlaylist, opts: AdFilterOptions = {}):
       if (mainDuration != null && g.some((s) => s.duration.toFixed(1) !== mainDuration)) {
         hits.push({ rule: 'R5', points: 10 });
       }
+      const repeatedCount = g.filter((s) => (segGroupCount.get(stripQuery(s.uri)) ?? 0) >= 2).length;
+      isRepeated = g.length > 0 && repeatedCount * 2 >= g.length;
+      if (isRepeated) hits.push({ rule: 'R6', points: 40 });
     }
 
     const score = hits.reduce((s, h) => s + h.points, 0);
-    if (!edge && ranges.length > 1 && score >= threshold) {
+    if (ranges.length > 1 && score >= threshold && (!edge || durationSec <= EDGE_AD_MAX_SEC || isRepeated)) {
       for (let i = from; i < to; i++) removed.push(i);
     } else if (customSegScore.size) {
-      // 首尾段或单段列表：只有该分片命中的自定义规则累加分达到阈值才移除
+      // 受首尾保护的段或单段列表：只有该分片命中的自定义规则累加分达到阈值才移除
       const hitSegs = [...customSegScore.entries()]
         .filter(([, pts]) => pts >= threshold)
         .map(([i]) => i)

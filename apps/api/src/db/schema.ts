@@ -237,7 +237,7 @@ export const adRules = pgTable('ad_rules', {
   createdAt: createdAt(),
 });
 
-/** 去广告规则每日命中次数；rule 为 R1–R5 或 C<自定义规则 id> */
+/** 去广告规则每日命中次数；rule 为 R1–R6 或 C<自定义规则 id> */
 export const adRuleHits = pgTable(
   'ad_rule_hits',
   {
